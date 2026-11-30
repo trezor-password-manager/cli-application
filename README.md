@@ -1,0 +1,177 @@
+# tpm2 — Trezor Password Manager
+
+A password manager whose secrets can only be unlocked with a [Trezor](https://trezor.io) hardware
+wallet. The encryption keys never exist on disk: they are derived on the device from its seed, and
+every password reveal has to be confirmed on the device's screen.
+
+Written in Kotlin Multiplatform. It talks to the Trezor directly over USB, so it needs no Trezor
+Suite or Trezor Bridge. Everything it needs runs inside the JVM and ships in a single runnable JAR.
+
+> **Status:** early development. The command-line interface and a local vault file work.
+> The GUI, the newer Trezor Host Protocol (THP), Android support and sync are still to come
+> (see [Roadmap](#roadmap)).
+
+## How it works: two layers of encryption
+
+```
+vault.tpm2 ──(vault key, 1 confirmation on device)──▶ list of entries
+                                                        title, username, URL  (readable once unlocked)
+                                                        sealed secret ──(entry key, 1 confirmation
+                                                                         per reveal)──▶ password, note
+```
+
+1. **Vault layer.** The vault file is encrypted as a whole with a *vault key*. Unlocking it shows the
+   list of entries (title, username, URL) but none of the passwords. You confirm **once** on the
+   device per session.
+2. **Entry layer.** Each entry's password and secret note are encrypted again, separately, with
+   that entry's own *entry key*. Revealing a password asks the device for confirmation and shows
+   `Unlock <title> for <username>?` on its screen. Malware that has opened the vault still cannot
+   read any password without you approving each one on the device.
+
+Both keys come from the Trezor's
+[`CipherKeyValue`](https://github.com/satoshilabs/slips/blob/master/slip-0011.md) operation.
+`CipherKeyValue` AES-encrypts a value with a key derived from the device seed, the BIP-32 path and a
+label string. The output is deterministic, so the same device (same seed and passphrase) always
+recreates the same keys.
+
+| | Vault key | Entry key |
+|---|---|---|
+| Path | `m/10016'/0` | `m/10016'/0` |
+| Label (shown on device) | `Unlock password vault?` | `Unlock <title> for <username>?` |
+| How it's derived | `CipherKeyValue(encrypt, nonce)`, where `nonce` is 32 random bytes stored in the vault header | Random 32 bytes. Stored only *wrapped*: `wrapped = CipherKeyValue(encrypt, key)` and recovered as `key = CipherKeyValue(decrypt, wrapped)` |
+| Device asks | on encrypt and on decrypt | only on decrypt (adding an entry needs no confirmation) |
+
+Data is encrypted with **AES-256-GCM** (random 96-bit IV, 128-bit tag):
+- The vault header is passed as associated data, so it can't be tampered with.
+- Each entry's ID is passed as associated data for that entry's secret, so sealed secrets can't be
+  swapped between entries.
+
+Because the entry label is part of the key derivation, renaming an entry or changing its username
+re-seals its secret. That requires one confirmation on the device.
+
+### Vault file format (version 1)
+
+The file is JSON. Binary values are Base64, except `nonce`, which is hex.
+
+```json
+{
+  "format": "tpm2-vault",
+  "version": 1,
+  "nonce": "<64 hex chars: input for the vault key>",
+  "iv": "<base64, 12 bytes>",
+  "data": "<base64 AES-GCM ciphertext + tag of the vault content>"
+}
+```
+
+The decrypted `data` is JSON as well:
+
+```json
+{
+  "entries": [
+    {
+      "id": "6f1c0e5e-…",
+      "title": "GitHub",
+      "username": "pavel",
+      "url": "https://github.com",
+      "created": 1764500000000,
+      "modified": 1764500000000,
+      "secret": {
+        "wrappedKey": "<hex, 32 bytes: entry key wrapped by the Trezor>",
+        "iv": "<base64>",
+        "data": "<base64 AES-GCM ciphertext of {\"password\": …, \"note\": …}>"
+      }
+    }
+  ]
+}
+```
+
+Writes are atomic: the app writes a temporary file, then renames it over the vault.
+
+### Recovery and caveats
+
+- The vault is tied to the Trezor's **seed and passphrase**. If you restore the same seed on another
+  Trezor, the vault opens. A different passphrase acts like a different device.
+- **Back up the vault file.** The Trezor holds the keys but not the data.
+- While a session is open, the vault key stays in the process memory. Revealed passwords are kept in
+  memory only as long as they're needed.
+
+## Usage
+
+```
+tpm2 [--vault FILE] <command>
+
+  device                 show the connected Trezor (no confirmation needed)
+  init                   create a new, empty vault
+  list                   unlock the vault and list entries
+  show  <entry>          reveal an entry's password and note (confirm on device)
+  add   --title T [--username U] [--url URL]
+                         add an entry; asks for the password and note
+  edit  <entry> [--title T] [--username U] [--url URL] [--password] [--note]
+                         change an entry
+  remove <entry>         delete an entry
+```
+
+`<entry>` is a prefix of an entry's ID (as printed by `list`) or its exact title (case-insensitive).
+
+Default vault location: `$XDG_DATA_HOME/tpm2/vault.tpm2` on Linux,
+`~/Library/Application Support/tpm2/vault.tpm2` on macOS, `%APPDATA%\tpm2\vault.tpm2` on Windows.
+You can override it with `--vault` or the `TPM2_VAULT` environment variable.
+
+PIN entry: on the Trezor Model T and the Safe family you enter the PIN on the device. On the
+Trezor One, the CLI shows the layout and you type the positions of the digits shown scrambled on the
+device's screen.
+
+## Building and running
+
+Requirements: **JDK 22 or newer** at runtime, because USB access uses the Foreign Function & Memory
+API. The build downloads a suitable JDK automatically through Gradle toolchains.
+
+```sh
+./gradlew :cli:fatJar                      # → cli/build/libs/tpm2.jar
+java -jar cli/build/libs/tpm2.jar list
+./gradlew check                            # unit tests (no device needed)
+```
+
+On **Linux**, a regular user needs a udev rule to access the Trezor. If Trezor Suite was ever
+installed, the rule is probably there already. Otherwise:
+
+```sh
+sudo curl -o /etc/udev/rules.d/51-trezor.rules https://data.trezor.io/udev/51-trezor.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+## Project layout
+
+```
+trezor/   Trezor communication (KMP)
+  commonMain   protobuf messages (generated by Wire from trezor-firmware's .proto files),
+               Codec v1 framing, TrezorClient (PIN / passphrase / button flow, CipherKeyValue)
+  jvmMain      USB link via java-does-usb
+vault/    Vault format and operations (KMP)
+  commonMain   model, two-layer sealing, VaultSession (list / reveal / add / edit / remove)
+  jvmMain      AES-GCM and random numbers (JCA), file storage
+cli/      Command-line application (JVM), builds the runnable JAR
+```
+
+`commonMain` code is written to be shared later with the Android and GUI targets. Only the USB
+link and the crypto primitives are platform-specific.
+
+## Supported devices
+
+Trezor One (firmware ≥ 1.7 with WebUSB), Model T, Safe 3, Safe 5. All of these speak the
+Codec v1 protocol. Devices that only speak THP (such as the Safe 7) need the THP transport, which is
+on the roadmap.
+
+## Roadmap
+
+1. ~~CLI with a local vault: list, show, add, edit, remove~~
+2. THP transport (Noise XX handshake, code-entry pairing, stored pairing credentials)
+3. Desktop GUI (Compose Multiplatform)
+4. Android target (USB via `UsbManager`)
+5. Sync (e.g. Dropbox / WebDAV / any synced folder), password generator, clipboard with auto-clear
+
+## License
+
+The protobuf definitions in `trezor/src/commonMain/proto` come from
+[trezor-firmware](https://github.com/trezor/trezor-firmware/tree/main/common/protob) and are
+licensed under LGPL-3.0.
