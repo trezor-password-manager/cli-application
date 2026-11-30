@@ -1,0 +1,103 @@
+package tpm2.vault
+
+/**
+ * A search over the public fields of entries (title, username, URL, public note).
+ *
+ * The query is a list of terms separated by spaces; an entry matches when **every** term matches.
+ * A term is either `word`, which may match any field, or `field:word`, which must match that field:
+ *
+ *     github pavel
+ *     username:pavel url:github
+ *     note:"two words"
+ *
+ * Fields: `title`, `username` (or `user`), `url`, `note` (the public note).
+ *
+ * Matching is by whole words and ignores case. Text is split into words at every character that
+ * isn't a letter or a digit, so `https://github.com/pavel` has the words `https`, `github`, `com`
+ * and `pavel`; `git` doesn't match it. A term of several words (such as `github.com` or a quoted
+ * phrase) must appear as consecutive words in one field.
+ */
+class EntryQuery private constructor(private val terms: List<Term>) {
+
+    val isEmpty: Boolean get() = terms.isEmpty()
+
+    fun matches(entry: Entry): Boolean = terms.all { it.matches(entry) }
+
+    enum class Field(vararg val names: String) {
+        TITLE("title"), USERNAME("username", "user"), URL("url"), NOTE("note");
+
+        fun of(entry: Entry): String = when (this) {
+            TITLE -> entry.title
+            USERNAME -> entry.username
+            URL -> entry.url
+            NOTE -> entry.publicNote
+        }
+    }
+
+    private class Term(val field: Field?, val words: List<String>) {
+        fun matches(entry: Entry): Boolean {
+            val fields = field?.let { listOf(it) } ?: Field.entries
+            return fields.any { containsSequence(words(it.of(entry)), words) }
+        }
+    }
+
+    companion object {
+        /** Parses [query]; throws [IllegalArgumentException] with a readable message if it's malformed. */
+        fun parse(query: String): EntryQuery = EntryQuery(tokenize(query).map(::parseTerm))
+
+        private fun parseTerm(token: String): Term {
+            val colon = token.indexOf(':')
+            val prefix = if (colon > 0) token.substring(0, colon) else null
+            val field = prefix?.let { name -> Field.entries.find { name.lowercase() in it.names } }
+            // An unknown `name:` is an error (likely a typo), except for things like `https://…`.
+            if (prefix != null && field == null && prefix.all { it.isLetter() } && !token.startsWith("$prefix:/")) {
+                val known = Field.entries.joinToString(", ") { it.names.first() }
+                throw IllegalArgumentException("Unknown search field \"$prefix\" (known: $known)")
+            }
+            val value = if (field != null) token.substring(colon + 1) else token
+            val words = words(value)
+            require(words.isNotEmpty()) { "Search term \"$token\" has no letters or digits" }
+            return Term(field, words)
+        }
+
+        /** Splits at whitespace outside double quotes; the quotes themselves are dropped. */
+        private fun tokenize(query: String): List<String> {
+            val tokens = mutableListOf<String>()
+            val current = StringBuilder()
+            var quoted = false
+            var inToken = false
+            for (c in query) {
+                when {
+                    c == '"' -> { quoted = !quoted; inToken = true }
+                    c.isWhitespace() && !quoted -> {
+                        if (inToken) tokens += current.toString()
+                        current.clear()
+                        inToken = false
+                    }
+                    else -> { current.append(c); inToken = true }
+                }
+            }
+            require(!quoted) { "Unclosed quote in search" }
+            if (inToken) tokens += current.toString()
+            return tokens
+        }
+
+        internal fun words(text: String): List<String> {
+            val words = mutableListOf<String>()
+            val current = StringBuilder()
+            for (c in text) {
+                if (c.isLetterOrDigit()) {
+                    current.append(c.lowercaseChar())
+                } else if (current.isNotEmpty()) {
+                    words += current.toString()
+                    current.clear()
+                }
+            }
+            if (current.isNotEmpty()) words += current.toString()
+            return words
+        }
+
+        private fun containsSequence(haystack: List<String>, needle: List<String>): Boolean =
+            (0..haystack.size - needle.size).any { start -> needle.indices.all { haystack[start + it] == needle[it] } }
+    }
+}

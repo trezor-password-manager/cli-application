@@ -88,6 +88,24 @@ class VaultTest {
     }
 
     @Test
+    fun publicNoteIsStoredEditedAndSearchable() {
+        val id = Vault.create(storage, device).use {
+            it.add("GitHub", "pavel", "https://github.com", Secret("pw"), publicNote = "work account").id
+        }
+        reopen().use { vault ->
+            val before = device.confirmations
+            assertEquals("work account", vault.entry(id).publicNote)
+            vault.edit(id, publicNote = "personal")
+            assertEquals(before, device.confirmations, "the public note isn't part of the secret")
+        }
+        reopen().use { vault ->
+            assertEquals(listOf(id), vault.search(EntryQuery.parse("note:personal username:pavel")).map { it.id })
+            assertEquals(emptyList(), vault.search(EntryQuery.parse("note:work")))
+        }
+        assertFalse("personal" in storage.data!!.decodeToString())
+    }
+
+    @Test
     fun remove() {
         Vault.create(storage, device).use { vault ->
             val a = vault.add("A", "", "", Secret("1"))

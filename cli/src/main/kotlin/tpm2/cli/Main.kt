@@ -2,10 +2,12 @@ package tpm2.cli
 
 import com.github.ajalt.clikt.core.*
 import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.arguments.multiple
 import com.github.ajalt.clikt.parameters.options.*
 import com.github.ajalt.clikt.parameters.types.path
 import tpm2.trezor.TrezorException
 import tpm2.vault.Entry
+import tpm2.vault.EntryQuery
 import tpm2.vault.FileVaultStorage
 import tpm2.vault.Vault
 import tpm2.vault.VaultException
@@ -62,19 +64,40 @@ private class InitCommand : VaultCommand("init") {
 }
 
 private class ListCommand : VaultCommand("list") {
-    override fun help(context: Context) = "List entries."
+    private val queryWords by argument("query", help = "Search terms, e.g. github pavel or username:pavel url:github")
+        .multiple()
 
-    override fun run() = withVault(vaultPath) { vault ->
-        val entries = vault.entries.sortedBy { it.title.lowercase() }
-        if (entries.isEmpty()) {
-            echo("The vault is empty. Add an entry with: tpm2 add --title <title>")
-            return@withVault
+    override fun help(context: Context) = """
+        List entries, optionally only those matching a search.
+
+        Every term must match a whole word (case-insensitive) in the title, username, URL or public
+        note. Limit a term to one field with title:, username: (user:), url: or note:. Quote a
+        phrase inside the query: tpm2 list 'note:"work account"'.
+    """.trimIndent()
+
+    override fun run() {
+        val query = try {
+            EntryQuery.parse(queryWords.joinToString(" "))
+        } catch (e: IllegalArgumentException) {
+            throw UsageError(e.message ?: "Invalid search")
         }
-        val rows = listOf(listOf("ID", "TITLE", "USERNAME", "URL")) +
-            entries.map { listOf(it.id.take(ID_LENGTH), it.title, it.username, it.url) }
-        val widths = (0..2).map { col -> rows.maxOf { it[col].length } }
-        for (row in rows) {
-            echo(row.mapIndexed { i, cell -> if (i < 3) cell.padEnd(widths[i]) else cell }.joinToString("  ").trimEnd())
+        withVault(vaultPath) { vault ->
+            if (vault.entries.isEmpty()) {
+                echo("The vault is empty. Add an entry with: tpm2 add --title <title>")
+                return@withVault
+            }
+            val entries = vault.search(query).sortedBy { it.title.lowercase() }
+            if (entries.isEmpty()) {
+                echo("No entry matches the search.")
+                return@withVault
+            }
+            val rows = listOf(listOf("ID", "TITLE", "USERNAME", "URL", "NOTE")) +
+                entries.map { listOf(it.id.take(ID_LENGTH), it.title, it.username, it.url, it.publicNote.oneLine()) }
+            val last = rows.first().lastIndex
+            val widths = (0 until last).map { col -> rows.maxOf { it[col].length } }
+            for (row in rows) {
+                echo(row.mapIndexed { i, cell -> if (i < last) cell.padEnd(widths[i]) else cell }.joinToString("  ").trimEnd())
+            }
         }
     }
 }
@@ -98,6 +121,7 @@ private class AddCommand : VaultCommand("add") {
     private val title by option("--title", "-t", help = "Title, e.g. the site name").required()
     private val username by option("--username", "-u").default("")
     private val url by option("--url").default("")
+    private val publicNote by option("--public-note", "-N", help = "Note that isn't secret; searchable").default("")
 
     override fun help(context: Context) = "Add an entry."
 
@@ -105,7 +129,7 @@ private class AddCommand : VaultCommand("add") {
         val password = readNewPassword()
         val note = Console.readLine("Secret note (optional): ")
         withVault(vaultPath) { vault ->
-            val entry = vault.add(title, username, url, tpm2.vault.Secret(password, note))
+            val entry = vault.add(title, username, url, tpm2.vault.Secret(password, note), publicNote)
             echo("Added ${entry.title} (${entry.id.take(ID_LENGTH)})")
         }
     }
@@ -118,19 +142,20 @@ private class EditCommand : VaultCommand("edit") {
     private val url by option("--url")
     private val password by option("--password", "-p", help = "Ask for a new password").flag()
     private val note by option("--note", "-n", help = "Ask for a new secret note").flag()
+    private val publicNote by option("--public-note", "-N", help = "New note that isn't secret; searchable")
 
     override fun help(context: Context) =
         "Change an entry. Changing the title or username re-seals the secret (confirm on the Trezor)."
 
     override fun run() {
-        if (listOf(title, username, url).all { it == null } && !password && !note) {
-            throw UsageError("Nothing to change. Use --title, --username, --url, --password or --note.")
+        if (listOf(title, username, url, publicNote).all { it == null } && !password && !note) {
+            throw UsageError("Nothing to change. Use --title, --username, --url, --public-note, --password or --note.")
         }
         val newPassword = if (password) readNewPassword() else null
         val newNote = if (note) Console.readLine("New secret note: ") else null
         withVault(vaultPath) { vault ->
             val entry = vault.find(query)
-            val updated = vault.edit(entry.id, title, username, url, newPassword, newNote)
+            val updated = vault.edit(entry.id, title, username, url, newPassword, newNote, publicNote)
             echo("Updated ${updated.title} (${updated.id.take(ID_LENGTH)})")
         }
     }
@@ -176,8 +201,11 @@ private fun CliktCommand.printEntry(entry: Entry) {
     echo("Title:     ${entry.title}")
     echo("Username:  ${entry.username}")
     echo("URL:       ${entry.url}")
+    if (entry.publicNote.isNotEmpty()) echo("Info:      ${entry.publicNote}")
     echo("Modified:  ${time.format(Instant.ofEpochMilli(entry.modified))}")
 }
+
+private fun String.oneLine() = lineSequence().joinToString(" ").let { if (it.length > 60) it.take(59) + "…" else it }
 
 private fun readNewPassword(): String {
     val password = Console.readSecret("Password: ")

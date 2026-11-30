@@ -73,6 +73,7 @@ The decrypted `data` is JSON as well:
       "title": "GitHub",
       "username": "pavel",
       "url": "https://github.com",
+      "publicNote": "work account",
       "created": 1764500000000,
       "modified": 1764500000000,
       "secret": {
@@ -102,14 +103,32 @@ tpm2 [--vault FILE] <command>
 
   device                 show the connected Trezor (no confirmation needed)
   init                   create a new, empty vault
-  list                   unlock the vault and list entries
+  list  [QUERY...]       unlock the vault and list entries, optionally only matching ones
   show  <entry>          reveal an entry's password and note (confirm on device)
-  add   --title T [--username U] [--url URL]
-                         add an entry; asks for the password and note
-  edit  <entry> [--title T] [--username U] [--url URL] [--password] [--note]
+  add   --title T [--username U] [--url URL] [--public-note TEXT]
+                         add an entry; asks for the password and secret note
+  edit  <entry> [--title T] [--username U] [--url URL] [--public-note TEXT]
+                [--password] [--note]
                          change an entry
   remove <entry>         delete an entry
 ```
+
+The **public note** is plain text that isn't secret (what the account is for, which phone has the
+2FA app, …). Like the title, username and URL, it's encrypted only by the vault layer, so it can be
+read and searched once the vault is unlocked, without confirming each entry on the device.
+
+**Search** (`list QUERY…`): every term must match, and terms match whole words, case-insensitively.
+Text is split into words at anything that isn't a letter or digit, so `github` matches
+`https://github.com/login` but `git` doesn't.
+
+```
+tpm2 list github pavel                  # both words, each in any field
+tpm2 list username:pavel url:github     # each word in the given field
+tpm2 list url:github.com                # consecutive words
+tpm2 list 'note:"work account"'         # a phrase
+```
+
+Fields: `title`, `username` (or `user`), `url`, `note` (the public note).
 
 `<entry>` is a prefix of an entry's ID (as printed by `list`) or its exact title (case-insensitive).
 

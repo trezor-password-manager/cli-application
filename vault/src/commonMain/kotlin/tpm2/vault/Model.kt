@@ -8,6 +8,8 @@ data class Entry(
     val title: String,
     val username: String,
     val url: String,
+    /** Free text that isn't secret, e.g. what the account is for; searchable. */
+    val publicNote: String,
     val created: Long,
     val modified: Long,
 )
@@ -38,11 +40,12 @@ internal data class StoredEntry(
     val title: String,
     val username: String = "",
     val url: String = "",
+    val publicNote: String = "",
     val created: Long,
     val modified: Long,
     val secret: SealedSecret,
 ) {
-    fun toEntry() = Entry(id, title, username, url, created, modified)
+    fun toEntry() = Entry(id, title, username, url, publicNote, created, modified)
 }
 
 /** A [Secret] encrypted with the entry key; the entry key is stored wrapped by the device. */

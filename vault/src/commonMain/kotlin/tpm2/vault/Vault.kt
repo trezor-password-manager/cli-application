@@ -23,11 +23,14 @@ class Vault private constructor(
 
     fun entry(id: String): Entry = stored(id).toEntry()
 
+    /** Entries matching [query]; see [EntryQuery] for the syntax. */
+    fun search(query: EntryQuery): List<Entry> = entries.filter(query::matches)
+
     /** Decrypts an entry's secret. The device asks the user to confirm. */
     fun reveal(id: String): Secret = unseal(stored(id))
 
     /** Adds an entry. Needs no confirmation on the device. */
-    fun add(title: String, username: String, url: String, secret: Secret): Entry {
+    fun add(title: String, username: String, url: String, secret: Secret, publicNote: String = ""): Entry {
         require(title.isNotBlank()) { "Title must not be empty" }
         val now = currentTimeMillis()
         val id = secureRandomBytes(16).toHexString()
@@ -36,6 +39,7 @@ class Vault private constructor(
             title = title,
             username = username,
             url = url,
+            publicNote = publicNote,
             created = now,
             modified = now,
             secret = seal(id, title, username, secret),
@@ -56,6 +60,7 @@ class Vault private constructor(
         url: String? = null,
         password: String? = null,
         note: String? = null,
+        publicNote: String? = null,
     ): Entry {
         val old = stored(id)
         val newTitle = title ?: old.title
@@ -74,6 +79,7 @@ class Vault private constructor(
             title = newTitle,
             username = newUsername,
             url = url ?: old.url,
+            publicNote = publicNote ?: old.publicNote,
             modified = currentTimeMillis(),
             secret = secret?.let { seal(id, newTitle, newUsername, it) } ?: old.secret,
         )
