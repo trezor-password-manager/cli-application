@@ -14,10 +14,13 @@ import com.googlecode.lanterna.input.KeyType
 import com.googlecode.lanterna.screen.Screen
 import com.googlecode.lanterna.terminal.DefaultTerminalFactory
 import com.googlecode.lanterna.terminal.ansi.UnixLikeTerminal
+import tpm2.cli.NEWEST_FIRST
 import tpm2.vault.*
+import tpm2.vault.importer.BitwardenImport
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.exists
+import kotlin.io.path.readText
 
 /** The Trezor for the length of a TUI run. */
 internal interface SessionDevice : DeviceCipher, AutoCloseable {
@@ -46,7 +49,10 @@ internal fun runTui(screen: Screen, folder: AppFolder, newDevice: (Worker) -> Se
             TextColor.ANSI.BLACK, TextColor.ANSI.CYAN, // editable
             TextColor.ANSI.BLACK, TextColor.ANSI.CYAN, // selected
             TextColor.ANSI.BLACK, // GUI background
-        )
+        ).apply {
+            // Without this the dialogs' shadow is drawn in the base colors and just blanks what's below.
+            addOverride(WindowShadowRenderer::class.java, TextColor.ANSI.BLACK_BRIGHT, TextColor.ANSI.BLACK)
+        }
         TuiApp(gui, folder, newDevice).use { it.run() }
     } finally {
         screen.stopScreen()
@@ -84,7 +90,8 @@ private class TuiApp(
             Key(KeyType.F2, "Reveal") { reveal(copy = false) },
             Key(KeyType.F3, "Copy") { reveal(copy = true) },
             Key(KeyType.F4, "Edit") { edit() },
-            Key(KeyType.F5, "User") { selected()?.let { message(clipboard.copy(it.username)) } },
+            Key(KeyType.F5, "Import") { import() },
+            Key(KeyType.F6, "User") { selected()?.let { message(clipboard.copy(it.username)) } },
             Key(KeyType.F7, "New") { add() },
             Key(KeyType.F8, "Delete") { delete() },
             Key(KeyType.F9, "Setup") { editSettings() },
@@ -236,7 +243,7 @@ private class TuiApp(
         } catch (e: IllegalArgumentException) {
             emptyList<Entry>() to e.message
         }
-        shown = matches.sortedBy { it.title.lowercase() }
+        shown = matches.sortedWith(NEWEST_FIRST)
         count.text = problem?.let { " $it" } ?: " ${shown.size} of ${all.size}"
         count.foregroundColor = if (problem != null) TextColor.ANSI.RED else null
 
@@ -276,8 +283,10 @@ private class TuiApp(
     private fun reveal(copy: Boolean) {
         val entry = selected() ?: return
         val vault = vault ?: return
-        val secret = attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id) } } ?: return
-        if (copy) message(clipboard.copySecret(secret.password)) else RevealDialog(entry, secret, clipboard, settings).showDialog(gui)
+        val revealed = attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id) } } ?: return
+        revealed.use {
+            if (copy) message(clipboard.copySecret(it.latest.secret.password)) else RevealDialog(it, clipboard, settings).showDialog(gui)
+        }
     }
 
     private fun add() {
@@ -297,14 +306,52 @@ private class TuiApp(
     private fun edit() {
         val vault = vault ?: return
         val entry = selected() ?: return
-        val revealSecret = { attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id) } } }
-        val form = EntryDialog(entry, settings, revealSecret).showDialog(gui) ?: return
-        attempt {
-            worker.run("Saving “${form.title}”…") {
-                vault.edit(entry.id, form.title, form.username, form.url, form.password, form.secretNote, form.publicNote)
+        var revealed: Revealed? = null
+        try {
+            val revealSecret = {
+                attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id) } }?.also { revealed = it }
             }
+            val form = EntryDialog(entry, settings, revealSecret).showDialog(gui) ?: return
+            attempt {
+                worker.run("Saving “${form.title}”…") {
+                    vault.edit(
+                        entry.id, form.title, form.username, form.url, form.password, form.secretNote, form.publicNote,
+                        revealed = revealed,
+                    )
+                }
+            }
+        } finally {
+            revealed?.close()
         }
         refresh()
+    }
+
+    /** Imports an export from another password manager: new entries are added, changed ones get a new version. */
+    private fun import() {
+        val vault = vault ?: return
+        val file = ImportDialog().showDialog(gui) ?: return
+        val result = attempt {
+            if (!file.exists()) throw IllegalArgumentException("$file doesn't exist.")
+            BitwardenImport.parse(file.readText(), file.fileName.toString())
+        } ?: return
+        if (result.entries.isEmpty()) {
+            showError(gui, IllegalArgumentException("$file contains no entries to import."))
+            return
+        }
+        val plan = attempt { worker.run("Comparing ${result.entries.size} entries with the vault…") { vault.planImport(result.entries) } } ?: return
+        if (!ImportPlanDialog(plan, result.skipped).showDialog(gui).let { it == true }) return
+        if (plan.added + plan.updated > 0) {
+            val total = plan.items.size
+            attempt {
+                worker.run("Importing…") { vault.applyImport(plan) { done -> worker.status("$done of $total") } }
+            } ?: return
+            search.text = ""
+            refresh()
+        }
+        message("Imported: ${plan.added} new, ${plan.updated} updated, ${plan.unchanged} unchanged")
+        if (confirm(gui, "Delete the export?", "The export holds all your passwords unencrypted.\nDelete it now?\n\n$file")) {
+            attempt { java.nio.file.Files.delete(file) }
+        }
     }
 
     private fun delete() {

@@ -80,9 +80,9 @@ internal class KeyBar(keys: List<Key> = emptyList(), private val hidden: () -> B
             val width = graphics.size.columns
             graphics.setBackgroundColor(Colors.keyBackground).fill(' ')
             if (drawnHidden || keys.isEmpty()) return
-            val cells = keys.indices.map { i -> width / keys.size + if (i < width % keys.size) 1 else 0 }
-            // A space between key and label only if every cell has room for it, so the bar looks even.
-            val spaced = keys.indices.all { i -> cells[i] >= keys[i].name.length + keys[i].label.length + 2 }
+            // A space between key and label only if every key gets room for it, so the bar looks even.
+            val spaced = keys.sumOf { it.name.length + it.label.length + 2 } <= width
+            val cells = cellWidths(width, keys.map { it.name.length + it.label.length + if (spaced) 2 else 0 })
             var x = 0
             keys.forEachIndexed { i, key ->
                 val cell = cells[i]
@@ -100,6 +100,18 @@ internal class KeyBar(keys: List<Key> = emptyList(), private val hidden: () -> B
             }
         }
     }
+}
+
+/**
+ * Splits [width] between cells: evenly if every cell's [needs] fit that way (the classic look),
+ * otherwise each cell gets what it needs plus an even share of what's left.
+ */
+internal fun cellWidths(width: Int, needs: List<Int>): List<Int> {
+    val n = needs.size
+    val even = List(n) { i -> width / n + if (i < width % n) 1 else 0 }
+    if (needs.indices.all { needs[it] <= even[it] } || needs.sum() > width) return even
+    val spare = width - needs.sum()
+    return needs.mapIndexed { i, need -> need + spare / n + if (i < spare % n) 1 else 0 }
 }
 
 internal val FILL = LinearLayout.createLayoutData(LinearLayout.Alignment.Fill)

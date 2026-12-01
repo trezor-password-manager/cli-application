@@ -15,49 +15,67 @@ Suite or Trezor Bridge. Everything it needs runs inside the JVM and ships in a s
 ## How it works: two layers of encryption
 
 ```
-vault.tpm2 ──(vault key, 1 confirmation on device)──▶ list of entries
-                                                        title, username, URL  (readable once unlocked)
-                                                        sealed secret ──(entry key, 1 confirmation
-                                                                         per reveal)──▶ password, note
+vault.tpm2 ──(vault key, 1 confirmation on device)──▶ list of entries, each with its versions
+                                                        title, username, URL, public note  (readable once unlocked)
+                                                        sealed password + note ──(entry private key,
+                                                          1 confirmation per reveal)──▶ every version's secrets
 ```
 
 1. **Vault layer.** The vault file is encrypted as a whole with a *vault key*. Unlocking it shows the
-   list of entries (title, username, URL) but none of the passwords. You confirm **once** on the
-   device per session.
-2. **Entry layer.** Each entry's password and secret note are encrypted again, separately, with
-   that entry's own *entry key*. Revealing a password asks the device for confirmation and shows
-   `Unlock <title> for <username>?` on its screen. Malware that has opened the vault still cannot
-   read any password without you approving each one on the device.
+   list of entries (title, username, URL, public note) but none of the passwords. You confirm
+   **once** on the device per session.
+2. **Entry layer.** Each entry has its own X25519 key pair. Every version's password and secret note
+   are sealed to the entry's *public* key. The *private* key is stored only wrapped by the Trezor, so
+   revealing asks the device for confirmation and shows `Unlock <title> for <username>?` on its
+   screen. Malware that has opened the vault still cannot read any password without you approving
+   each entry on the device.
 
-Both keys come from the Trezor's
+**Versions.** A change never overwrites anything: it adds a version. Since sealing only needs the
+public key, adding entries and versions (editing, importing) needs **no confirmation**, and one
+reveal decrypts the entry's whole history.
+
+The vault key and the key wrapping come from the Trezor's
 [`CipherKeyValue`](https://github.com/satoshilabs/slips/blob/master/slip-0011.md) operation.
 `CipherKeyValue` AES-encrypts a value with a key derived from the device seed, the BIP-32 path and a
 label string. The output is deterministic, so the same device (same seed and passphrase) always
 recreates the same keys.
 
-| | Vault key | Entry key |
-|---|---|---|
-| Path | `m/10016'/0` | `m/10016'/0` |
-| Label (shown on device) | `Unlock password vault?` | `Unlock <title> for <username>?` |
-| How it's derived | `CipherKeyValue(encrypt, nonce)`, where `nonce` is 32 random bytes stored in the vault header | Random 32 bytes. Stored only *wrapped*: `wrapped = CipherKeyValue(encrypt, key)` and recovered as `key = CipherKeyValue(decrypt, wrapped)` |
-| Device asks | on encrypt and on decrypt | only on decrypt (adding an entry needs no confirmation) |
+| | Vault key | Entry private key | Fingerprint key |
+|---|---|---|---|
+| Path | `m/10016'/0` | `m/10016'/0` | `m/10016'/0` |
+| Label (shown on device) | `Unlock password vault?` | `Unlock <title> for <username>?` | `tpm2 fingerprints` (never shown) |
+| How it's derived | `CipherKeyValue(encrypt, nonce)`, `nonce` = 32 random bytes in the vault header | Random X25519 key, stored only *wrapped*: `CipherKeyValue(encrypt, key)`, recovered with `CipherKeyValue(decrypt, wrapped)` | `CipherKeyValue(encrypt, SHA-256(nonce ‖ "fingerprint"))` |
+| Device asks | on encrypt and on decrypt | only on decrypt | never |
 
-Data is encrypted with **AES-256-GCM** (random 96-bit IV, 128-bit tag):
+Each sealed value is ECIES: an ephemeral X25519 key agreement with the entry's public key,
+HKDF-SHA256, then **AES-256-GCM** (random 96-bit IV, 128-bit tag). The vault itself is AES-256-GCM
+with the vault key.
 - The vault header is passed as associated data, so it can't be tampered with.
-- Each entry's ID is passed as associated data for that entry's secret, so sealed secrets can't be
-  swapped between entries.
+- Each sealed value is bound to its entry ID and field (`password` / `note`), so values can't be
+  swapped between entries or fields. After unwrapping, the private key is checked against the stored
+  public key.
 
-Because the entry label is part of the key derivation, renaming an entry or changing its username
-re-seals its secret. That requires one confirmation on the device.
+**Fingerprints.** To tell whether an imported password differs from the stored one without revealing
+it, each version stores a keyed fingerprint (HMAC-SHA256, truncated to 128 bits) of its password and
+of its note. The key comes from the Trezor without confirmation, once per session. The trade-off:
+someone who has both the unlocked vault *and* your connected, unlocked Trezor could test password
+guesses against the fingerprints without confirming on the device. Long random passwords (like the
+generator's) aren't affected in practice.
 
-### Vault file format (version 1)
+**Renaming.** The label the Trezor shows is fixed when the private key is wrapped. Renaming an entry
+(title or username) re-wraps the key under the new label, which needs the private key: no extra
+confirmation right after a reveal (e.g. F4 in the edit form), one otherwise. Imports never re-wrap,
+so after an import that renamed an entry the Trezor shows the name it had before until you rename it
+yourself.
+
+### Vault file format (version 2)
 
 The file is JSON. Binary values are Base64, except `nonce`, which is hex.
 
 ```json
 {
   "format": "tpm2-vault",
-  "version": 1,
+  "version": 2,
   "nonce": "<64 hex chars: input for the vault key>",
   "iv": "<base64, 12 bytes>",
   "data": "<base64 AES-GCM ciphertext + tag of the vault content>"
@@ -70,22 +88,31 @@ The decrypted `data` is JSON as well:
 {
   "entries": [
     {
-      "id": "6f1c0e5e-…",
-      "title": "GitHub",
-      "username": "pavel",
-      "url": "https://github.com",
-      "publicNote": "work account",
+      "id": "6f1c0e5e…",
       "created": 1764500000000,
-      "modified": 1764500000000,
-      "secret": {
-        "wrappedKey": "<hex, 32 bytes: entry key wrapped by the Trezor>",
-        "iv": "<base64>",
-        "data": "<base64 AES-GCM ciphertext of {\"password\": …, \"note\": …}>"
-      }
+      "keyLabel": "Unlock GitHub for pavel?",
+      "wrappedKey": "<hex, 32 bytes: X25519 private key wrapped by the Trezor>",
+      "publicKey": "<hex, 32 bytes>",
+      "importId": "bitwarden:<item id>",
+      "versions": [
+        {
+          "title": "GitHub",
+          "username": "pavel",
+          "url": "https://github.com",
+          "publicNote": "work account",
+          "modified": 1764500000000,
+          "password": { "epk": "<base64 ephemeral public key>", "iv": "<base64>", "data": "<base64>" },
+          "note": { "epk": "…", "iv": "…", "data": "…" },
+          "passwordFingerprint": "<hex, 16 bytes>",
+          "noteFingerprint": "<hex, 16 bytes>"
+        }
+      ]
     }
   ]
 }
 ```
+
+Vaults in format 1 (early development versions) are no longer supported.
 
 Writes are atomic: the app writes a temporary file, then renames it over the vault.
 
@@ -106,7 +133,7 @@ encrypted files. The settings aren't secret and are stored as plain JSON:
 - The vault is tied to the Trezor's **seed and passphrase**. If you restore the same seed on another
   Trezor, the vault opens. A different passphrase acts like a different device.
 - **Back up the vault file.** The Trezor holds the keys but not the data.
-- While a session is open, the vault key stays in the process memory. Revealed passwords are kept in
+- While a session is open, the vault key and the fingerprint key stay in the process memory. Revealed passwords are kept in
   memory only as long as they're needed.
 
 ## Usage
@@ -129,26 +156,30 @@ there's no vault yet, it offers to create one.
 │┌─Entry─────────────────────────────────────────────────────────────────┐│
 ││Username:  pavel …                                                     ││
 │└───────────────────────────────────────────────────────────────────────┘│
-│F1Help F2Reveal F3Copy F4Edit F5User F7New F8Delete F9Setup F10Quit      │
+│F1Help F2Reveal F3Copy F4Edit F5Import F6User F7New F8Delete F9Setup F10Qu│
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
 | Key | Action |
 |---|---|
-| Enter, F2 | reveal the password and secret note (confirm on the Trezor) |
+| Enter, F2 | reveal the entry and its history (confirm on the Trezor) |
 | F3 | copy the password to the clipboard (confirm on the Trezor) |
-| F5 | copy the username |
 | F4 / F7, Ins / F8, Del | edit / new entry / delete |
+| F5 | import from Bitwarden (see [Importing](#importing)) |
+| F6 | copy the username |
 | `/` or just start typing | search (same syntax as `list`, below); Esc clears it |
 | F9 | settings: privacy mode and password generator |
 | F1 | help |
+| F10, Ctrl+Q | quit |
+
+The list shows the most recently changed entries first.
 
 Every dialog has its own key bar in the same style (the main one is hidden while a dialog is open):
 F2 saves or confirms, F10 or Esc cancels or closes. In the entry form F3 generates a password, and
 when editing, F4 reveals the current password and secret note (one confirmation on the Trezor) so you
 can see and change them; renaming the entry afterwards needs no second confirmation. When revealing
-an entry, F2 shows or hides the password, F3 copies it and F5 copies the username.
-| F10, Ctrl+Q | quit |
+an entry, F2 shows or hides the password, F3 copies it, F6 copies the username, and F7 / F8 (or
+PgUp / PgDn) page through older versions; the header says which fields changed.
 
 **Settings** (F9):
 - *Privacy mode* (on by default): passwords are masked, typed twice in the entry form and shown
@@ -172,7 +203,9 @@ tpm2 [--dir FOLDER] [<command>]
   device                 show the connected Trezor (no confirmation needed)
   init                   create a new, empty vault
   list  [QUERY...]       unlock the vault and list entries, optionally only matching ones
-  show  <entry>          reveal an entry's password and note (confirm on device)
+  show  <entry> [--history]
+                         reveal an entry's password and note (confirm on device);
+                         --history shows every version
   add   --title T [--username U] [--url URL] [--public-note TEXT] [--generate]
                          add an entry; asks for (or generates) the password,
                          then asks for the secret note
@@ -180,7 +213,32 @@ tpm2 [--dir FOLDER] [<command>]
                 [--password | --generate] [--note]
                          change an entry
   remove <entry>         delete an entry
+  import FILE [--format F] [--dry-run]
+                         import entries from another password manager
 ```
+
+### Importing
+
+Importing needs one confirmation on the Trezor in total (to open the vault), not one per entry:
+secrets are sealed without confirmation, only revealing asks. In the full-screen interface press
+**F5**: it shows what will happen (new / changed / unchanged entries) before doing it, and offers to
+delete the export afterwards. The vault is written once at the end, so an interrupted import changes
+nothing.
+
+Entries the vault already has (the same Bitwarden item, or else the same title, ignoring case, and
+username when that's unambiguous) are updated: if anything changed, including the password (see
+fingerprints above), they get a new version and the old one stays in the history. Running the same
+import again changes nothing.
+
+```
+tpm2 import --dry-run bitwarden_export.json   # see what would be imported, no Trezor needed
+tpm2 import bitwarden_export.json
+```
+
+Supported: **Bitwarden** — the unencrypted `.json` export (all item types) and the `.csv` export
+(logins and secure notes only). The name becomes the title, the first URI the URL, the folder the public
+note. Notes, TOTP seed, further URIs, custom fields and card/identity/SSH key details go into the secret
+note. Delete the export file afterwards: it holds all passwords unencrypted.
 
 The commands follow the settings in the data folder: with privacy mode on, a password is typed
 twice without being shown; with it off, it's typed once in plain sight. `--generate` creates the

@@ -4,6 +4,7 @@ import com.github.ajalt.clikt.core.*
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.multiple
 import com.github.ajalt.clikt.parameters.options.*
+import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.path
 import tpm2.cli.tui.runTui
 import tpm2.trezor.TrezorException
@@ -15,6 +16,8 @@ import tpm2.vault.Settings
 import tpm2.vault.SettingsException
 import tpm2.vault.Vault
 import tpm2.vault.VaultException
+import tpm2.vault.importer.BitwardenImport
+import tpm2.vault.importer.ImportResult
 import java.nio.file.Path
 import java.time.Instant
 import java.util.logging.Level
@@ -23,6 +26,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.io.path.Path
 import kotlin.io.path.exists
+import kotlin.io.path.readText
 import kotlin.system.exitProcess
 
 class Tpm2 : CliktCommand(name = "tpm2") {
@@ -139,7 +143,7 @@ private class ListCommand : VaultCommand("list") {
                 echo("The vault is empty. Add an entry with: tpm2 add --title <title>")
                 return@withVault
             }
-            val entries = vault.search(query).sortedBy { it.title.lowercase() }
+            val entries = vault.search(query).sortedWith(NEWEST_FIRST)
             if (entries.isEmpty()) {
                 echo("No entry matches the search.")
                 return@withVault
@@ -157,16 +161,30 @@ private class ListCommand : VaultCommand("list") {
 
 private class ShowCommand : VaultCommand("show") {
     private val query by argument("entry", help = "ID prefix or title")
+    private val history by option("--history", "-H", help = "Show every version, oldest first").flag()
 
-    override fun help(context: Context) = "Reveal an entry's password and note (confirm on the Trezor)."
+    override fun help(context: Context) =
+        "Reveal an entry's password and note (confirm on the Trezor). Every change is kept as a version."
 
     override fun run() = withVault(vaultPath) { vault ->
         val entry = vault.find(query)
         printEntry(entry)
-        echo("Asking the Trezor to reveal the secret: \"${Vault.entryLabel(entry.title, entry.username)}\"")
-        val secret = vault.reveal(entry.id)
-        echo("Password:  ${secret.password}")
-        if (secret.note.isNotEmpty()) echo("Note:      ${secret.note}")
+        echo("Confirm on the Trezor to reveal the secret…")
+        vault.reveal(entry.id).use { revealed ->
+            val versions = if (history) revealed.versions else listOf(revealed.latest)
+            versions.forEachIndexed { i, v ->
+                if (history) {
+                    echo()
+                    echo("Version ${i + 1} of ${revealed.versions.size}, ${formatTime(v.modified)}")
+                    echo("Title:     ${v.title}")
+                    echo("Username:  ${v.username}")
+                    echo("URL:       ${v.url}")
+                    if (v.publicNote.isNotEmpty()) echo("Info:      ${v.publicNote}")
+                }
+                echo("Password:  ${v.secret.password}")
+                if (v.secret.note.isNotEmpty()) echo("Note:      ${v.secret.note}")
+            }
+        }
     }
 }
 
@@ -219,6 +237,59 @@ private class EditCommand : VaultCommand("edit") {
     }
 }
 
+private class ImportCommand : VaultCommand("import") {
+    private val file by argument("file", help = "The exported file").path(mustExist = true, canBeDir = false, mustBeReadable = true)
+    private val format by option("--format", "-f", help = "File format; by default guessed from the file")
+        .choice("bitwarden-json", "bitwarden-csv")
+    private val dryRun by option("--dry-run", "-n", help = "Only show what would be imported; no Trezor needed").flag()
+
+    override fun help(context: Context) = """
+        Import entries from another password manager. Needs one confirmation on the Trezor in total
+        (to open the vault), not one per entry.
+
+        Supported: Bitwarden's unencrypted .json export (all item types) and its .csv export (logins
+        and secure notes). Entries the vault already has (same Bitwarden item, or same title and
+        username) are updated: if anything changed, they get a new version; the old one stays in the
+        history. Running the same import twice changes nothing.
+    """.trimIndent()
+
+    override fun run() {
+        val text = file.readText()
+        val result: ImportResult = try {
+            when (format) {
+                "bitwarden-json" -> BitwardenImport.parseJson(text)
+                "bitwarden-csv" -> BitwardenImport.parseCsv(text)
+                else -> BitwardenImport.parse(text, file.fileName.toString())
+            }
+        } catch (e: IllegalArgumentException) {
+            throw CliktError(e.message ?: "Can't read $file")
+        }
+        result.skipped.forEach { echo("Skipped $it", err = true) }
+        if (result.entries.isEmpty()) {
+            echo("Nothing to import.")
+            return
+        }
+        if (dryRun) {
+            for (e in result.entries) {
+                echo(listOf(e.title, e.username, e.url, e.publicNote).filter { it.isNotEmpty() }.joinToString("  "))
+            }
+            echo("Would import ${result.entries.size} entries.")
+            return
+        }
+        requireVault(vaultPath)
+        withVault(vaultPath) { vault ->
+            val plan = vault.planImport(result.entries)
+            echo("New: ${plan.added}, changed: ${plan.updated}, unchanged: ${plan.unchanged}")
+            if (plan.added + plan.updated == 0) return@withVault
+            echo("Encrypting on the Trezor (no confirmation needed)…")
+            vault.applyImport(plan) { done -> print("\r  $done / ${plan.items.size}") }
+            println()
+            echo("Imported: ${plan.added} new entries, ${plan.updated} updated with a new version.")
+        }
+        echo("Delete the export now, it holds your passwords unencrypted: $file")
+    }
+}
+
 private class RemoveCommand : VaultCommand("remove") {
     private val query by argument("entry", help = "ID prefix or title")
     private val yes by option("--yes", "-y", help = "Don't ask for confirmation").flag()
@@ -261,7 +332,11 @@ private fun CliktCommand.printEntry(entry: Entry) {
     echo("URL:       ${entry.url}")
     if (entry.publicNote.isNotEmpty()) echo("Info:      ${entry.publicNote}")
     echo("Modified:  ${time.format(Instant.ofEpochMilli(entry.modified))}")
+    if (entry.versions > 1) echo("Versions:  ${entry.versions} (see them with --history)")
 }
+
+private fun formatTime(millis: Long): String =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(millis))
 
 private fun String.oneLine() = lineSequence().joinToString(" ").let { if (it.length > 60) it.take(59) + "…" else it }
 
@@ -282,6 +357,7 @@ private val usbLogger = Logger.getLogger("net.codecrete.usb").apply { level = Le
 fun main(args: Array<String>) {
     val command = Tpm2().subcommands(
         TuiCommand(), DeviceCommand(), InitCommand(), ListCommand(), ShowCommand(), AddCommand(), EditCommand(), RemoveCommand(),
+        ImportCommand(),
     )
     try {
         command.main(args)

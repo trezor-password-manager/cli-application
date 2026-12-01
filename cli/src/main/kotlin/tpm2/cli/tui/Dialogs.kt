@@ -10,7 +10,10 @@ import com.googlecode.lanterna.input.KeyType
 import com.satoshilabs.trezor.lib.protobuf.PinMatrixRequest
 import tpm2.vault.Entry
 import tpm2.vault.GeneratorSettings
+import tpm2.vault.ImportAction
+import tpm2.vault.ImportPlan
 import tpm2.vault.PasswordGenerator
+import tpm2.vault.Revealed
 import tpm2.vault.Secret
 import tpm2.vault.Settings
 import java.time.Instant
@@ -175,7 +178,7 @@ internal data class EntryForm(
  * When editing, [reveal] (one confirmation on the Trezor) fills in the current password and secret
  * note so they can be seen and changed. It returns `null` if revealing failed (it reports the error).
  */
-internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> Secret?)? = null) :
+internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> Revealed?)? = null) :
     ResultDialog<EntryForm>(if (existing == null) "New entry" else "Edit entry") {
     private var revealed: Secret? = null
 
@@ -217,26 +220,14 @@ internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> 
                 existing == null && password.text.isEmpty() -> "Enter a password."
                 privacy && password.text != repeat.text -> "The passwords don't match."
                 else -> {
-                    var newPassword = password.text.ifEmpty { null }
-                    var newNote = if (existing == null || replaceNote.isChecked) secretNote.text else null
-                    val known = revealed
-                    if (existing != null && known != null) {
-                        // The whole secret is known: hand it over complete so that saving needs no
-                        // second confirmation, or leave it out if nothing about it changes.
-                        val pw = newPassword ?: known.password
-                        val note = newNote ?: known.note
-                        val labelChanged = title.text.trim() != existing.title || username.text.trim() != existing.username
-                        val changed = labelChanged || pw != known.password || note != known.note
-                        newPassword = pw.takeIf { changed }
-                        newNote = note.takeIf { changed }
-                    }
+                    // Unchanged values are fine to pass on: the vault adds a version only if something differs.
                     finish(EntryForm(
                         title = title.text.trim(),
                         username = username.text.trim(),
                         url = url.text.trim(),
                         publicNote = publicNote.text.trim(),
-                        password = newPassword,
-                        secretNote = newNote,
+                        password = password.text.ifEmpty { null },
+                        secretNote = if (existing == null || replaceNote.isChecked) secretNote.text else null,
                     ))
                     ""
                 }
@@ -262,7 +253,7 @@ internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> 
             when {
                 reveal == null -> null
                 revealed == null -> Key(KeyType.F4, "Reveal") {
-                    val secret = reveal()
+                    val secret = reveal()?.latest?.secret
                     if (secret != null) {
                         revealed = secret
                         password.text = secret.password
@@ -301,49 +292,167 @@ internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> 
     }
 }
 
-/** Shows a revealed entry. In privacy mode the password stays masked until F2. */
-internal class RevealDialog(entry: Entry, secret: Secret, clipboard: Clipboard, settings: Settings) :
-    ResultDialog<Unit>(entry.title) {
+/**
+ * Shows a revealed entry, latest version first; F7/F8 (or PgUp/PgDn) page through older versions.
+ * In privacy mode the password stays masked until F2.
+ */
+internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: Settings) :
+    ResultDialog<Unit>(revealed.latest.title) {
+    private val versions = revealed.versions
+    private var index = versions.lastIndex
+    private var hidden = settings.privacyMode
+    private val header = Label("").setForegroundColor(Colors.heading).addStyle(SGR.BOLD)
+    private val changes = hint("")
+    private val title = Label("").setForegroundColor(Colors.title)
+    private val username = Label("").setForegroundColor(Colors.username)
+    private val url = Label("").setForegroundColor(Colors.url)
+    private val publicNote = Label("").setForegroundColor(Colors.note)
+    private val password = Label("").setForegroundColor(Colors.secret).addStyle(SGR.BOLD)
+    private val secretNote = field(
+        rows = versions.maxOf { it.secret.note.lines().size }.coerceIn(2, 8),
+    ).setReadOnly(true)
+    private val status = hint("")
+
     init {
-        val mask = "•".repeat(12)
-        var hidden = settings.privacyMode
-        val password = Label(if (hidden) mask else secret.password).setForegroundColor(Colors.secret).addStyle(SGR.BOLD)
-        val status = hint("")
-        fun value(text: String, color: TextColor) = Label(text).setForegroundColor(color)
-
         val form = Form().apply {
-            row("Title", Colors.title, value(entry.title, Colors.title))
-            row("Username", Colors.username, value(entry.username, Colors.username))
-            row("URL", Colors.url, value(entry.url, Colors.url))
-            if (entry.publicNote.isNotEmpty()) row("Public note", Colors.note, value(entry.publicNote, Colors.note))
+            row("Title", Colors.title, title)
+            row("Username", Colors.username, username)
+            row("URL", Colors.url, url)
+            if (versions.any { it.publicNote.isNotEmpty() }) row("Public note", Colors.note, publicNote)
             row("Password", Colors.secret, password)
-            if (secret.note.isNotEmpty()) {
-                val rows = secret.note.lines().size.coerceIn(2, 8)
-                row("Secret note", Colors.secret, field(secret.note, rows).setReadOnly(true))
-            }
-        }
-
-        lateinit var keys: () -> Array<Key>
-        keys = {
-            arrayOf(
-                Key(KeyType.F2, if (hidden) "Show" else "Hide") {
-                    hidden = !hidden
-                    password.text = if (hidden) mask else secret.password
-                    setKeys(*keys())
-                },
-                Key(KeyType.F3, "Copy password") { status.text = clipboard.copySecret(secret.password) },
-                Key(KeyType.F5, "Copy user") { status.text = clipboard.copy(entry.username) },
-                cancelKey("Close"),
-            )
+            if (versions.any { it.secret.note.isNotEmpty() }) row("Secret note", Colors.secret, secretNote)
         }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
+                addComponent(header)
+                addComponent(changes)
+                addComponent(EmptySpace())
                 addComponent(form, FILL)
                 addComponent(status)
             },
-            *keys(),
         )
+        val current = { versions[index] }
+        lateinit var keys: () -> Array<Key>
+        keys = {
+            listOfNotNull(
+                Key(KeyType.F2, if (hidden) "Show" else "Hide") {
+                    hidden = !hidden
+                    show()
+                    setKeys(*keys())
+                },
+                Key(KeyType.F3, "Copy password") { status.text = clipboard.copySecret(current().secret.password) },
+                Key(KeyType.F6, "Copy user") { status.text = clipboard.copy(current().username) },
+                if (versions.size > 1) Key(KeyType.F7, "Older") { page(-1) } else null,
+                if (versions.size > 1) Key(KeyType.F8, "Newer") { page(+1) } else null,
+                cancelKey("Close"),
+            ).toTypedArray()
+        }
+        setKeys(*keys())
         defaultAction = { close() }
+        show()
+    }
+
+    override fun handleInput(key: KeyStroke): Boolean = when (key.keyType) {
+        KeyType.PageUp -> true.also { page(-1) }
+        KeyType.PageDown -> true.also { page(+1) }
+        else -> super.handleInput(key)
+    }
+
+    private fun page(step: Int) {
+        val next = (index + step).coerceIn(0, versions.lastIndex)
+        if (next == index) return
+        index = next
+        status.text = ""
+        show()
+    }
+
+    private fun show() {
+        val v = versions[index]
+        header.text = buildString {
+            append("Version ${index + 1} of ${versions.size}")
+            if (index == versions.lastIndex) append(" (latest)")
+            append(" · ${formatTime(v.modified)}")
+        }
+        val previous = versions.getOrNull(index - 1)
+        changes.text = when {
+            previous == null -> if (versions.size > 1) "First version. F8 newer." else ""
+            else -> "Changed: " + listOfNotNull(
+                "title".takeIf { v.title != previous.title },
+                "username".takeIf { v.username != previous.username },
+                "URL".takeIf { v.url != previous.url },
+                "public note".takeIf { v.publicNote != previous.publicNote },
+                "password".takeIf { v.secret.password != previous.secret.password },
+                "secret note".takeIf { v.secret.note != previous.secret.note },
+            ).joinToString(", ").ifEmpty { "nothing" }
+        }
+        title.text = v.title
+        username.text = v.username
+        url.text = v.url
+        publicNote.text = v.publicNote.lines().joinToString(" ")
+        password.text = if (hidden) "•".repeat(12) else v.secret.password
+        secretNote.text = v.secret.note
+    }
+}
+
+/** Asks for the export file to import. */
+internal class ImportDialog : ResultDialog<java.nio.file.Path>("Import") {
+    init {
+        val path = field(System.getProperty("user.home") + java.io.File.separator)
+        val error = ErrorLabel()
+        val ok = {
+            val text = path.text.trim().replaceFirst(Regex("^~(?=/|$)"), System.getProperty("user.home"))
+            val file = kotlin.io.path.Path(text)
+            if (java.nio.file.Files.isRegularFile(file)) finish(file) else error.text = "No such file."
+        }
+        layout(
+            Panel(LinearLayout(Direction.VERTICAL)).apply {
+                addComponent(heading("Bitwarden export"))
+                addComponent(hint("In Bitwarden: File › Export vault, format .json (not the encrypted one) or .csv."))
+                addComponent(EmptySpace())
+                addComponent(Form().apply { row("File", Colors.title, path) }, FILL)
+                addComponent(EmptySpace())
+                addComponent(Label(
+                    "New entries are added. Entries the vault already has (same Bitwarden item, or\n" +
+                        "same title and username) get a new version if anything changed; the old\n" +
+                        "version stays in the history. Importing needs no confirmation on the Trezor.",
+                ))
+                addComponent(error)
+            },
+            Key(KeyType.F2, "Next", ok),
+            cancelKey(),
+        )
+        defaultAction = ok
+    }
+}
+
+/** Shows what an import will do and asks to go ahead. */
+internal class ImportPlanDialog(plan: ImportPlan, skipped: List<String>) : ResultDialog<Boolean>("Import") {
+    init {
+        fun names(action: ImportAction) =
+            plan.items.filter { it.action == action }.map { it.entry.title }.let { titles ->
+                if (titles.size <= 6) titles.joinToString(", ") else titles.take(6).joinToString(", ") + ", … (${titles.size - 6} more)"
+            }
+        val summary = Panel(GridLayout(3).setHorizontalSpacing(2).setVerticalSpacing(0)).apply {
+            fun row(name: String, color: TextColor, count: Int, details: String) {
+                addComponent(fieldName(name, color))
+                addComponent(Label(count.toString()).addStyle(SGR.BOLD))
+                addComponent(hint(details), GRID_FILL)
+            }
+            row("New", Colors.url, plan.added, names(ImportAction.ADD))
+            row("Changed", Colors.username, plan.updated, names(ImportAction.UPDATE))
+            row("Unchanged", Colors.title, plan.unchanged, "")
+            if (skipped.isNotEmpty()) row("Skipped", Colors.secret, skipped.size, skipped.take(3).joinToString("; "))
+        }
+        val nothing = plan.added + plan.updated == 0
+        layout(
+            Panel(LinearLayout(Direction.VERTICAL)).apply {
+                addComponent(summary, FILL)
+                addComponent(EmptySpace())
+                addComponent(Label(if (nothing) "The vault is already up to date." else "Changed entries get a new version; the old one stays in the history."))
+            },
+            Key(KeyType.F2, if (nothing) "OK" else "Import") { finish(true) },
+            cancelKey(),
+        )
     }
 }
 
@@ -433,10 +542,11 @@ internal fun showHelp(gui: WindowBasedTextGUI) {
     }
     val body = Panel(LinearLayout(Direction.VERTICAL)).apply {
         addComponent(keys(
-            "Enter, F2" to "reveal the entry (confirm on the Trezor)",
+            "Enter, F2" to "reveal the entry and its history (confirm on the Trezor)",
             "F3" to "copy the password (confirm on the Trezor)",
             "F4" to "edit the entry (in the form, F4 reveals the password)",
-            "F5" to "copy the username",
+            "F5" to "import from Bitwarden (new entries, new versions of changed ones)",
+            "F6" to "copy the username",
             "F7, Ins" to "new entry",
             "F8, Del" to "delete the entry",
             "F9" to "settings: privacy mode, password generator",

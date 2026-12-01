@@ -55,3 +55,7 @@ private fun <T> openVault(client: TrezorClient, path: Path, block: (Vault) -> T)
     println("Unlocking vault ${path.toAbsolutePath()}")
     return Vault.open(FileVaultStorage(path), TrezorDeviceCipher(client)).use(block)
 }
+
+/** The default order of entries: most recently modified first, then by title. */
+val NEWEST_FIRST: Comparator<tpm2.vault.Entry> =
+    compareByDescending<tpm2.vault.Entry> { it.modified }.thenBy { it.title.lowercase() }

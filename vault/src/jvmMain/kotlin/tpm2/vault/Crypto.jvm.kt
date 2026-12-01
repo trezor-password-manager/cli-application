@@ -1,8 +1,16 @@
 package tpm2.vault
 
+import java.math.BigInteger
 import java.security.GeneralSecurityException
+import java.security.KeyFactory
+import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.spec.NamedParameterSpec
+import java.security.spec.XECPrivateKeySpec
+import java.security.spec.XECPublicKeySpec
 import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
+import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
@@ -21,6 +29,32 @@ internal actual fun aesGcmDecrypt(key: ByteArray, iv: ByteArray, ciphertext: Byt
     }
 
 internal actual fun currentTimeMillis(): Long = System.currentTimeMillis()
+
+internal actual fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)
+
+internal actual fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray =
+    Mac.getInstance("HmacSHA256").run {
+        init(SecretKeySpec(key, "HmacSHA256"))
+        doFinal(data)
+    }
+
+internal actual fun x25519(scalar: ByteArray, u: ByteArray): ByteArray {
+    require(scalar.size == 32 && u.size == 32) { "X25519 needs 32-byte inputs" }
+    val keys = KeyFactory.getInstance("XDH")
+    val private = keys.generatePrivate(XECPrivateKeySpec(NamedParameterSpec.X25519, scalar))
+    // u is little-endian; RFC 7748 ignores its top bit.
+    val coordinate = u.reversedArray().also { it[0] = (it[0].toInt() and 0x7F).toByte() }
+    val public = keys.generatePublic(XECPublicKeySpec(NamedParameterSpec.X25519, BigInteger(1, coordinate)))
+    return try {
+        KeyAgreement.getInstance("XDH").run {
+            init(private)
+            doPhase(public, true)
+            generateSecret()
+        }
+    } catch (e: GeneralSecurityException) {
+        throw VaultCryptoException("Invalid public key", e)
+    }
+}
 
 private fun gcm(mode: Int, key: ByteArray, iv: ByteArray, aad: ByteArray): Cipher {
     require(key.size == KEY_SIZE) { "Key must be $KEY_SIZE bytes" }

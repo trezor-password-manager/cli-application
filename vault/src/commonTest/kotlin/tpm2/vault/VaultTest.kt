@@ -9,12 +9,16 @@ class VaultTest {
      */
     private class FakeDevice(private val seed: Int = 1) : DeviceCipher {
         var confirmations = 0
+        val asked = mutableListOf<String>()
 
         override fun cipherKeyValue(
             path: String, label: String, value: ByteArray,
             encrypt: Boolean, askOnEncrypt: Boolean, askOnDecrypt: Boolean,
         ): ByteArray {
-            if (if (encrypt) askOnEncrypt else askOnDecrypt) confirmations++
+            if (if (encrypt) askOnEncrypt else askOnDecrypt) {
+                confirmations++
+                asked += label
+            }
             val pad = "$seed|$path|$label|$askOnEncrypt|$askOnDecrypt".hashCode()
             return ByteArray(value.size) { i -> (value[i].toInt() xor (pad shr (i % 4 * 8)) xor i * 31).toByte() }
         }
@@ -31,6 +35,28 @@ class VaultTest {
     private fun reopen(device: DeviceCipher = this.device) = Vault.open(storage, device)
 
     @Test
+    fun addAllNeedsNoConfirmationAndWritesOnce() {
+        Vault.create(storage, device).close()
+        var writes = 0
+        val counting = object : VaultStorage {
+            override fun read() = storage.read()
+            override fun write(data: ByteArray) { writes++; storage.write(data) }
+        }
+        val before = device.confirmations
+        val progress = mutableListOf<Int>()
+        Vault.open(counting, device).use { vault ->
+            vault.addAll((1..50).map { NewEntry("Site $it", "user$it", "", Secret("pw$it")) }, progress::add)
+        }
+        assertEquals(1, device.confirmations - before, "only opening the vault confirms")
+        assertEquals(1, writes)
+        assertEquals((1..50).toList(), progress)
+        reopen().use { vault ->
+            assertEquals(50, vault.entries.size)
+            assertEquals("pw7", vault.reveal(vault.entries.single { it.title == "Site 7" }.id).latest.secret.password)
+        }
+    }
+
+    @Test
     fun createAddRevealAcrossSessions() {
         Vault.create(storage, device).use { it.add("GitHub", "pavel", "https://github.com", Secret("s3cret", "2fa codes")) }
         assertEquals(1, device.confirmations, "creating confirms once, adding needs none")
@@ -40,8 +66,9 @@ class VaultTest {
             assertEquals("GitHub", entry.title)
             assertEquals("pavel", entry.username)
             assertEquals(2, device.confirmations, "opening confirms once")
-            assertEquals(Secret("s3cret", "2fa codes"), vault.reveal(entry.id))
+            assertEquals(Secret("s3cret", "2fa codes"), vault.reveal(entry.id).latest.secret)
             assertEquals(3, device.confirmations, "each reveal confirms once")
+            assertEquals("Unlock GitHub for pavel?", device.asked.last())
         }
     }
 
@@ -53,28 +80,112 @@ class VaultTest {
     }
 
     @Test
-    fun editTitleReSealsSecret() {
+    fun renameRelabelsTheKey() {
         val id = Vault.create(storage, device).use { it.add("Old", "user", "", Secret("pw", "n")).id }
         reopen().use { vault ->
             val before = device.confirmations
             vault.edit(id, title = "New")
-            assertEquals(before + 1, device.confirmations, "re-sealing needs the old secret")
+            assertEquals(before + 1, device.confirmations, "re-wrapping the key needs it unwrapped once")
         }
         reopen().use { vault ->
             assertEquals("New", vault.entry(id).title)
-            assertEquals(Secret("pw", "n"), vault.reveal(id))
+            assertEquals(Secret("pw", "n"), vault.reveal(id).latest.secret)
+            assertEquals("Unlock New for user?", device.asked.last())
         }
     }
 
     @Test
-    fun editMetadataOrFullSecretNeedsNoReveal() {
-        val id = Vault.create(storage, device).use { it.add("Site", "user", "", Secret("pw")).id }
+    fun renameAfterRevealNeedsNoSecondConfirmation() {
+        val id = Vault.create(storage, device).use { it.add("Old", "user", "", Secret("pw")).id }
+        reopen().use { vault ->
+            vault.reveal(id).use { revealed ->
+                val before = device.confirmations
+                vault.edit(id, title = "New", revealed = revealed)
+                assertEquals(before, device.confirmations)
+            }
+        }
+        reopen().use { vault -> assertEquals("pw", vault.reveal(id).latest.secret.password) }
+        assertEquals("Unlock New for user?", device.asked.last())
+    }
+
+    @Test
+    fun renameWithoutRelabelKeepsTheDeviceLabel() {
+        val id = Vault.create(storage, device).use { it.add("Old", "user", "", Secret("pw")).id }
+        reopen().use { vault ->
+            val before = device.confirmations
+            vault.edit(id, title = "New", relabel = false)
+            assertEquals(before, device.confirmations)
+            vault.reveal(id)
+            assertEquals("Unlock Old for user?", device.asked.last())
+        }
+    }
+
+    @Test
+    fun editsNeedNoConfirmation() {
+        val id = Vault.create(storage, device).use { it.add("Site", "user", "", Secret("pw", "note")).id }
         reopen().use { vault ->
             val before = device.confirmations
             vault.edit(id, url = "https://example.com")
-            vault.edit(id, password = "new", note = "")
+            vault.edit(id, password = "new")
+            vault.edit(id, note = "new note")
             assertEquals(before, device.confirmations)
-            assertEquals(Secret("new"), vault.reveal(id))
+            assertEquals(Secret("new", "new note"), vault.reveal(id).latest.secret)
+        }
+    }
+
+    @Test
+    fun everyChangeIsAVersionAndUnchangedEditsAddNone() {
+        val id = Vault.create(storage, device).use { it.add("Site", "user", "", Secret("pw1", "note")).id }
+        reopen().use { vault ->
+            vault.edit(id, password = "pw2")
+            vault.edit(id, password = "pw2", note = "note", title = "Site")
+            assertEquals(2, vault.entry(id).versions, "the second edit changed nothing")
+            vault.edit(id, url = "https://example.com")
+            val history = vault.reveal(id).versions
+            assertEquals(listOf("pw1", "pw2", "pw2"), history.map { it.secret.password })
+            assertEquals(listOf("", "", "https://example.com"), history.map { it.url })
+            assertEquals(listOf("note", "note", "note"), history.map { it.secret.note })
+        }
+    }
+
+    @Test
+    fun importAddsUpdatesAndSkipsUnchanged() {
+        Vault.create(storage, device).use { vault ->
+            vault.addAll(listOf(
+                NewEntry("GitHub", "pavel", "https://github.com", Secret("old"), importId = "bitwarden:1"),
+                NewEntry("Bank", "p123", "https://bank.example", Secret("same")),
+            ))
+        }
+        reopen().use { vault ->
+            val before = device.confirmations
+            val incoming = listOf(
+                NewEntry("GitHub renamed", "pavel", "https://github.com", Secret("new"), importId = "bitwarden:1"),
+                NewEntry("bank", "p123", "https://bank.example", Secret("same"), importId = "bitwarden:2"),
+                NewEntry("Mail", "me", "", Secret("x"), importId = "bitwarden:3"),
+            )
+            val plan = vault.planImport(incoming)
+            assertEquals(listOf(ImportAction.UPDATE, ImportAction.UPDATE, ImportAction.ADD), plan.items.map { it.action })
+
+            vault.applyImport(plan)
+            assertEquals(before, device.confirmations, "importing needs no confirmation")
+            assertEquals(3, vault.entries.size)
+            val github = vault.entries.single { it.importId == "bitwarden:1" }
+            assertEquals(2, github.versions)
+            assertEquals(listOf("old", "new"), vault.reveal(github.id).versions.map { it.secret.password })
+
+            val again = vault.planImport(incoming)
+            assertEquals(listOf(ImportAction.UNCHANGED, ImportAction.UNCHANGED, ImportAction.UNCHANGED), again.items.map { it.action })
+            assertEquals("bitwarden:2", vault.entries.single { it.title == "bank" }.importId, "matched by name, then remembered")
+        }
+    }
+
+    @Test
+    fun importDoesNotMatchAmbiguousNames() {
+        Vault.create(storage, device).use { vault ->
+            vault.add("Same", "user", "", Secret("1"))
+            vault.add("Same", "user", "", Secret("2"))
+            val plan = vault.planImport(listOf(NewEntry("Same", "user", "", Secret("1"))))
+            assertEquals(ImportAction.ADD, plan.items.single().action)
         }
     }
 
@@ -83,7 +194,7 @@ class VaultTest {
         val id = Vault.create(storage, device).use { it.add("Site", "user", "", Secret("pw", "note")).id }
         reopen().use { vault ->
             vault.edit(id, password = "new")
-            assertEquals(Secret("new", "note"), vault.reveal(id))
+            assertEquals(Secret("new", "note"), vault.reveal(id).latest.secret)
         }
     }
 
@@ -126,7 +237,7 @@ class VaultTest {
     fun tamperedHeaderIsRejected() {
         Vault.create(storage, device).close()
         val text = storage.data!!.decodeToString()
-        storage.data = text.replace("\"version\": 1", "\"version\": 2").encodeToByteArray()
+        storage.data = text.replace("\"version\": 2", "\"version\": 3").encodeToByteArray()
         assertFailsWith<VaultException> { reopen() }
     }
 
@@ -139,12 +250,32 @@ class VaultTest {
         }
         rewriteContent { content ->
             val (x, y) = content.entries
-            VaultContent(listOf(x.copy(secret = y.secret), y.copy(secret = x.secret)))
+            VaultContent(listOf(x.copy(versions = y.versions), y.copy(versions = x.versions)))
         }
         reopen().use { vault ->
             assertFailsWith<VaultCryptoException> { vault.reveal(a) }
             assertFailsWith<VaultCryptoException> { vault.reveal(b) }
         }
+    }
+
+    @Test
+    fun swappedKeysAreRejected() {
+        val (a, _) = Vault.create(storage, device).use {
+            it.add("Same", "user", "", Secret("1")).id to it.add("Same", "user", "", Secret("2")).id
+        }
+        rewriteContent { content ->
+            val (x, y) = content.entries
+            VaultContent(listOf(x.copy(wrappedKey = y.wrappedKey), y))
+        }
+        reopen().use { vault -> assertFailsWith<VaultCryptoException> { vault.reveal(a) } }
+    }
+
+    @Test
+    fun formatOneIsRefusedWithAnExplanation() {
+        Vault.create(storage, device).close()
+        storage.data = storage.data!!.decodeToString().replace("\"version\": 2", "\"version\": 1").encodeToByteArray()
+        val e = assertFailsWith<VaultException> { reopen() }
+        assertTrue("format 1" in e.message!!)
     }
 
     /** Decrypts the vault's first layer, transforms it and encrypts it back, as an attacker with the vault key could. */
