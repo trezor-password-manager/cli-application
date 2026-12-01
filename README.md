@@ -7,7 +7,8 @@ every password reveal has to be confirmed on the device's screen.
 Written in Kotlin Multiplatform. It talks to the Trezor directly over USB, so it needs no Trezor
 Suite or Trezor Bridge. Everything it needs runs inside the JVM and ships in a single runnable JAR.
 
-> **Status:** early development. The command-line interface and a local vault file work.
+> **Status:** early development. The command-line and full-screen terminal interfaces and a local
+> vault file work.
 > The GUI, the newer Trezor Host Protocol (THP), Android support and sync are still to come
 > (see [Roadmap](#roadmap)).
 
@@ -98,8 +99,48 @@ Writes are atomic: the app writes a temporary file, then renames it over the vau
 
 ## Usage
 
+### Full-screen interface
+
+Run `tpm2` without a command (or `tpm2 tui`) for a Midnight Commander–style interface. It connects to
+the Trezor and unlocks the vault once (PIN, passphrase and one confirmation), then keeps the session
+open: browsing and searching need nothing more, and each reveal is one confirmation on the device. If
+there's no vault yet, it offers to create one.
+
 ```
-tpm2 [--vault FILE] <command>
+┌──tpm2 — ~/.local/share/tpm2/vault.tpm2──────────────────────────────────┐
+│Search: github                                                     2 of 3│
+│┌───────────────────────────────────────────────────────────────────────┐│
+││Title          Username         URL                       Note         ││
+││GitHub         pavel            https://github.com/login  work account ││
+││My Bank        p123             https://bank.example      savings and …││
+│└───────────────────────────────────────────────────────────────────────┘│
+│┌─Entry─────────────────────────────────────────────────────────────────┐│
+││Username:  pavel …                                                     ││
+│└───────────────────────────────────────────────────────────────────────┘│
+│ 1Help    2Reveal  3Copy    4Edit    5User    7New     8Delete  10Quit   │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+| Key | Action |
+|---|---|
+| Enter, F2 | reveal the password and secret note (confirm on the Trezor) |
+| F3 | copy the password to the clipboard (confirm on the Trezor) |
+| F5 | copy the username |
+| F4 / F7, Ins / F8, Del | edit / new entry / delete |
+| `/` or just start typing | search (same syntax as `list`, below); Esc clears it |
+| F1 | help |
+| F10, Ctrl+Q | quit |
+
+Copied passwords are removed from the clipboard after 30 seconds and when you quit (if the clipboard
+still holds them). Clipboard managers may keep their own copy. The clipboard needs a graphical
+session; over SSH, use reveal instead. If the Trezor is unplugged, the next action reconnects to it.
+
+### Commands
+
+```
+tpm2 [--vault FILE] [<command>]
+
+  tui                    full-screen interface (the default without a command)
 
   device                 show the connected Trezor (no confirmation needed)
   init                   create a new, empty vault
@@ -170,6 +211,7 @@ vault/    Vault format and operations (KMP)
   commonMain   model, two-layer sealing, VaultSession (list / reveal / add / edit / remove)
   jvmMain      AES-GCM and random numbers (JCA), file storage
 cli/      Command-line application (JVM), builds the runnable JAR
+  tui/         full-screen interface (Lanterna)
 ```
 
 `commonMain` code is written to be shared later with the Android and GUI targets. Only the USB
@@ -184,10 +226,11 @@ on the roadmap.
 ## Roadmap
 
 1. ~~CLI with a local vault: list, show, add, edit, remove~~
-2. THP transport (Noise XX handshake, code-entry pairing, stored pairing credentials)
-3. Desktop GUI (Compose Multiplatform)
-4. Android target (USB via `UsbManager`)
-5. Sync (e.g. Dropbox / WebDAV / any synced folder), password generator, clipboard with auto-clear
+2. ~~Full-screen terminal interface~~
+3. THP transport (Noise XX handshake, code-entry pairing, stored pairing credentials)
+4. Desktop GUI (Compose Multiplatform)
+5. Android target (USB via `UsbManager`)
+6. Sync (e.g. Dropbox / WebDAV / any synced folder), password generator, auto-lock after inactivity
 
 ## License
 

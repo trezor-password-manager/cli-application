@@ -5,6 +5,7 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.multiple
 import com.github.ajalt.clikt.parameters.options.*
 import com.github.ajalt.clikt.parameters.types.path
+import tpm2.cli.tui.runTui
 import tpm2.trezor.TrezorException
 import tpm2.vault.Entry
 import tpm2.vault.EntryQuery
@@ -25,11 +26,21 @@ class Tpm2 : CliktCommand(name = "tpm2") {
     private val vault by option("--vault", envvar = "TPM2_VAULT", help = "Vault file").path()
         .default(defaultVaultPath(), defaultForHelp = "platform data directory")
 
-    override fun help(context: Context) = "Password manager secured by a Trezor."
+    override val invokeWithoutSubcommand = true
+
+    override fun help(context: Context) =
+        "Password manager secured by a Trezor. Without a command, opens the full-screen interface."
 
     override fun run() {
         currentContext.obj = vault
+        if (currentContext.invokedSubcommand == null) runTui(vault)
     }
+}
+
+private class TuiCommand : VaultCommand("tui") {
+    override fun help(context: Context) = "Open the full-screen interface (the default without a command)."
+
+    override fun run() = runTui(vaultPath)
 }
 
 private abstract class VaultCommand(name: String) : CliktCommand(name) {
@@ -230,7 +241,7 @@ private val usbLogger = Logger.getLogger("net.codecrete.usb").apply { level = Le
 
 fun main(args: Array<String>) {
     val command = Tpm2().subcommands(
-        DeviceCommand(), InitCommand(), ListCommand(), ShowCommand(), AddCommand(), EditCommand(), RemoveCommand(),
+        TuiCommand(), DeviceCommand(), InitCommand(), ListCommand(), ShowCommand(), AddCommand(), EditCommand(), RemoveCommand(),
     )
     try {
         command.main(args)

@@ -11,6 +11,7 @@ dependencies {
     implementation(project(":trezor"))
     implementation(project(":vault"))
     implementation(libs.clikt)
+    implementation(libs.lanterna)
 }
 
 application {
