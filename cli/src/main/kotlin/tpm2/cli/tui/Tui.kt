@@ -297,7 +297,8 @@ private class TuiApp(
     private fun edit() {
         val vault = vault ?: return
         val entry = selected() ?: return
-        val form = EntryDialog(entry, settings).showDialog(gui) ?: return
+        val revealSecret = { attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id) } } }
+        val form = EntryDialog(entry, settings, revealSecret).showDialog(gui) ?: return
         attempt {
             worker.run("Saving “${form.title}”…") {
                 vault.edit(entry.id, form.title, form.username, form.url, form.password, form.secretNote, form.publicNote)

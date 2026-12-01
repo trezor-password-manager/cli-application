@@ -144,8 +144,10 @@ there's no vault yet, it offers to create one.
 | F1 | help |
 
 Every dialog has its own key bar in the same style (the main one is hidden while a dialog is open):
-F2 saves or confirms, F10 or Esc cancels or closes. In the entry form F3 generates a password; when
-revealing an entry F2 shows or hides the password, F3 copies it and F5 copies the username.
+F2 saves or confirms, F10 or Esc cancels or closes. In the entry form F3 generates a password, and
+when editing, F4 reveals the current password and secret note (one confirmation on the Trezor) so you
+can see and change them; renaming the entry afterwards needs no second confirmation. When revealing
+an entry, F2 shows or hides the password, F3 copies it and F5 copies the username.
 | F10, Ctrl+Q | quit |
 
 **Settings** (F9):

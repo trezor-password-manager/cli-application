@@ -171,9 +171,14 @@ internal data class EntryForm(
 /**
  * Add/edit form. In privacy mode the password is masked and typed twice; otherwise it's typed once in
  * plain sight.
+ *
+ * When editing, [reveal] (one confirmation on the Trezor) fills in the current password and secret
+ * note so they can be seen and changed. It returns `null` if revealing failed (it reports the error).
  */
-internal class EntryDialog(existing: Entry?, settings: Settings) :
+internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> Secret?)? = null) :
     ResultDialog<EntryForm>(if (existing == null) "New entry" else "Edit entry") {
+    private var revealed: Secret? = null
+
     init {
         val privacy = settings.privacyMode
         val title = field(existing?.title ?: "")
@@ -212,13 +217,26 @@ internal class EntryDialog(existing: Entry?, settings: Settings) :
                 existing == null && password.text.isEmpty() -> "Enter a password."
                 privacy && password.text != repeat.text -> "The passwords don't match."
                 else -> {
+                    var newPassword = password.text.ifEmpty { null }
+                    var newNote = if (existing == null || replaceNote.isChecked) secretNote.text else null
+                    val known = revealed
+                    if (existing != null && known != null) {
+                        // The whole secret is known: hand it over complete so that saving needs no
+                        // second confirmation, or leave it out if nothing about it changes.
+                        val pw = newPassword ?: known.password
+                        val note = newNote ?: known.note
+                        val labelChanged = title.text.trim() != existing.title || username.text.trim() != existing.username
+                        val changed = labelChanged || pw != known.password || note != known.note
+                        newPassword = pw.takeIf { changed }
+                        newNote = note.takeIf { changed }
+                    }
                     finish(EntryForm(
                         title = title.text.trim(),
                         username = username.text.trim(),
                         url = url.text.trim(),
                         publicNote = publicNote.text.trim(),
-                        password = password.text.ifEmpty { null },
-                        secretNote = if (existing == null || replaceNote.isChecked) secretNote.text else null,
+                        password = newPassword,
+                        secretNote = newNote,
                     ))
                     ""
                 }
@@ -234,14 +252,51 @@ internal class EntryDialog(existing: Entry?, settings: Settings) :
                 generated.text = "${e.message} Fix it in the settings (F9)."
             }
         }
+        fun setMasked(masked: Boolean) {
+            password.setMask(if (masked) '*' else null)
+            repeat.setMask(if (masked) '*' else null)
+        }
+
+        lateinit var keys: () -> Array<Key>
+        val revealKey = {
+            when {
+                reveal == null -> null
+                revealed == null -> Key(KeyType.F4, "Reveal") {
+                    val secret = reveal()
+                    if (secret != null) {
+                        revealed = secret
+                        password.text = secret.password
+                        repeat.text = secret.password
+                        replaceNote.isChecked = true
+                        secretNote.isEnabled = true
+                        secretNote.text = secret.note
+                        setMasked(false)
+                        generated.text = "Current password and secret note revealed."
+                        setKeys(*keys())
+                    }
+                }
+                // Revealed: in privacy mode F4 hides and shows the password again.
+                privacy -> Key(KeyType.F4, if (password.mask == null) "Hide" else "Show") {
+                    setMasked(password.mask == null)
+                    setKeys(*keys())
+                }
+                else -> null
+            }
+        }
+        keys = {
+            listOfNotNull(
+                Key(KeyType.F2, "Save", save),
+                Key(KeyType.F3, "Generate", generate),
+                revealKey(),
+                cancelKey(),
+            ).toTypedArray()
+        }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 addComponent(form, FILL)
                 addComponent(error)
             },
-            Key(KeyType.F2, "Save", save),
-            Key(KeyType.F3, "Generate", generate),
-            cancelKey(),
+            *keys(),
         )
     }
 }
@@ -380,7 +435,7 @@ internal fun showHelp(gui: WindowBasedTextGUI) {
         addComponent(keys(
             "Enter, F2" to "reveal the entry (confirm on the Trezor)",
             "F3" to "copy the password (confirm on the Trezor)",
-            "F4" to "edit the entry",
+            "F4" to "edit the entry (in the form, F4 reveals the password)",
             "F5" to "copy the username",
             "F7, Ins" to "new entry",
             "F8, Del" to "delete the entry",
