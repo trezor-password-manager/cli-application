@@ -1,0 +1,87 @@
+package tpm2.vault.importer
+
+import tpm2.vault.Secret
+import kotlin.test.*
+
+class BitwardenImportTest {
+    private val json = """
+        {
+          "encrypted": false,
+          "folders": [{"id": "f1", "name": "Work"}],
+          "items": [
+            {"id": "1", "folderId": "f1", "type": 1, "name": "GitHub", "notes": "recovery codes in safe",
+             "favorite": false,
+             "fields": [{"name": "PIN", "value": "1234", "type": 1}],
+             "login": {"uris": [{"match": null, "uri": "https://github.com/login"}, {"uri": "https://gist.github.com"}],
+                       "username": "pavel", "password": "s3cret", "totp": "otpauth://totp/x"}},
+            {"id": "2", "folderId": null, "type": 2, "name": "Wifi", "notes": "password: hunter2", "secureNote": {"type": 0}},
+            {"id": "3", "folderId": null, "type": 3, "name": "Visa",
+             "card": {"cardholderName": "P N", "brand": "Visa", "number": "4111", "expMonth": "1", "expYear": "2030", "code": "123"}},
+            {"id": "4", "type": 99, "name": "Future"}
+          ]
+        }
+    """.trimIndent()
+
+    @Test
+    fun jsonLoginsNotesAndCards() {
+        val result = BitwardenImport.parseJson(json)
+        assertEquals(3, result.entries.size)
+        assertEquals(listOf("Future: unknown item type 99"), result.skipped)
+
+        val github = result.entries[0]
+        assertEquals("GitHub", github.title)
+        assertEquals("pavel", github.username)
+        assertEquals("https://github.com/login", github.url)
+        assertEquals("Work", github.publicNote)
+        assertEquals("bitwarden:1", github.importId)
+        assertEquals("s3cret", github.secret.password)
+        assertEquals(
+            "recovery codes in safe\n\nTOTP: otpauth://totp/x\n\nOther URLs: https://gist.github.com\n\nPIN: 1234",
+            github.secret.note,
+        )
+
+        val wifi = result.entries[1]
+        assertEquals(Secret("", "password: hunter2"), wifi.secret)
+        assertEquals("", wifi.publicNote)
+
+        val card = result.entries[2].secret.note
+        assertTrue("Card\nCardholder name: P N\n" in card, card)
+        assertTrue("Code: 123" in card, card)
+    }
+
+    @Test
+    fun encryptedJsonIsRejected() {
+        val e = assertFailsWith<IllegalArgumentException> { BitwardenImport.parseJson("""{"encrypted": true, "items": []}""") }
+        assertTrue("encrypted" in e.message!!)
+        assertFailsWith<IllegalArgumentException> { BitwardenImport.parseJson("""{"something": 1}""") }
+        assertFailsWith<IllegalArgumentException> { BitwardenImport.parseJson("not json") }
+    }
+
+    @Test
+    fun csvLoginsAndNotes() {
+        val csv = "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\r\n" +
+            "Work,1,login,GitHub,\"two\nlines\",\"PIN: 1234\",0,\"https://github.com,https://gist.github.com\",pavel,\"pa,ss\"\"word\",\r\n" +
+            ",,note,Wifi,hunter2,,0,,,,\r\n"
+        val result = BitwardenImport.parseCsv(csv)
+        assertEquals(2, result.entries.size)
+        val github = result.entries[0]
+        assertEquals("GitHub", github.title)
+        assertEquals("https://github.com", github.url)
+        assertEquals("Work", github.publicNote)
+        assertEquals("pa,ss\"word", github.secret.password)
+        assertEquals("two\nlines\n\nOther URLs: https://gist.github.com\n\nPIN: 1234", github.secret.note)
+        assertEquals(Secret("", "hunter2"), result.entries[1].secret)
+    }
+
+    @Test
+    fun csvWithOtherColumnsIsRejected() {
+        assertFailsWith<IllegalArgumentException> { BitwardenImport.parseCsv("url,username,password\nx,y,z\n") }
+    }
+
+    @Test
+    fun csvParser() {
+        assertEquals(listOf(listOf("a", "b,c", "d\"e"), listOf("", "x", "")), Csv.parse("﻿a,\"b,c\",\"d\"\"e\"\n,x,\n"))
+        assertEquals(listOf(listOf("last")), Csv.parse("last"))
+        assertFailsWith<IllegalArgumentException> { Csv.parse("\"open") }
+    }
+}
