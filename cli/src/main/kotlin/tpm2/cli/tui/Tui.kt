@@ -5,10 +5,13 @@ import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.TextColor
 import com.googlecode.lanterna.graphics.SimpleTheme
 import com.googlecode.lanterna.gui2.*
+import com.googlecode.lanterna.gui2.table.DefaultTableCellRenderer
 import com.googlecode.lanterna.gui2.table.Table
+import com.googlecode.lanterna.gui2.table.TableHeaderRenderer
 import com.googlecode.lanterna.gui2.table.TableModel
 import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
+import com.googlecode.lanterna.screen.Screen
 import com.googlecode.lanterna.terminal.DefaultTerminalFactory
 import com.googlecode.lanterna.terminal.ansi.UnixLikeTerminal
 import tpm2.vault.*
@@ -23,13 +26,17 @@ internal interface SessionDevice : DeviceCipher, AutoCloseable {
 }
 
 /** Runs the full-screen interface until the user quits. */
-fun runTui(vaultPath: Path) = runTui(vaultPath, ::TuiDevice)
+fun runTui(folder: AppFolder) = runTui(folder, ::TuiDevice)
 
-internal fun runTui(vaultPath: Path, newDevice: (Worker) -> SessionDevice) {
-    val screen = DefaultTerminalFactory()
+internal fun runTui(folder: AppFolder, newDevice: (Worker) -> SessionDevice) = runTui(
+    DefaultTerminalFactory()
         .setUnixTerminalCtrlCBehaviour(UnixLikeTerminal.CtrlCBehaviour.TRAP)
         .setTerminalEmulatorTitle("tpm2")
-        .createScreen()
+        .createScreen(),
+    folder, newDevice,
+)
+
+internal fun runTui(screen: Screen, folder: AppFolder, newDevice: (Worker) -> SessionDevice) {
     screen.startScreen()
     try {
         val gui = MultiWindowTextGUI(screen, TextColor.ANSI.BLACK)
@@ -40,7 +47,7 @@ internal fun runTui(vaultPath: Path, newDevice: (Worker) -> SessionDevice) {
             TextColor.ANSI.BLACK, TextColor.ANSI.CYAN, // selected
             TextColor.ANSI.BLACK, // GUI background
         )
-        TuiApp(gui, vaultPath, newDevice).use { it.run() }
+        TuiApp(gui, folder, newDevice).use { it.run() }
     } finally {
         screen.stopScreen()
     }
@@ -48,15 +55,17 @@ internal fun runTui(vaultPath: Path, newDevice: (Worker) -> SessionDevice) {
 
 private class TuiApp(
     private val gui: WindowBasedTextGUI,
-    private val vaultPath: Path,
+    private val folder: AppFolder,
     newDevice: (Worker) -> SessionDevice,
 ) : AutoCloseable {
     private val worker = Worker(gui)
     private val device = newDevice(worker)
     private val clipboard = Clipboard()
     private var vault: Vault? = null
+    private val vaultPath: Path get() = folder.vaultFile
+    private var settings = Settings()
 
-    private val window = BasicWindow("tpm2 — $vaultPath")
+    private val window = BasicWindow("tpm2 — ${folder.path}")
     private val search = TextBox(TerminalSize(30, 1))
     private val count = Label("")
     private var shown: List<Entry> = emptyList()
@@ -64,25 +73,72 @@ private class TuiApp(
         override fun handleKeyStroke(keyStroke: KeyStroke): Interactable.Result =
             super.handleKeyStroke(keyStroke).also { showDetails() }
     }
-    private val details = Label("")
+    private val detailTitle = Label("").setForegroundColor(Colors.title).addStyle(SGR.BOLD)
+    private val detailUsername = Label("").setForegroundColor(Colors.username)
+    private val detailUrl = Label("").setForegroundColor(Colors.url)
+    private val detailNote = Label("").setForegroundColor(Colors.note)
+    private val detailModified = Label("")
+    private val keyBar = KeyBar(
+        listOf(
+            Key(KeyType.F1, "Help") { showHelp(gui) },
+            Key(KeyType.F2, "Reveal") { reveal(copy = false) },
+            Key(KeyType.F3, "Copy") { reveal(copy = true) },
+            Key(KeyType.F4, "Edit") { edit() },
+            Key(KeyType.F5, "User") { selected()?.let { message(clipboard.copy(it.username)) } },
+            Key(KeyType.F7, "New") { add() },
+            Key(KeyType.F8, "Delete") { delete() },
+            Key(KeyType.F9, "Setup") { editSettings() },
+            Key(KeyType.F10, "Quit") { window.close() },
+        ),
+        hidden = { gui.windows.size > 1 }, // a dialog is open; it shows its own keys
+    )
 
     init {
         search.setTextChangeListener { _, _ -> refresh() }
         table.setSelectAction { reveal(copy = false) }
+        table.tableCellRenderer = object : DefaultTableCellRenderer<String>() {
+            override fun applyStyle(
+                table: Table<String>, cell: String?, columnIndex: Int, rowIndex: Int, isSelected: Boolean,
+                textGUIGraphics: TextGUIGraphics,
+            ) {
+                super.applyStyle(table, cell, columnIndex, rowIndex, isSelected, textGUIGraphics)
+                if (!isSelected) textGUIGraphics.setForegroundColor(COLUMN_COLORS[columnIndex])
+                if (columnIndex == 0) textGUIGraphics.enableModifiers(SGR.BOLD)
+            }
+        }
+        table.tableHeaderRenderer = object : TableHeaderRenderer<String> {
+            override fun getPreferredSize(table: Table<String>, label: String, columnIndex: Int) = TerminalSize(label.length, 1)
+
+            override fun drawHeader(table: Table<String>, label: String, index: Int, textGUIGraphics: TextGUIGraphics) {
+                textGUIGraphics.applyThemeStyle(table.themeDefinition.normal)
+                    .setForegroundColor(COLUMN_COLORS[index])
+                    .enableModifiers(SGR.BOLD, SGR.UNDERLINE)
+                    .putString(0, 0, label)
+            }
+        }
+
+        val details = Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpacing(0)).apply {
+            fun row(name: String, color: TextColor?, value: Label) {
+                addComponent(if (color == null) Label(name) else fieldName(name, color))
+                addComponent(value, GRID_FILL)
+            }
+            row("Title", Colors.title, detailTitle)
+            row("Username", Colors.username, detailUsername)
+            row("URL", Colors.url, detailUrl)
+            row("Note", Colors.note, detailNote)
+            row("Modified", null, detailModified)
+        }
 
         val searchRow = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
-            addComponent(Label("Search:"))
+            addComponent(Label("Search:").setForegroundColor(Colors.heading).addStyle(SGR.BOLD))
             addComponent(search, LinearLayout.createLayoutData(LinearLayout.Alignment.Fill, LinearLayout.GrowPolicy.CanGrow))
             addComponent(count)
         }
         window.component = Panel(LinearLayout(Direction.VERTICAL)).apply {
-            addComponent(searchRow, LinearLayout.createLayoutData(LinearLayout.Alignment.Fill))
-            addComponent(
-                table.withBorder(Borders.singleLine()),
-                LinearLayout.createLayoutData(LinearLayout.Alignment.Fill, LinearLayout.GrowPolicy.CanGrow),
-            )
-            addComponent(details.withBorder(Borders.singleLine("Entry")), LinearLayout.createLayoutData(LinearLayout.Alignment.Fill))
-            addComponent(keyBar(), LinearLayout.createLayoutData(LinearLayout.Alignment.Fill))
+            addComponent(searchRow, FILL)
+            addComponent(table.withBorder(Borders.singleLine()), FILL_GROW)
+            addComponent(details.withBorder(Borders.singleLine("Entry")), FILL)
+            addComponent(keyBar, FILL)
         }
         window.setHints(listOf(Window.Hint.FULL_SCREEN))
         window.addWindowListener(object : WindowListenerAdapter() {
@@ -96,6 +152,7 @@ private class TuiApp(
 
     fun run() {
         gui.addWindow(window)
+        loadSettings()
         if (!unlock()) return
         refresh()
         table.takeFocus()
@@ -108,15 +165,32 @@ private class TuiApp(
         clipboard.close()
     }
 
+    /** Reads the settings; if they are broken, says so and runs with the defaults (the file stays as it is). */
+    private fun loadSettings() {
+        settings = try {
+            folder.loadSettings()
+        } catch (e: Exception) {
+            showError(gui, Exception("${folder.settingsFile}: ${e.message}\n\nUsing the default settings."))
+            Settings()
+        }
+    }
+
+    private fun editSettings() {
+        val changed = SettingsDialog(settings).showDialog(gui) ?: return
+        if (attempt { folder.saveSettings(changed) } == null) return
+        settings = changed
+        message("Settings saved")
+    }
+
     /** Opens (or offers to create) the vault. Returns false if the user gave up. */
     private fun unlock(): Boolean {
         while (true) {
             try {
                 vault = if (vaultPath.exists()) {
-                    worker.run("Unlocking the vault…") { Vault.open(FileVaultStorage(vaultPath), device) }
+                    worker.run("Unlocking the vault…") { Vault.open(folder.vaultStorage(), device) }
                 } else {
                     if (!confirm(gui, "No vault", "There is no vault at\n$vaultPath\n\nCreate a new one?")) return false
-                    worker.run("Creating the vault…") { Vault.create(FileVaultStorage(vaultPath), device) }
+                    worker.run("Creating the vault…") { Vault.create(folder.vaultStorage(), device) }
                 }
                 return true
             } catch (e: Exception) {
@@ -130,14 +204,9 @@ private class TuiApp(
     private fun handleKey(key: KeyStroke): Boolean {
         val tableFocused = table.isFocused
         when {
-            key.keyType == KeyType.F1 -> showHelp(gui)
-            key.keyType == KeyType.F2 -> reveal(copy = false)
-            key.keyType == KeyType.F3 -> reveal(copy = true)
-            key.keyType == KeyType.F4 -> edit()
-            key.keyType == KeyType.F5 -> selected()?.let { message(clipboard.copy(it.username)) }
-            key.keyType == KeyType.F7 || (tableFocused && key.keyType == KeyType.Insert) -> add()
-            key.keyType == KeyType.F8 || (tableFocused && key.keyType == KeyType.Delete) -> delete()
-            key.keyType == KeyType.F10 -> window.close()
+            keyBar.handle(key) -> {}
+            tableFocused && key.keyType == KeyType.Insert -> add()
+            tableFocused && key.keyType == KeyType.Delete -> delete()
             key.isCtrlDown && key.character?.lowercaseChar() in setOf('q', 'c') -> window.close()
             key.keyType == KeyType.Escape -> {
                 if (search.text.isNotEmpty()) search.text = ""
@@ -183,12 +252,11 @@ private class TuiApp(
 
     private fun showDetails() {
         val e = selected()
-        details.text = if (e == null) {
-            if (vault?.entries?.isEmpty() == true) "The vault is empty. Press F7 to add an entry.\n\n\n" else "No entry selected.\n\n\n"
-        } else {
-            "Username:  ${e.username}\nURL:       ${e.url}\nNote:      ${e.publicNote.lines().joinToString(" ")}\n" +
-                "Modified:  ${formatTime(e.modified)}"
-        }
+        detailTitle.text = e?.title ?: if (vault?.entries?.isEmpty() == true) "The vault is empty. Press F7 to add an entry." else "No entry selected."
+        detailUsername.text = e?.username ?: ""
+        detailUrl.text = e?.url ?: ""
+        detailNote.text = e?.publicNote?.lines()?.joinToString(" ") ?: ""
+        detailModified.text = e?.let { formatTime(it.modified) } ?: ""
     }
 
     /** Splits the window width between the columns; the cells are cut to fit with "…". */
@@ -209,12 +277,12 @@ private class TuiApp(
         val entry = selected() ?: return
         val vault = vault ?: return
         val secret = attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id) } } ?: return
-        if (copy) message(clipboard.copySecret(secret.password)) else RevealDialog(entry, secret, clipboard).showDialog(gui)
+        if (copy) message(clipboard.copySecret(secret.password)) else RevealDialog(entry, secret, clipboard, settings).showDialog(gui)
     }
 
     private fun add() {
         val vault = vault ?: return
-        val form = EntryDialog(null).showDialog(gui) ?: return
+        val form = EntryDialog(null, settings).showDialog(gui) ?: return
         val entry = attempt {
             worker.run("Saving “${form.title}”…") {
                 vault.add(form.title, form.username, form.url, Secret(form.password!!, form.secretNote ?: ""), form.publicNote)
@@ -229,7 +297,7 @@ private class TuiApp(
     private fun edit() {
         val vault = vault ?: return
         val entry = selected() ?: return
-        val form = EntryDialog(entry).showDialog(gui) ?: return
+        val form = EntryDialog(entry, settings).showDialog(gui) ?: return
         attempt {
             worker.run("Saving “${form.title}”…") {
                 vault.edit(entry.id, form.title, form.username, form.url, form.password, form.secretNote, form.publicNote)
@@ -261,17 +329,8 @@ private class TuiApp(
             null
         }
 
-    /** Midnight Commander–style function key bar. */
-    private fun keyBar(): Panel {
-        val bar = Panel(LinearLayout(Direction.HORIZONTAL).setSpacing(0))
-        for ((key, name) in listOf("1" to "Help", "2" to "Reveal", "3" to "Copy", "4" to "Edit", "5" to "User", "7" to "New", "8" to "Delete", "10" to "Quit")) {
-            bar.addComponent(Label(" $key").setForegroundColor(TextColor.ANSI.WHITE).setBackgroundColor(TextColor.ANSI.BLACK).addStyle(SGR.BOLD))
-            bar.addComponent(Label(name.padEnd(7)).setForegroundColor(TextColor.ANSI.BLACK).setBackgroundColor(TextColor.ANSI.CYAN))
-        }
-        return bar
-    }
-
     private companion object {
         val COLUMNS = arrayOf("Title", "Username", "URL", "Note")
+        val COLUMN_COLORS = listOf(Colors.title, Colors.username, Colors.url, Colors.note)
     }
 }

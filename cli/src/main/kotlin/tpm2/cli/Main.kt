@@ -7,9 +7,12 @@ import com.github.ajalt.clikt.parameters.options.*
 import com.github.ajalt.clikt.parameters.types.path
 import tpm2.cli.tui.runTui
 import tpm2.trezor.TrezorException
+import tpm2.vault.AppFolder
 import tpm2.vault.Entry
 import tpm2.vault.EntryQuery
-import tpm2.vault.FileVaultStorage
+import tpm2.vault.PasswordGenerator
+import tpm2.vault.Settings
+import tpm2.vault.SettingsException
 import tpm2.vault.Vault
 import tpm2.vault.VaultException
 import java.nio.file.Path
@@ -23,8 +26,10 @@ import kotlin.io.path.exists
 import kotlin.system.exitProcess
 
 class Tpm2 : CliktCommand(name = "tpm2") {
-    private val vault by option("--vault", envvar = "TPM2_VAULT", help = "Vault file").path()
-        .default(defaultVaultPath(), defaultForHelp = "platform data directory")
+    private val dir by option(
+        "--dir", "-d", envvar = "TPM2_DIR",
+        help = "Folder with the vault, the settings and (later) encrypted files; created when needed",
+    ).path(canBeFile = false).default(defaultDir(), defaultForHelp = "platform data directory")
 
     override val invokeWithoutSubcommand = true
 
@@ -32,19 +37,56 @@ class Tpm2 : CliktCommand(name = "tpm2") {
         "Password manager secured by a Trezor. Without a command, opens the full-screen interface."
 
     override fun run() {
-        currentContext.obj = vault
-        if (currentContext.invokedSubcommand == null) runTui(vault)
+        val folder = AppFolder(dir)
+        currentContext.obj = folder
+        if (currentContext.invokedSubcommand == null) runTui(folder)
     }
 }
 
 private class TuiCommand : VaultCommand("tui") {
     override fun help(context: Context) = "Open the full-screen interface (the default without a command)."
 
-    override fun run() = runTui(vaultPath)
+    override fun run() = runTui(folder)
 }
 
 private abstract class VaultCommand(name: String) : CliktCommand(name) {
-    protected val vaultPath by requireObject<Path>()
+    protected val folder by requireObject<AppFolder>()
+    protected val vaultPath: Path get() = folder.vaultFile
+
+    protected val settings: Settings by lazy {
+        try {
+            folder.loadSettings()
+        } catch (e: SettingsException) {
+            throw CliktError("${folder.settingsFile}: ${e.message}")
+        }
+    }
+
+    /**
+     * Asks for a new password, or generates one if [generate]. In privacy mode it's typed twice
+     * without echo; otherwise once, visibly.
+     */
+    protected fun newPassword(generate: Boolean): String {
+        if (generate) {
+            val password = try {
+                PasswordGenerator.generate(settings.generator)
+            } catch (e: IllegalArgumentException) {
+                throw CliktError("Password generator: ${e.message} Fix it in ${folder.settingsFile} or in the full-screen interface (F9).")
+            }
+            if (settings.privacyMode) {
+                echo("Generated a ${password.length}-character password (reveal it with: tpm2 show).")
+            } else {
+                echo("Generated password: $password")
+            }
+            return password
+        }
+        if (!settings.privacyMode) {
+            return Console.readLine("Password: ").ifEmpty { throw CliktError("Password must not be empty") }
+        }
+        val password = Console.readSecret("Password: ")
+        if (password.isEmpty()) throw CliktError("Password must not be empty")
+        if (Console.readSecret("Repeat password: ") != password) throw CliktError("Passwords don't match")
+        return password
+    }
 }
 
 private class DeviceCommand : CliktCommand("device") {
@@ -68,7 +110,7 @@ private class InitCommand : VaultCommand("init") {
     override fun run() {
         if (vaultPath.exists()) throw UsageError("$vaultPath already exists")
         withTrezor { client ->
-            Vault.create(FileVaultStorage(vaultPath), TrezorDeviceCipher(client)).close()
+            Vault.create(folder.vaultStorage(), TrezorDeviceCipher(client)).close()
         }
         echo("Created vault $vaultPath")
     }
@@ -133,11 +175,13 @@ private class AddCommand : VaultCommand("add") {
     private val username by option("--username", "-u").default("")
     private val url by option("--url").default("")
     private val publicNote by option("--public-note", "-N", help = "Note that isn't secret; searchable").default("")
+    private val generate by option("--generate", "-g", help = "Generate the password instead of asking for it").flag()
 
     override fun help(context: Context) = "Add an entry."
 
     override fun run() {
-        val password = readNewPassword()
+        requireVault(vaultPath)
+        val password = newPassword(generate)
         val note = Console.readLine("Secret note (optional): ")
         withVault(vaultPath) { vault ->
             val entry = vault.add(title, username, url, tpm2.vault.Secret(password, note), publicNote)
@@ -152,6 +196,7 @@ private class EditCommand : VaultCommand("edit") {
     private val username by option("--username", "-u")
     private val url by option("--url")
     private val password by option("--password", "-p", help = "Ask for a new password").flag()
+    private val generate by option("--generate", "-g", help = "Generate a new password").flag()
     private val note by option("--note", "-n", help = "Ask for a new secret note").flag()
     private val publicNote by option("--public-note", "-N", help = "New note that isn't secret; searchable")
 
@@ -159,14 +204,16 @@ private class EditCommand : VaultCommand("edit") {
         "Change an entry. Changing the title or username re-seals the secret (confirm on the Trezor)."
 
     override fun run() {
-        if (listOf(title, username, url, publicNote).all { it == null } && !password && !note) {
-            throw UsageError("Nothing to change. Use --title, --username, --url, --public-note, --password or --note.")
+        if (listOf(title, username, url, publicNote).all { it == null } && !password && !generate && !note) {
+            throw UsageError("Nothing to change. Use --title, --username, --url, --public-note, --password, --generate or --note.")
         }
-        val newPassword = if (password) readNewPassword() else null
+        if (password && generate) throw UsageError("Use either --password or --generate, not both.")
+        requireVault(vaultPath)
+        val changedPassword = if (password || generate) newPassword(generate) else null
         val newNote = if (note) Console.readLine("New secret note: ") else null
         withVault(vaultPath) { vault ->
             val entry = vault.find(query)
-            val updated = vault.edit(entry.id, title, username, url, newPassword, newNote, publicNote)
+            val updated = vault.edit(entry.id, title, username, url, changedPassword, newNote, publicNote)
             echo("Updated ${updated.title} (${updated.id.take(ID_LENGTH)})")
         }
     }
@@ -218,14 +265,7 @@ private fun CliktCommand.printEntry(entry: Entry) {
 
 private fun String.oneLine() = lineSequence().joinToString(" ").let { if (it.length > 60) it.take(59) + "…" else it }
 
-private fun readNewPassword(): String {
-    val password = Console.readSecret("Password: ")
-    if (password.isEmpty()) throw CliktError("Password must not be empty")
-    if (Console.readSecret("Repeat password: ") != password) throw CliktError("Passwords don't match")
-    return password
-}
-
-private fun defaultVaultPath(): Path {
+private fun defaultDir(): Path {
     val os = System.getProperty("os.name").lowercase()
     val home = System.getProperty("user.home")
     val dir = when {
@@ -233,7 +273,7 @@ private fun defaultVaultPath(): Path {
         os.contains("mac") -> Path(home, "Library", "Application Support", "tpm2")
         else -> Path(System.getenv("XDG_DATA_HOME")?.takeIf { it.isNotEmpty() } ?: "$home/.local/share", "tpm2")
     }
-    return dir.resolve("vault.tpm2")
+    return dir
 }
 
 // Held in a field: java.util.logging only keeps weak references to configured loggers.

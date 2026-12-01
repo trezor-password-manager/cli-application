@@ -1,5 +1,6 @@
 package tpm2.cli.tui
 
+import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.gui2.*
 import com.googlecode.lanterna.input.KeyType
 import java.util.concurrent.atomic.AtomicBoolean
@@ -12,7 +13,7 @@ import kotlin.concurrent.thread
  */
 internal class Worker(val gui: WindowBasedTextGUI) {
     private val label = Label("")
-    private val hint = Label("")
+    private val keyBar = KeyBar(listOf(Key(KeyType.F10, "Cancel") { cancelled.set(true) }))
     private var message = ""
     private val cancelled = AtomicBoolean(false)
 
@@ -23,14 +24,22 @@ internal class Worker(val gui: WindowBasedTextGUI) {
     fun <T> run(message: String, task: () -> T): T {
         this.message = message
         label.text = message
-        hint.text = ""
+        keyBar.setVisible(false)
         cancelled.set(false)
         val window = BasicWindow().apply {
             setHints(listOf(Window.Hint.CENTERED, Window.Hint.MODAL))
-            component = Panel(LinearLayout(Direction.VERTICAL)).addComponent(label).addComponent(hint)
+            component = Panel(LinearLayout(Direction.VERTICAL).setSpacing(0)).apply {
+                addComponent(EmptySpace(TerminalSize(MIN_WIDTH, 1)))
+                addComponent(Panel(BorderLayout()).apply {
+                    addComponent(EmptySpace(TerminalSize(1, 1)), BorderLayout.Location.LEFT)
+                    addComponent(label, BorderLayout.Location.CENTER)
+                }, FILL)
+                addComponent(EmptySpace(TerminalSize(1, 1)))
+                addComponent(keyBar, FILL)
+            }
             addWindowListener(object : WindowListenerAdapter() {
                 override fun onInput(basePane: Window, keyStroke: com.googlecode.lanterna.input.KeyStroke, deliverEvent: AtomicBoolean) {
-                    if (keyStroke.keyType == KeyType.Escape) cancelled.set(true)
+                    if (keyStroke.keyType == KeyType.Escape || keyStroke.keyType == KeyType.F10) cancelled.set(true)
                     deliverEvent.set(false)
                 }
             })
@@ -51,7 +60,7 @@ internal class Worker(val gui: WindowBasedTextGUI) {
     /** Replaces the status text under the operation's message. Callable from the worker thread. */
     fun status(text: String, cancellable: Boolean = false) = gui.guiThread.invokeLater {
         label.text = if (text.isEmpty()) message else "$message\n\n$text"
-        hint.text = if (cancellable) "\n[Esc] cancel" else ""
+        keyBar.setVisible(cancellable)
     }
 
     /** Runs [block] (usually a dialog) on the GUI thread and waits for its result. */
@@ -59,5 +68,9 @@ internal class Worker(val gui: WindowBasedTextGUI) {
         var result: Result<T>? = null
         gui.guiThread.invokeAndWait { result = runCatching(block) }
         return result!!.getOrThrow()
+    }
+
+    private companion object {
+        const val MIN_WIDTH = 50
     }
 }

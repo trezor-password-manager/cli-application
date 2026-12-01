@@ -41,8 +41,13 @@ class TrezorDeviceCipher(private val client: TrezorClient) : DeviceCipher {
     ) = client.cipherKeyValue(parseBip32Path(path), label, value, encrypt, askOnEncrypt, askOnDecrypt)
 }
 
-fun <T> withVault(path: Path, block: (Vault) -> T): T {
+/** Fails early, before asking the user for anything, if there is no vault at [path]. */
+fun requireVault(path: Path) {
     if (!path.exists()) throw CliktError("$path does not exist. Create it with: tpm2 init")
+}
+
+fun <T> withVault(path: Path, block: (Vault) -> T): T {
+    requireVault(path)
     return withTrezor { client -> openVault(client, path, block) }
 }
 

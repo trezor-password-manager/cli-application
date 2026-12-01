@@ -89,6 +89,18 @@ The decrypted `data` is JSON as well:
 
 Writes are atomic: the app writes a temporary file, then renames it over the vault.
 
+### Data folder
+
+Everything lives in one folder: the vault (`vault.tpm2`), the settings (`settings.json`) and, later,
+encrypted files. The settings aren't secret and are stored as plain JSON:
+
+```json
+{
+  "privacyMode": true,
+  "generator": { "length": 20, "lowercase": true, "uppercase": true, "digits": true, "symbols": true, "avoidAmbiguous": false }
+}
+```
+
 ### Recovery and caveats
 
 - The vault is tied to the Trezor's **seed and passphrase**. If you restore the same seed on another
@@ -117,7 +129,7 @@ there's no vault yet, it offers to create one.
 │┌─Entry─────────────────────────────────────────────────────────────────┐│
 ││Username:  pavel …                                                     ││
 │└───────────────────────────────────────────────────────────────────────┘│
-│ 1Help    2Reveal  3Copy    4Edit    5User    7New     8Delete  10Quit   │
+│F1Help F2Reveal F3Copy F4Edit F5User F7New F8Delete F9Setup F10Quit      │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -128,8 +140,21 @@ there's no vault yet, it offers to create one.
 | F5 | copy the username |
 | F4 / F7, Ins / F8, Del | edit / new entry / delete |
 | `/` or just start typing | search (same syntax as `list`, below); Esc clears it |
+| F9 | settings: privacy mode and password generator |
 | F1 | help |
+
+Every dialog has its own key bar in the same style (the main one is hidden while a dialog is open):
+F2 saves or confirms, F10 or Esc cancels or closes. In the entry form F3 generates a password; when
+revealing an entry F2 shows or hides the password, F3 copies it and F5 copies the username.
 | F10, Ctrl+Q | quit |
+
+**Settings** (F9):
+- *Privacy mode* (on by default): passwords are masked, typed twice in the entry form and shown
+  only after pressing Show. Turn it off to type a password once in plain sight and see it as soon as
+  it's revealed.
+- *Password generator*: length and which characters to use (lowercase, uppercase, digits, symbols,
+  avoiding look-alikes such as `l`, `1`, `O`, `0`). F3 (Generate) in the entry form fills in a
+  new password following these rules.
 
 Copied passwords are removed from the clipboard after 30 seconds and when you quit (if the clipboard
 still holds them). Clipboard managers may keep their own copy. The clipboard needs a graphical
@@ -138,7 +163,7 @@ session; over SSH, use reveal instead. If the Trezor is unplugged, the next acti
 ### Commands
 
 ```
-tpm2 [--vault FILE] [<command>]
+tpm2 [--dir FOLDER] [<command>]
 
   tui                    full-screen interface (the default without a command)
 
@@ -146,13 +171,19 @@ tpm2 [--vault FILE] [<command>]
   init                   create a new, empty vault
   list  [QUERY...]       unlock the vault and list entries, optionally only matching ones
   show  <entry>          reveal an entry's password and note (confirm on device)
-  add   --title T [--username U] [--url URL] [--public-note TEXT]
-                         add an entry; asks for the password and secret note
+  add   --title T [--username U] [--url URL] [--public-note TEXT] [--generate]
+                         add an entry; asks for (or generates) the password,
+                         then asks for the secret note
   edit  <entry> [--title T] [--username U] [--url URL] [--public-note TEXT]
-                [--password] [--note]
+                [--password | --generate] [--note]
                          change an entry
   remove <entry>         delete an entry
 ```
+
+The commands follow the settings in the data folder: with privacy mode on, a password is typed
+twice without being shown; with it off, it's typed once in plain sight. `--generate` creates the
+password with the generator settings. It's printed only when privacy mode is off; otherwise reveal
+it with `show`.
 
 The **public note** is plain text that isn't secret (what the account is for, which phone has the
 2FA app, …). Like the title, username and URL, it's encrypted only by the vault layer, so it can be
@@ -173,9 +204,9 @@ Fields: `title`, `username` (or `user`), `url`, `note` (the public note).
 
 `<entry>` is a prefix of an entry's ID (as printed by `list`) or its exact title (case-insensitive).
 
-Default vault location: `$XDG_DATA_HOME/tpm2/vault.tpm2` on Linux,
-`~/Library/Application Support/tpm2/vault.tpm2` on macOS, `%APPDATA%\tpm2\vault.tpm2` on Windows.
-You can override it with `--vault` or the `TPM2_VAULT` environment variable.
+Default data folder: `$XDG_DATA_HOME/tpm2` on Linux, `~/Library/Application Support/tpm2` on
+macOS, `%APPDATA%\tpm2` on Windows. You can override it with `--dir` or the `TPM2_DIR` environment
+variable. The vault inside it is always called `vault.tpm2`.
 
 PIN entry: on the Trezor Model T and the Safe family you enter the PIN on the device. On the
 Trezor One, the CLI shows the layout and you type the positions of the digits shown scrambled on the
@@ -208,8 +239,9 @@ trezor/   Trezor communication (KMP)
                Codec v1 framing, TrezorClient (PIN / passphrase / button flow, CipherKeyValue)
   jvmMain      USB link via java-does-usb
 vault/    Vault format and operations (KMP)
-  commonMain   model, two-layer sealing, VaultSession (list / reveal / add / edit / remove)
-  jvmMain      AES-GCM and random numbers (JCA), file storage
+  commonMain   model, two-layer sealing, VaultSession (list / reveal / add / edit / remove),
+               settings, password generator
+  jvmMain      AES-GCM and random numbers (JCA), file storage, data folder layout
 cli/      Command-line application (JVM), builds the runnable JAR
   tui/         full-screen interface (Lanterna)
 ```
@@ -230,7 +262,7 @@ on the roadmap.
 3. THP transport (Noise XX handshake, code-entry pairing, stored pairing credentials)
 4. Desktop GUI (Compose Multiplatform)
 5. Android target (USB via `UsbManager`)
-6. Sync (e.g. Dropbox / WebDAV / any synced folder), password generator, auto-lock after inactivity
+6. Sync (e.g. Dropbox / WebDAV / any synced folder), auto-lock after inactivity
 
 ## License
 
