@@ -20,6 +20,7 @@ import tpm2.vault.importer.BitwardenImport
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.exists
+import kotlin.io.path.fileSize
 import kotlin.io.path.readText
 
 /** The Trezor for the length of a TUI run. */
@@ -42,13 +43,13 @@ internal fun runTui(folder: AppFolder, newDevice: (Worker) -> SessionDevice) = r
 internal fun runTui(screen: Screen, folder: AppFolder, newDevice: (Worker) -> SessionDevice) {
     screen.startScreen()
     try {
-        val gui = MultiWindowTextGUI(screen, TextColor.ANSI.BLACK)
+        val gui = MultiWindowTextGUI(screen, TextColor.ANSI.DEFAULT)
         gui.theme = SimpleTheme.makeTheme(
             true,
-            TextColor.ANSI.WHITE, TextColor.ANSI.BLUE, // base
+            TextColor.ANSI.DEFAULT, TextColor.ANSI.DEFAULT, // base: the terminal's own colors
             TextColor.ANSI.BLACK, TextColor.ANSI.CYAN, // editable
             TextColor.ANSI.BLACK, TextColor.ANSI.CYAN, // selected
-            TextColor.ANSI.BLACK, // GUI background
+            TextColor.ANSI.DEFAULT, // GUI background
         ).apply {
             // Without this the dialogs' shadow is drawn in the base colors and just blanks what's below.
             addOverride(WindowShadowRenderer::class.java, TextColor.ANSI.BLACK_BRIGHT, TextColor.ANSI.BLACK)
@@ -58,6 +59,9 @@ internal fun runTui(screen: Screen, folder: AppFolder, newDevice: (Worker) -> Se
         screen.stopScreen()
     }
 }
+
+/** What the main screen lists. */
+private enum class Mode { PASSWORDS, FILES }
 
 private class TuiApp(
     private val gui: WindowBasedTextGUI,
@@ -70,47 +74,70 @@ private class TuiApp(
     private var vault: Vault? = null
     private val vaultPath: Path get() = folder.vaultFile
     private var settings = Settings()
+    private var mode = Mode.PASSWORDS
+    /** Where the file selector opens; it remembers the last folder used. */
+    private var lastDir: Path = downloadsOrHome()
 
-    private val window = BasicWindow("tpm2 — ${folder.path}")
+    private val window = BasicWindow()
     private val search = TextBox(TerminalSize(30, 1))
     private val count = Label("")
     private var shown: List<Entry> = emptyList()
-    private val table = object : Table<String>(*COLUMNS) {
+    private var shownFiles: List<FileEntry> = emptyList()
+    private val table = object : Table<String>("") {
         override fun handleKeyStroke(keyStroke: KeyStroke): Interactable.Result =
             super.handleKeyStroke(keyStroke).also { showDetails() }
     }
+
     private val detailTitle = Label("").setForegroundColor(Colors.title).addStyle(SGR.BOLD)
     private val detailUsername = Label("").setForegroundColor(Colors.username)
     private val detailUrl = Label("").setForegroundColor(Colors.url)
     private val detailNote = Label("").setForegroundColor(Colors.note)
     private val detailModified = Label("")
-    private val keyBar = KeyBar(
-        listOf(
-            Key(KeyType.F1, "Help") { showHelp(gui) },
-            Key(KeyType.F2, "Reveal") { reveal(copy = false) },
-            Key(KeyType.F3, "Copy") { reveal(copy = true) },
-            Key(KeyType.F4, "Edit") { edit() },
-            Key(KeyType.F5, "Import") { import() },
-            Key(KeyType.F6, "User") { selected()?.let { message(clipboard.copy(it.username)) } },
-            Key(KeyType.F7, "New") { add() },
-            Key(KeyType.F8, "Delete") { delete() },
-            Key(KeyType.F9, "Setup") { editSettings() },
-            Key(KeyType.F10, "Quit") { window.close() },
-        ),
-        hidden = { gui.windows.size > 1 }, // a dialog is open; it shows its own keys
+    private val detailVersions = Label("")
+    private val fileName = Label("").setForegroundColor(Colors.title).addStyle(SGR.BOLD)
+    private val fileSize = Label("").setForegroundColor(Colors.username)
+    private val fileNote = Label("").setForegroundColor(Colors.note)
+    private val fileAdded = Label("")
+    private val entryDetails: Panel
+    private val fileDetails: Panel
+    private val detailsHolder = Panel(LinearLayout(Direction.VERTICAL).setSpacing(0))
+    private val frame: FramePanel
+
+    private val passwordKeys = listOf(
+        Key(KeyType.F1, "Help") { showHelp(gui, files = mode == Mode.FILES) },
+        Key(KeyType.F2, "Reveal") { reveal(copy = false) },
+        Key(KeyType.F3, "Copy") { reveal(copy = true) },
+        Key(KeyType.F4, "Edit") { edit() },
+        Key(KeyType.F5, "Import") { import() },
+        Key(KeyType.F6, "Files") { switchMode() },
+        Key(KeyType.F7, "New") { add() },
+        Key(KeyType.F8, "Delete") { delete() },
+        Key(KeyType.F9, "Setup") { editSettings() },
+        Key(KeyType.F10, "Quit") { window.close() },
     )
+    private val fileKeys = listOf(
+        Key(KeyType.F1, "Help") { showHelp(gui, files = mode == Mode.FILES) },
+        Key(KeyType.F2, "Export") { exportFile() },
+        Key(KeyType.F4, "Edit") { editFile() },
+        Key(KeyType.F6, "Passwords") { switchMode() },
+        Key(KeyType.F7, "Add") { addFile() },
+        Key(KeyType.F8, "Delete") { deleteFile() },
+        Key(KeyType.F9, "Setup") { editSettings() },
+        Key(KeyType.F10, "Quit") { window.close() },
+    )
+    private val keyBar = KeyBar(passwordKeys, hidden = { gui.windows.size > 1 }) // a dialog shows its own keys
 
     init {
         search.setTextChangeListener { _, _ -> refresh() }
-        table.setSelectAction { reveal(copy = false) }
+        table.setSelectAction { if (mode == Mode.PASSWORDS) reveal(copy = false) else exportFile() }
         table.tableCellRenderer = object : DefaultTableCellRenderer<String>() {
             override fun applyStyle(
                 table: Table<String>, cell: String?, columnIndex: Int, rowIndex: Int, isSelected: Boolean,
                 textGUIGraphics: TextGUIGraphics,
             ) {
                 super.applyStyle(table, cell, columnIndex, rowIndex, isSelected, textGUIGraphics)
-                if (!isSelected) textGUIGraphics.setForegroundColor(COLUMN_COLORS[columnIndex])
-                if (columnIndex == 0) textGUIGraphics.enableModifiers(SGR.BOLD)
+                if (!isSelected) textGUIGraphics.setForegroundColor(columnColors()[columnIndex])
+                if (columnIndex == TITLE_COLUMN) textGUIGraphics.enableModifiers(SGR.BOLD)
             }
         }
         table.tableHeaderRenderer = object : TableHeaderRenderer<String> {
@@ -118,36 +145,56 @@ private class TuiApp(
 
             override fun drawHeader(table: Table<String>, label: String, index: Int, textGUIGraphics: TextGUIGraphics) {
                 textGUIGraphics.applyThemeStyle(table.themeDefinition.normal)
-                    .setForegroundColor(COLUMN_COLORS[index])
+                    .setForegroundColor(columnColors()[index])
                     .enableModifiers(SGR.BOLD, SGR.UNDERLINE)
                     .putString(0, 0, label)
             }
         }
 
-        val details = Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpacing(0)).apply {
-            fun row(name: String, color: TextColor?, value: Label) {
-                addComponent(if (color == null) Label(name) else fieldName(name, color))
-                addComponent(value, GRID_FILL)
-            }
-            row("Title", Colors.title, detailTitle)
-            row("Username", Colors.username, detailUsername)
-            row("URL", Colors.url, detailUrl)
-            row("Note", Colors.note, detailNote)
-            row("Modified", null, detailModified)
+        fun grid() = Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpacing(0))
+        fun Panel.row(name: String, color: TextColor?, value: Label) {
+            addComponent(if (color == null) Label(name) else fieldName(name, color))
+            addComponent(value, GRID_FILL)
         }
+        // What on the left; when (and how often changed) at the top right.
+        entryDetails = Panel(BorderLayout()).apply {
+            addComponent(grid().apply {
+                row("Title", Colors.title, detailTitle)
+                row("Username", Colors.username, detailUsername)
+                row("URL", Colors.url, detailUrl)
+                row("Note", Colors.note, detailNote)
+            }, BorderLayout.Location.CENTER)
+            addComponent(grid().apply {
+                row("Modified", null, detailModified)
+                row("Versions", null, detailVersions)
+            }, BorderLayout.Location.RIGHT)
+        }
+        fileDetails = Panel(BorderLayout()).apply {
+            addComponent(grid().apply {
+                row("Name", Colors.title, fileName)
+                row("Size", Colors.username, fileSize)
+                row("Note", Colors.note, fileNote)
+                row("", null, Label("")) // same height as the entry panel, so the list doesn't jump
+            }, BorderLayout.Location.CENTER)
+            addComponent(grid().apply { row("Added", null, fileAdded) }, BorderLayout.Location.RIGHT)
+        }
+        detailsHolder.addComponent(entryDetails, FILL)
 
         val searchRow = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
             addComponent(Label("Search:").setForegroundColor(Colors.heading).addStyle(SGR.BOLD))
             addComponent(search, LinearLayout.createLayoutData(LinearLayout.Alignment.Fill, LinearLayout.GrowPolicy.CanGrow))
             addComponent(count)
         }
-        window.component = Panel(LinearLayout(Direction.VERTICAL)).apply {
-            addComponent(searchRow, FILL)
-            addComponent(table.withBorder(Borders.singleLine()), FILL_GROW)
-            addComponent(details.withBorder(Borders.singleLine("Entry")), FILL)
+        // One frame around search, list and details; neighbouring sections share a single line.
+        frame = FramePanel(listOf(frameTitle(), null, "Entry"))
+            .section(searchRow)
+            .section(table, grow = true)
+            .section(detailsHolder)
+        window.component = Panel(LinearLayout(Direction.VERTICAL).setSpacing(0)).apply {
+            addComponent(frame, FILL_GROW)
             addComponent(keyBar, FILL)
         }
-        window.setHints(listOf(Window.Hint.FULL_SCREEN))
+        window.setHints(listOf(Window.Hint.FULL_SCREEN, Window.Hint.NO_DECORATIONS))
         window.addWindowListener(object : WindowListenerAdapter() {
             override fun onInput(basePane: Window, keyStroke: KeyStroke, deliverEvent: AtomicBoolean) {
                 if (handleKey(keyStroke)) deliverEvent.set(false)
@@ -212,8 +259,8 @@ private class TuiApp(
         val tableFocused = table.isFocused
         when {
             keyBar.handle(key) -> {}
-            tableFocused && key.keyType == KeyType.Insert -> add()
-            tableFocused && key.keyType == KeyType.Delete -> delete()
+            tableFocused && key.keyType == KeyType.Insert -> if (mode == Mode.PASSWORDS) add() else addFile()
+            tableFocused && key.keyType == KeyType.Delete -> if (mode == Mode.PASSWORDS) delete() else deleteFile()
             key.isCtrlDown && key.character?.lowercaseChar() in setOf('q', 'c') -> window.close()
             key.keyType == KeyType.Escape -> {
                 if (search.text.isNotEmpty()) search.text = ""
@@ -232,47 +279,110 @@ private class TuiApp(
         return true
     }
 
-    private fun selected(): Entry? = shown.getOrNull(table.selectedRow)
+    /** F6: passwords ⇄ files. The search is per list, so it's cleared. */
+    private fun switchMode() {
+        mode = if (mode == Mode.PASSWORDS) Mode.FILES else Mode.PASSWORDS
+        keyBar.keys = if (mode == Mode.PASSWORDS) passwordKeys else fileKeys
+        detailsHolder.removeAllComponents()
+        detailsHolder.addComponent(if (mode == Mode.PASSWORDS) entryDetails else fileDetails, FILL)
+        frame.setTitle(0, frameTitle())
+        frame.setTitle(2, if (mode == Mode.PASSWORDS) "Entry" else "File")
+        search.text = ""
+        refresh()
+        table.takeFocus()
+    }
+
+    private fun frameTitle() =
+        "tpm2 — ${if (mode == Mode.PASSWORDS) "passwords" else "files"} — ${shortPath(folder.path, MAX_PATH)}"
+
+    private fun columnColors() =
+        if (mode == Mode.PASSWORDS) listOf(Colors.date, Colors.title, Colors.username, Colors.url, Colors.note)
+        else listOf(Colors.date, Colors.title, Colors.username, Colors.note)
+
+    private fun selected(): Entry? = if (mode == Mode.PASSWORDS) shown.getOrNull(table.selectedRow) else null
+
+    private fun selectedFile(): FileEntry? = if (mode == Mode.FILES) shownFiles.getOrNull(table.selectedRow) else null
 
     private fun refresh() {
         val vault = vault ?: return
-        val previous = selected()?.id
-        val all = vault.entries
-        val (matches, problem) = try {
-            all.filter(EntryQuery.parse(search.text)::matches) to null
+        val query = try {
+            EntryQuery.parse(search.text)
         } catch (e: IllegalArgumentException) {
-            emptyList<Entry>() to e.message
+            null.also {
+                count.text = " ${e.message}"
+                count.foregroundColor = TextColor.ANSI.RED
+            }
         }
-        shown = matches.sortedWith(NEWEST_FIRST)
-        count.text = problem?.let { " $it" } ?: " ${shown.size} of ${all.size}"
-        count.foregroundColor = if (problem != null) TextColor.ANSI.RED else null
-
-        val widths = columnWidths()
-        val model = TableModel<String>(*COLUMNS.mapIndexed { i, name -> fit(name, widths[i]) }.toTypedArray())
-        for (e in shown) {
-            model.addRow(listOf(e.title, e.username, e.url, e.publicNote).mapIndexed { i, cell -> fit(cell, widths[i]) })
+        val width = gui.screen.terminalSize.columns
+        val model: TableModel<String>
+        val previousRow: Int
+        if (mode == Mode.PASSWORDS) {
+            val previous = shown.getOrNull(table.selectedRow)?.id
+            val all = vault.entries
+            shown = if (query == null) emptyList() else all.filter(query::matches).sortedWith(NEWEST_FIRST)
+            if (query != null) countText(shown.size, all.size)
+            val widths = passwordWidths(width)
+            model = TableModel(*PASSWORD_COLUMNS.mapIndexed { i, name -> fit(name, widths[i]) }.toTypedArray())
+            for (e in shown) {
+                model.addRow(listOf(formatDate(e.modified), e.title, e.username, e.url, e.publicNote).mapIndexed { i, cell -> fit(cell, widths[i]) })
+            }
+            previousRow = shown.indexOfFirst { it.id == previous }
+        } else {
+            val previous = shownFiles.getOrNull(table.selectedRow)?.id
+            val all = vault.files
+            // Files are searched like entries: the name as title, the note as public note.
+            shownFiles = if (query == null) emptyList() else all
+                .filter { query.matches(Entry(it.id, it.name, "", "", it.publicNote, it.added, it.added)) }
+                .sortedWith(compareByDescending<FileEntry> { it.added }.thenBy { it.name.lowercase() })
+            if (query != null) countText(shownFiles.size, all.size)
+            val widths = fileWidths(width)
+            model = TableModel(*FILE_COLUMNS.mapIndexed { i, name -> fit(name, widths[i]) }.toTypedArray())
+            for (f in shownFiles) {
+                model.addRow(listOf(formatDate(f.added), f.name, formatSize(f.size), f.publicNote).mapIndexed { i, cell -> fit(cell, widths[i]) })
+            }
+            previousRow = shownFiles.indexOfFirst { it.id == previous }
         }
         table.tableModel = model
-        if (shown.isNotEmpty()) table.selectedRow = shown.indexOfFirst { it.id == previous }.coerceAtLeast(0)
+        if (model.rowCount > 0) table.selectedRow = previousRow.coerceAtLeast(0)
         showDetails()
     }
 
-    private fun showDetails() {
-        val e = selected()
-        detailTitle.text = e?.title ?: if (vault?.entries?.isEmpty() == true) "The vault is empty. Press F7 to add an entry." else "No entry selected."
-        detailUsername.text = e?.username ?: ""
-        detailUrl.text = e?.url ?: ""
-        detailNote.text = e?.publicNote?.lines()?.joinToString(" ") ?: ""
-        detailModified.text = e?.let { formatTime(it.modified) } ?: ""
+    private fun countText(shown: Int, all: Int) {
+        count.text = " $shown of $all"
+        count.foregroundColor = null
     }
 
-    /** Splits the window width between the columns; the cells are cut to fit with "…". */
-    private fun columnWidths(): List<Int> {
-        val available = (gui.screen.terminalSize.columns - 4 - (COLUMNS.size - 1)).coerceAtLeast(40)
+    private fun showDetails() {
+        if (mode == Mode.PASSWORDS) {
+            val e = selected()
+            detailTitle.text = e?.title ?: if (vault?.entries?.isEmpty() == true) "The vault is empty. Press F7 to add an entry." else "No entry selected."
+            detailUsername.text = e?.username ?: ""
+            detailUrl.text = e?.url ?: ""
+            detailNote.text = e?.publicNote?.lines()?.joinToString(" ") ?: ""
+            detailModified.text = e?.let { formatTime(it.modified) } ?: ""
+            detailVersions.text = e?.let { if (it.versions == 1) "1" else "${it.versions} (F2 shows them)" } ?: ""
+        } else {
+            val f = selectedFile()
+            fileName.text = f?.name ?: if (vault?.files?.isEmpty() == true) "No encrypted files yet. Press F7 to add one." else "No file selected."
+            fileSize.text = f?.let { "${formatSize(it.size)} (${"%,d".format(it.size)} bytes)" } ?: ""
+            fileNote.text = f?.publicNote?.lines()?.joinToString(" ") ?: ""
+            fileAdded.text = f?.let { formatTime(it.added) } ?: ""
+        }
+    }
+
+    /** Splits the width between the columns (the frame takes 2, the gaps 1 each); cells are cut with "…". */
+    private fun passwordWidths(width: Int): List<Int> {
+        val available = (width - 2 - (PASSWORD_COLUMNS.size - 1) - DATE_WIDTH).coerceAtLeast(40)
         val title = available * 24 / 100
         val user = available * 22 / 100
         val url = available * 26 / 100
-        return listOf(title, user, url, available - title - user - url)
+        return listOf(DATE_WIDTH, title, user, url, available - title - user - url)
+    }
+
+    private fun fileWidths(width: Int): List<Int> {
+        val available = (width - 2 - (FILE_COLUMNS.size - 1) - DATE_WIDTH - SIZE_WIDTH).coerceAtLeast(40)
+        val name = available * 55 / 100
+        return listOf(DATE_WIDTH, name, SIZE_WIDTH, available - name)
     }
 
     private fun fit(text: String, width: Int): String {
@@ -329,17 +439,17 @@ private class TuiApp(
     /** Imports an export from another password manager: new entries are added, changed ones get a new version. */
     private fun import() {
         val vault = vault ?: return
-        val file = ImportDialog().showDialog(gui) ?: return
-        val result = attempt {
-            if (!file.exists()) throw IllegalArgumentException("$file doesn't exist.")
-            BitwardenImport.parse(file.readText(), file.fileName.toString())
-        } ?: return
+        val file = FileChooserDialog(
+            "Import from Bitwarden", downloadsOrHome(),
+            hintText = "In Bitwarden: File › Export vault, as .json (not the encrypted one) or .csv.",
+        ).showDialog(gui) ?: return
+        val result = attempt { BitwardenImport.parse(file.readText(), file.fileName.toString()) } ?: return
         if (result.entries.isEmpty()) {
             showError(gui, IllegalArgumentException("$file contains no entries to import."))
             return
         }
         val plan = attempt { worker.run("Comparing ${result.entries.size} entries with the vault…") { vault.planImport(result.entries) } } ?: return
-        if (!ImportPlanDialog(plan, result.skipped).showDialog(gui).let { it == true }) return
+        if (ImportPlanDialog(plan, result.skipped).showDialog(gui) != true) return
         if (plan.added + plan.updated > 0) {
             val total = plan.items.size
             attempt {
@@ -363,6 +473,62 @@ private class TuiApp(
         refresh()
     }
 
+    /** F7 in files mode: encrypts a file into the vault folder. The original stays where it is. */
+    private fun addFile() {
+        val vault = vault ?: return
+        val source = FileChooserDialog("Encrypt a file", lastDir).showDialog(gui) ?: return
+        lastDir = source.parent ?: lastDir
+        val total = runCatching { source.fileSize() }.getOrDefault(0)
+        val file = attempt {
+            worker.run("Encrypting “${source.fileName}”…") { vault.importFile(folder, source, progress = progress(total)) }
+        } ?: return
+        search.text = ""
+        refresh()
+        table.selectedRow = shownFiles.indexOfFirst { it.id == file.id }.coerceAtLeast(0)
+        showDetails()
+        message("Encrypted “${file.name}”; the original is still at ${shortPath(source, 40)}")
+    }
+
+    /** F2 / Enter in files mode: decrypts the file to a chosen place (confirm on the Trezor). */
+    private fun exportFile() {
+        val vault = vault ?: return
+        val file = selectedFile() ?: return
+        val target = FileChooserDialog("Export “${file.name}”", lastDir, save = true, suggestedName = file.name).showDialog(gui) ?: return
+        lastDir = target.parent ?: lastDir
+        attempt {
+            worker.run("Decrypting “${file.name}”…") { vault.exportFile(folder, file.id, target, progress(file.size)) }
+        } ?: return
+        message("Saved to ${shortPath(target, 50)}")
+    }
+
+    private fun editFile() {
+        val vault = vault ?: return
+        val file = selectedFile() ?: return
+        val (name, note) = FileDialog(file).showDialog(gui) ?: return
+        attempt { worker.run("Saving “$name”…") { vault.editFile(file.id, name, note) } }
+        refresh()
+    }
+
+    private fun deleteFile() {
+        val vault = vault ?: return
+        val file = selectedFile() ?: return
+        if (!confirm(gui, "Delete", "Delete the encrypted “${file.name}”?\nThis cannot be undone.")) return
+        attempt { vault.deleteFile(folder, file.id) }
+        refresh()
+    }
+
+    /** Progress for the busy window, updated at most once per percent. */
+    private fun progress(total: Long): (Long) -> Unit {
+        var shownPercent = -1
+        return { done ->
+            val percent = if (total <= 0) 100 else (done * 100 / total).toInt()
+            if (percent != shownPercent) {
+                shownPercent = percent
+                worker.status("$percent %  (${formatSize(done)} of ${formatSize(total)})")
+            }
+        }
+    }
+
     private fun message(text: String) {
         count.text = " $text"
         count.foregroundColor = TextColor.ANSI.CYAN
@@ -378,7 +544,11 @@ private class TuiApp(
         }
 
     private companion object {
-        val COLUMNS = arrayOf("Title", "Username", "URL", "Note")
-        val COLUMN_COLORS = listOf(Colors.title, Colors.username, Colors.url, Colors.note)
+        const val MAX_PATH = 40
+        val PASSWORD_COLUMNS = arrayOf("Modified", "Title", "Username", "URL", "Note")
+        val FILE_COLUMNS = arrayOf("Added", "Name", "Size", "Note")
+        const val TITLE_COLUMN = 1
+        const val DATE_WIDTH = 10 // yyyy-MM-dd
+        const val SIZE_WIDTH = 9
     }
 }

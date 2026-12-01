@@ -9,6 +9,7 @@ import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
 import com.satoshilabs.trezor.lib.protobuf.PinMatrixRequest
 import tpm2.vault.Entry
+import tpm2.vault.FileEntry
 import tpm2.vault.GeneratorSettings
 import tpm2.vault.ImportAction
 import tpm2.vault.ImportPlan
@@ -394,34 +395,28 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
     }
 }
 
-/** Asks for the export file to import. */
-internal class ImportDialog : ResultDialog<java.nio.file.Path>("Import") {
+/** Renames an encrypted file or changes its note; returns the new name and note. */
+internal class FileDialog(file: FileEntry) : ResultDialog<Pair<String, String>>("Edit file") {
     init {
-        val path = field(System.getProperty("user.home") + java.io.File.separator)
+        val name = field(file.name)
+        val note = field(file.publicNote, rows = 3)
         val error = ErrorLabel()
-        val ok = {
-            val text = path.text.trim().replaceFirst(Regex("^~(?=/|$)"), System.getProperty("user.home"))
-            val file = kotlin.io.path.Path(text)
-            if (java.nio.file.Files.isRegularFile(file)) finish(file) else error.text = "No such file."
+        val save = {
+            if (name.text.isBlank()) error.text = "The name must not be empty." else finish(name.text.trim() to note.text.trim())
         }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
-                addComponent(heading("Bitwarden export"))
-                addComponent(hint("In Bitwarden: File › Export vault, format .json (not the encrypted one) or .csv."))
-                addComponent(EmptySpace())
-                addComponent(Form().apply { row("File", Colors.title, path) }, FILL)
-                addComponent(EmptySpace())
-                addComponent(Label(
-                    "New entries are added. Entries the vault already has (same Bitwarden item, or\n" +
-                        "same title and username) get a new version if anything changed; the old\n" +
-                        "version stays in the history. Importing needs no confirmation on the Trezor.",
-                ))
+                addComponent(Form().apply {
+                    row("Name", Colors.title, name)
+                    row("Note", Colors.note, note)
+                    note(hint("Not secret: readable when the vault is open; searchable."))
+                    note(hint("Renaming asks the Trezor once: it shows the name when decrypting."))
+                }, FILL)
                 addComponent(error)
             },
-            Key(KeyType.F2, "Next", ok),
+            Key(KeyType.F2, "Save", save),
             cancelKey(),
         )
-        defaultAction = ok
     }
 }
 
@@ -533,41 +528,54 @@ private class ConfirmDialog(title: String, text: String) : ResultDialog<Boolean>
     }
 }
 
-internal fun showHelp(gui: WindowBasedTextGUI) {
+/** Help for the current list: its own keys, the shared ones and how searching works. Fits 80×24. */
+internal fun showHelp(gui: WindowBasedTextGUI, files: Boolean) {
     fun keys(vararg rows: Pair<String, String>) = Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpacing(0)).apply {
         for ((key, what) in rows) {
             addComponent(Label(key).setForegroundColor(Colors.heading).addStyle(SGR.BOLD))
             addComponent(Label(what))
         }
     }
-    val body = Panel(LinearLayout(Direction.VERTICAL)).apply {
-        addComponent(keys(
+    val own = if (files) {
+        arrayOf(
+            "Enter, F2" to "export: decrypt to a chosen place (confirm on the Trezor)",
+            "F4" to "rename the file or change its note",
+            "F6" to "switch to passwords",
+            "F7, Ins" to "encrypt a file into the vault folder",
+            "F8, Del" to "delete the encrypted file",
+        )
+    } else {
+        arrayOf(
             "Enter, F2" to "reveal the entry and its history (confirm on the Trezor)",
-            "F3" to "copy the password (confirm on the Trezor)",
+            "F3" to "copy the password; cleared after ${Clipboard.CLEAR_AFTER_SECONDS} s",
             "F4" to "edit the entry (in the form, F4 reveals the password)",
-            "F5" to "import from Bitwarden (new entries, new versions of changed ones)",
-            "F6" to "copy the username",
+            "F5" to "import from Bitwarden",
+            "F6" to "switch to encrypted files",
             "F7, Ins" to "new entry",
             "F8, Del" to "delete the entry",
+        )
+    }
+    val body = Panel(LinearLayout(Direction.VERTICAL)).apply {
+        addComponent(heading(if (files) "Encrypted files" else "Passwords"))
+        addComponent(keys(
+            *own,
             "F9" to "settings: privacy mode, password generator",
             "F10, ^Q" to "quit",
-            "/" to "search (or just start typing in the list)",
-            "Esc" to "clear the search; in a dialog: cancel",
+            "/, Esc" to "search (or just type in the list); clear it",
         ))
         addComponent(EmptySpace())
         addComponent(heading("Search"))
         addComponent(Label(
-            """
-            Every word must match a whole word in the title, username, URL
-            or public note, ignoring case. Limit a word to one field with
-            title:, user:, url: or note:, for example
-            """.trimIndent(),
+            if (files) {
+                "Every word must match a whole word in the file name or note,\nignoring case. Limit a word with title: (the name) or note:."
+            } else {
+                "Every word must match a whole word in the title, username, URL\nor public note, ignoring case. Limit a word to one field with\ntitle:, user:, url: or note:."
+            },
         ))
-        addComponent(Label("    github pavel\n    username:pavel url:github\n    note:\"work account\"").setForegroundColor(Colors.url))
-        addComponent(EmptySpace())
-        addComponent(hint(
-            "Copied passwords are cleared from the clipboard after\n${Clipboard.CLEAR_AFTER_SECONDS} seconds and when you quit.",
-        ))
+        addComponent(Label(
+            if (files) "    passport scan   title:passport   note:\"tax 2026\""
+            else "    github pavel   user:pavel url:github   note:\"work account\"",
+        ).setForegroundColor(Colors.url))
     }
     TextDialog("Help", body).showDialog(gui)
 }
@@ -582,8 +590,11 @@ internal fun showError(gui: WindowBasedTextGUI, e: Throwable) {
             e.message ?: e.toString()
         else -> e.message ?: e.toString()
     }
-    TextDialog("Error", Label(wrap(text, 60)).setForegroundColor(TextColor.ANSI.WHITE_BRIGHT)).showDialog(gui)
+    TextDialog("Error", Label(wrap(text, 60)).addStyle(SGR.BOLD)).showDialog(gui)
 }
+
+internal fun formatDate(millis: Long): String =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(millis))
 
 internal fun formatTime(millis: Long): String =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(millis))

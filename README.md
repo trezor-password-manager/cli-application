@@ -118,8 +118,8 @@ Writes are atomic: the app writes a temporary file, then renames it over the vau
 
 ### Data folder
 
-Everything lives in one folder: the vault (`vault.tpm2`), the settings (`settings.json`) and, later,
-encrypted files. The settings aren't secret and are stored as plain JSON:
+Everything lives in one folder: the vault (`vault.tpm2`), the settings (`settings.json`) and the
+encrypted files (`files/<id>.tpm2f`). The settings aren't secret and are stored as plain JSON:
 
 ```json
 {
@@ -128,11 +128,29 @@ encrypted files. The settings aren't secret and are stored as plain JSON:
 }
 ```
 
+### Encrypted files
+
+Besides passwords, the vault keeps encrypted files (documents, scans, keys…). Each file gets its own
+random AES-256 key, stored only wrapped by the Trezor under the label `Decrypt <name>?`. Adding a file
+needs no confirmation; exporting (decrypting) it needs one. The name, size and note are kept in the
+vault's encrypted entry list (`"files": [{ "id", "name", "size", "publicNote", "added", "keyLabel",
+"wrappedKey" }]`), so the `files/` folder shows only random IDs.
+
+The content is encrypted in 64 KiB chunks with AES-256-GCM (the STREAM construction), so files of
+any size are encrypted without loading them whole into memory: `"TPM2F001"`, a 7-byte random nonce
+prefix, then each chunk's ciphertext and tag. Each chunk's nonce is the prefix, the chunk number and
+a "last chunk" flag, so reordered, dropped or cut-off chunks are detected; the file ID is associated
+data, so contents can't be swapped between files. Exports go to a temporary file first and replace the
+target only when decryption succeeded.
+
+Adding a file leaves the original where it was: delete it yourself if you no longer need it (on SSDs
+and journaling file systems, deleting doesn't reliably wipe the data).
+
 ### Recovery and caveats
 
 - The vault is tied to the Trezor's **seed and passphrase**. If you restore the same seed on another
   Trezor, the vault opens. A different passphrase acts like a different device.
-- **Back up the vault file.** The Trezor holds the keys but not the data.
+- **Back up the whole folder** (the vault file and `files/`). The Trezor holds the keys but not the data.
 - While a session is open, the vault key and the fingerprint key stay in the process memory. Revealed passwords are kept in
   memory only as long as they're needed.
 
@@ -146,18 +164,18 @@ open: browsing and searching need nothing more, and each reveal is one confirmat
 there's no vault yet, it offers to create one.
 
 ```
-┌──tpm2 — ~/.local/share/tpm2/vault.tpm2──────────────────────────────────┐
-│Search: github                                                     2 of 3│
-│┌───────────────────────────────────────────────────────────────────────┐│
-││Title          Username         URL                       Note         ││
-││GitHub         pavel            https://github.com/login  work account ││
-││My Bank        p123             https://bank.example      savings and …││
-│└───────────────────────────────────────────────────────────────────────┘│
-│┌─Entry─────────────────────────────────────────────────────────────────┐│
-││Username:  pavel …                                                     ││
-│└───────────────────────────────────────────────────────────────────────┘│
-│F1Help F2Reveal F3Copy F4Edit F5Import F6User F7New F8Delete F9Setup F10Qu│
-└─────────────────────────────────────────────────────────────────────────┘
+┌tpm2 — ~/.local/share/tpm2────────────────────────────────────────────────────┐
+│Search: github                                                        2 of 3 │
+├──────────────────────────────────────────────────────────────────────────────┤
+│Modified   Title        Username      URL                       Note          │
+│2026-12-01 GitHub       pavel         https://github.com/login  work account  │
+│2026-11-28 My Bank      p123          https://bank.example      savings and … │
+├Entry─────────────────────────────────────────────────────────────────────────┤
+│Title     GitHub                              Modified  2026-12-01 21:35      │
+│Username  pavel                               Versions  2 (F2 shows them)     │
+│URL       https://github.com/login                                            │
+└──────────────────────────────────────────────────────────────────────────────┘
+F1Help F2Reveal F3Copy F4Edit F5Import F6Files F7New F8Delete F9Setup F10Quit
 ```
 
 | Key | Action |
@@ -166,13 +184,26 @@ there's no vault yet, it offers to create one.
 | F3 | copy the password to the clipboard (confirm on the Trezor) |
 | F4 / F7, Ins / F8, Del | edit / new entry / delete |
 | F5 | import from Bitwarden (see [Importing](#importing)) |
-| F6 | copy the username |
+| F6 | switch to encrypted files (and back) |
 | `/` or just start typing | search (same syntax as `list`, below); Esc clears it |
 | F9 | settings: privacy mode and password generator |
 | F1 | help |
 | F10, Ctrl+Q | quit |
 
 The list shows the most recently changed entries first.
+
+**Files** (F6 switches the list to encrypted files):
+
+| Key | Action |
+|---|---|
+| F7, Ins | encrypt a file into the vault folder (no confirmation) |
+| Enter, F2 | export: decrypt it to a chosen place (confirm on the Trezor) |
+| F4 | rename it or change its note (renaming confirms once: the Trezor shows the name) |
+| F8, Del | delete the encrypted file |
+
+Files are chosen in a file selector: Enter opens a folder or picks a file, Backspace goes up, F3
+shows hidden files, and you can also type a name or path (`~` is your home folder). It starts in
+`~/Downloads` if there is one and remembers the last folder.
 
 Every dialog has its own key bar in the same style (the main one is hidden while a dialog is open):
 F2 saves or confirms, F10 or Esc cancels or closes. In the entry form F3 generates a password, and
@@ -221,7 +252,7 @@ tpm2 [--dir FOLDER] [<command>]
 
 Importing needs one confirmation on the Trezor in total (to open the vault), not one per entry:
 secrets are sealed without confirmation, only revealing asks. In the full-screen interface press
-**F5**: it shows what will happen (new / changed / unchanged entries) before doing it, and offers to
+**F5** and pick the export in the file selector: it shows what will happen (new / changed / unchanged entries) before doing it, and offers to
 delete the export afterwards. The vault is written once at the end, so an interrupted import changes
 nothing.
 

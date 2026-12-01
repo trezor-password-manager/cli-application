@@ -296,6 +296,46 @@ class VaultTest {
     }
 
     @Test
+    fun filesAreListedRenamedAndRemoved() {
+        val key = ByteArray(32)
+        val id = Vault.create(storage, device).use { vault ->
+            val before = device.confirmations
+            val file = vault.addFile("passport.pdf", 1234, "scan") { _, k -> k.copyInto(key) }
+            assertEquals(before, device.confirmations, "adding a file needs no confirmation")
+            file.id
+        }
+        reopen().use { vault ->
+            assertEquals(listOf(FileEntry(id, "passport.pdf", 1234, "scan", vault.file(id).added)), vault.files)
+            val before = device.confirmations
+            assertContentEquals(key, vault.openFile(id) { it.copyOf() }, "the same key comes back")
+            assertEquals(before + 1, device.confirmations)
+            assertEquals("Decrypt passport.pdf?", device.asked.last())
+
+            vault.editFile(id, publicNote = "new note")
+            assertEquals(before + 1, device.confirmations, "a note change needs no confirmation")
+            vault.editFile(id, name = "id.pdf")
+            assertEquals(before + 2, device.confirmations, "renaming re-wraps the key")
+        }
+        reopen().use { vault ->
+            assertEquals("id.pdf", vault.file(id).name)
+            assertContentEquals(key, vault.openFile(id) { it.copyOf() })
+            assertEquals("Decrypt id.pdf?", device.asked.last())
+            vault.removeFile(id)
+            assertTrue(vault.files.isEmpty())
+        }
+        assertFalse("passport" in storage.data!!.decodeToString(), "file names are encrypted too")
+    }
+
+    @Test
+    fun failedFileEncryptionLeavesTheVaultUnchanged() {
+        Vault.create(storage, device).use { vault ->
+            assertFailsWith<IllegalStateException> { vault.addFile("a", 1) { _, _ -> error("disk full") } }
+            assertTrue(vault.files.isEmpty())
+        }
+        reopen().use { assertTrue(it.files.isEmpty()) }
+    }
+
+    @Test
     fun createRefusesToOverwrite() {
         Vault.create(storage, device).close()
         assertFailsWith<VaultExistsException> { Vault.create(storage, device) }

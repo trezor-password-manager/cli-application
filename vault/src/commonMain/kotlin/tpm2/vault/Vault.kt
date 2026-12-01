@@ -100,6 +100,73 @@ class Vault private constructor(
         update(content.entries.filter { it.id != id })
     }
 
+    /** The encrypted files, in the order they were added. */
+    val files: List<FileEntry>
+        get() = content.files.map { it.toFileEntry() }
+
+    fun file(id: String): FileEntry = storedFile(id).toFileEntry()
+
+    /**
+     * Adds an encrypted file. Generates the file's content key and calls [encrypt] with the new ID
+     * and that key to write the encrypted content; the vault is only updated if that succeeds.
+     * Needs no confirmation on the device.
+     */
+    fun addFile(name: String, size: Long, publicNote: String = "", encrypt: (id: String, key: ByteArray) -> Unit): FileEntry {
+        require(name.isNotBlank()) { "The file name must not be empty" }
+        val id = secureRandomBytes(16).toHexString()
+        val key = secureRandomBytes(KEY_SIZE)
+        try {
+            val label = fileLabel(name)
+            val wrapped = device.cipherKeyValue(KEY_PATH, label, key, encrypt = true, askOnEncrypt = false, askOnDecrypt = true)
+            encrypt(id, key)
+            val stored = StoredFile(id, name, size, publicNote, currentTimeMillis(), label, wrapped.toHexString())
+            updateFiles(content.files + stored)
+            return stored.toFileEntry()
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    /** Calls [decrypt] with the file's content key. The device asks the user to confirm. */
+    fun <T> openFile(id: String, decrypt: (key: ByteArray) -> T): T {
+        val file = storedFile(id)
+        val key = device.cipherKeyValue(
+            KEY_PATH, file.keyLabel, file.wrappedKey.hexToByteArray(),
+            encrypt = false, askOnEncrypt = false, askOnDecrypt = true,
+        )
+        try {
+            return decrypt(key)
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    /**
+     * Renames a file or changes its note. A new name is shown by the device from then on, which
+     * re-wraps the content key: the device asks to confirm once.
+     */
+    fun editFile(id: String, name: String? = null, publicNote: String? = null): FileEntry {
+        val old = storedFile(id)
+        var updated = old.copy(name = name ?: old.name, publicNote = publicNote ?: old.publicNote)
+        require(updated.name.isNotBlank()) { "The file name must not be empty" }
+        if (updated == old) return old.toFileEntry()
+        val label = fileLabel(updated.name)
+        if (label != old.keyLabel) {
+            val wrapped = openFile(id) { key ->
+                device.cipherKeyValue(KEY_PATH, label, key, encrypt = true, askOnEncrypt = false, askOnDecrypt = true)
+            }
+            updated = updated.copy(keyLabel = label, wrappedKey = wrapped.toHexString())
+        }
+        updateFiles(content.files.map { if (it.id == id) updated else it })
+        return updated.toFileEntry()
+    }
+
+    /** Forgets a file; deleting its encrypted content is up to the caller. */
+    fun removeFile(id: String) {
+        storedFile(id)
+        updateFiles(content.files.filter { it.id != id })
+    }
+
     /**
      * Works out what importing [incoming] would do, without changing anything: which entries are
      * new, which existing ones changed (they get a new version) and which are the same. Entries match
@@ -160,8 +227,13 @@ class Vault private constructor(
 
     private fun stored(id: String) = content.entries.find { it.id == id } ?: throw EntryNotFoundException(id)
 
-    private fun update(entries: List<StoredEntry>) {
-        val updated = VaultContent(entries)
+    private fun storedFile(id: String) = content.files.find { it.id == id } ?: throw EntryNotFoundException(id)
+
+    private fun update(entries: List<StoredEntry>) = write(content.copy(entries = entries))
+
+    private fun updateFiles(files: List<StoredFile>) = write(content.copy(files = files))
+
+    private fun write(updated: VaultContent) {
         storage.write(encodeFile(nonce, vaultKey, updated))
         content = updated
     }
@@ -288,7 +360,7 @@ class Vault private constructor(
             if (storage.read() != null) throw VaultExistsException()
             val nonce = secureRandomBytes(NONCE_SIZE)
             val vault = Vault(storage, device, nonce, deriveVaultKey(device, nonce), VaultContent())
-            vault.update(emptyList())
+            vault.write(VaultContent())
             return vault
         }
 
@@ -321,6 +393,9 @@ class Vault private constructor(
             val content = json.decodeFromString(VaultContent.serializer(), plaintext.decodeToString())
             return Vault(storage, device, nonce, key, content)
         }
+
+        /** What the device shows when a file is decrypted; long names are shortened. */
+        fun fileLabel(name: String) = "Decrypt ${if (name.length <= 40) name else name.take(39) + "…"}?"
 
         /** What the device shows when an entry is revealed. */
         fun entryLabel(title: String, username: String) =

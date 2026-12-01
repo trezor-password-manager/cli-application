@@ -1,6 +1,7 @@
 package tpm2.cli.tui
 
 import com.googlecode.lanterna.SGR
+import com.googlecode.lanterna.TerminalPosition
 import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.TextColor
 import com.googlecode.lanterna.gui2.*
@@ -9,13 +10,17 @@ import com.googlecode.lanterna.input.KeyType
 
 /** One color per kind of field, used the same way in the list, the details panel and every dialog. */
 internal object Colors {
-    val title: TextColor = TextColor.ANSI.WHITE_BRIGHT
-    val username: TextColor = TextColor.ANSI.YELLOW_BRIGHT
-    val url: TextColor = TextColor.ANSI.GREEN_BRIGHT
-    val note: TextColor = TextColor.ANSI.MAGENTA_BRIGHT
-    val secret: TextColor = TextColor.ANSI.RED_BRIGHT
+    // Normal (not bright) ANSI colors: terminal themes tune these to their own background, so they
+    // stay readable on dark and light terminals alike.
+    val date: TextColor = TextColor.ANSI.BLACK_BRIGHT
+    /** The terminal's own text color. */
+    val title: TextColor = TextColor.ANSI.DEFAULT
+    val username: TextColor = TextColor.ANSI.YELLOW
+    val url: TextColor = TextColor.ANSI.GREEN
+    val note: TextColor = TextColor.ANSI.MAGENTA
+    val secret: TextColor = TextColor.ANSI.RED
     val hint: TextColor = TextColor.ANSI.CYAN
-    val heading: TextColor = TextColor.ANSI.YELLOW_BRIGHT
+    val heading: TextColor = TextColor.ANSI.DEFAULT // headings are bold
 
     val keyName: TextColor = TextColor.ANSI.WHITE_BRIGHT
     val keyBackground: TextColor = TextColor.ANSI.BLACK
@@ -78,8 +83,11 @@ internal class KeyBar(keys: List<Key> = emptyList(), private val hidden: () -> B
         override fun drawComponent(graphics: TextGUIGraphics, component: KeyBar) {
             drawnHidden = hidden()
             val width = graphics.size.columns
+            if (drawnHidden || keys.isEmpty()) {
+                graphics.applyThemeStyle(component.themeDefinition.normal).fill(' ')
+                return
+            }
             graphics.setBackgroundColor(Colors.keyBackground).fill(' ')
-            if (drawnHidden || keys.isEmpty()) return
             // A space between key and label only if every key gets room for it, so the bar looks even.
             val spaced = keys.sumOf { it.name.length + it.label.length + 2 } <= width
             val cells = cellWidths(width, keys.map { it.name.length + it.label.length + if (spaced) 2 else 0 })
@@ -97,6 +105,121 @@ internal class KeyBar(keys: List<Key> = emptyList(), private val hidden: () -> B
                         .putString(x + key.name.length, 0, text.padEnd(labelWidth).take(labelWidth))
                 }
                 x += cell
+            }
+        }
+    }
+}
+
+/**
+ * Sections stacked in one frame, joined by T-shaped separators, so neighbouring sections share a
+ * single line:
+ * ```
+ * ┌title───┐
+ * │section │
+ * ├title───┤
+ * │section │
+ * └────────┘
+ * ```
+ * [titles] are for the lines from the top: the top border, then the separator above each further
+ * section. Sections added with `grow = true` share the spare height.
+ */
+internal class FramePanel(titles: List<String?>) : Panel() {
+    private val titles = titles.toMutableList()
+    private val growing = mutableSetOf<Component>()
+    private var lineRows = listOf<Int>()
+
+    /**
+     * Whether the sections changed since the last layout. Lanterna treats a layout that reports a
+     * change as needing a redraw, so this must not stay true, or the screen is redrawn nonstop.
+     * Resizes and changes inside the sections trigger a new layout on their own.
+     */
+    private var sectionsChanged = true
+
+    init {
+        layoutManager = object : LayoutManager {
+            override fun getPreferredSize(components: List<Component>) = TerminalSize(
+                (components.maxOfOrNull { it.preferredSize.columns } ?: 0) + 2,
+                components.sumOf { it.preferredSize.rows } + components.size + 1,
+            )
+
+            override fun doLayout(area: TerminalSize, components: List<Component>) {
+                val width = (area.columns - 2).coerceAtLeast(0)
+                val fixed = components.filter { it !in growing }.sumOf { it.preferredSize.rows }
+                val growCount = components.count { it in growing }
+                var spare = (area.rows - components.size - 1 - fixed).coerceAtLeast(0)
+                val rows = mutableListOf(0)
+                var y = 1
+                components.forEachIndexed { i, c ->
+                    val height = if (c in growing) {
+                        val share = spare / growCount + if (i == components.indexOfFirst { it in growing }) spare % growCount else 0
+                        share
+                    } else {
+                        c.preferredSize.rows
+                    }
+                    c.position = TerminalPosition(1, y)
+                    c.size = TerminalSize(width, height)
+                    y += height
+                    rows += y
+                    y += 1
+                }
+                lineRows = rows
+                sectionsChanged = false
+            }
+
+            override fun hasChanged() = sectionsChanged
+        }
+    }
+
+    fun setTitle(line: Int, title: String?) {
+        while (titles.size <= line) titles += null
+        titles[line] = title
+        invalidate()
+    }
+
+    fun section(component: Component, grow: Boolean = false): FramePanel {
+        if (grow) growing += component
+        sectionsChanged = true
+        addComponent(component)
+        return this
+    }
+
+    override fun createDefaultRenderer(): ComponentRenderer<Panel> {
+        val base = super.createDefaultRenderer()
+        return object : ComponentRenderer<Panel> {
+            override fun getPreferredSize(component: Panel): TerminalSize = base.getPreferredSize(component)
+
+            override fun drawComponent(graphics: TextGUIGraphics, component: Panel) {
+                base.drawComponent(graphics, component)
+                drawFrame(graphics)
+            }
+        }
+    }
+
+    private fun drawFrame(g: TextGUIGraphics) {
+        val width = g.size.columns
+        val height = g.size.rows
+        if (width < 2 || height < 2) return
+        g.applyThemeStyle(themeDefinition.normal)
+        val lines = lineRows.filter { it < height }.ifEmpty { listOf(0) } + listOf(height - 1)
+        for (y in 0 until height) {
+            if (y !in lines) {
+                g.setCharacter(0, y, '│')
+                g.setCharacter(width - 1, y, '│')
+            }
+        }
+        lines.distinct().forEachIndexed { i, y ->
+            val (left, right) = when (y) {
+                0 -> '┌' to '┐'
+                height - 1 -> '└' to '┘'
+                else -> '├' to '┤'
+            }
+            g.setCharacter(0, y, left)
+            g.drawLine(1, y, width - 2, y, '─')
+            g.setCharacter(width - 1, y, right)
+            val title = titles.getOrNull(i)
+            if (!title.isNullOrEmpty() && title.length <= width - 2) {
+                g.enableModifiers(SGR.BOLD).putString(1, y, title)
+                g.disableModifiers(SGR.BOLD)
             }
         }
     }

@@ -11,6 +11,14 @@ class AppFolder(val path: Path) {
     val vaultFile: Path = path.resolve(VAULT_FILE)
     val settingsFile: Path = path.resolve(SETTINGS_FILE)
 
+    /** Where encrypted files are kept, named by their ID only. */
+    val filesDir: Path = path.resolve(FILES_DIR)
+
+    fun encryptedFile(id: String): Path {
+        require(id.matches(Regex("[0-9a-f]+"))) { "Invalid file ID" }
+        return filesDir.resolve("$id.tpm2f")
+    }
+
     fun vaultStorage() = FileVaultStorage(vaultFile)
 
     /**
@@ -27,5 +35,6 @@ class AppFolder(val path: Path) {
     companion object {
         const val VAULT_FILE = "vault.tpm2"
         const val SETTINGS_FILE = "settings.json"
+        const val FILES_DIR = "files"
     }
 }

@@ -34,6 +34,17 @@ data class Secret(val password: String, val note: String = "") {
     override fun toString() = "Secret(***)"
 }
 
+/** An encrypted file's public part, readable once the vault is unlocked. Its content is stored separately. */
+data class FileEntry(
+    val id: String,
+    val name: String,
+    /** Size of the original (decrypted) file in bytes. */
+    val size: Long,
+    /** Free text that isn't secret; searchable. */
+    val publicNote: String,
+    val added: Long,
+)
+
 /** One state of an entry, as revealed. */
 data class Version(
     val title: String,
@@ -70,7 +81,26 @@ internal data class VaultFile(
 
 /** The decrypted vault (first layer). */
 @Serializable
-internal data class VaultContent(val entries: List<StoredEntry> = emptyList())
+internal data class VaultContent(
+    val entries: List<StoredEntry> = emptyList(),
+    val files: List<StoredFile> = emptyList(),
+)
+
+/** An encrypted file: its content key is stored only wrapped by the device under [keyLabel]. */
+@Serializable
+internal data class StoredFile(
+    val id: String,
+    val name: String,
+    val size: Long,
+    val publicNote: String = "",
+    val added: Long,
+    /** What the device shows when the file is decrypted, e.g. "Decrypt passport.pdf?". */
+    val keyLabel: String,
+    /** The file's AES-256 content key, wrapped by the device; hex. */
+    val wrappedKey: String,
+) {
+    fun toFileEntry() = FileEntry(id, name, size, publicNote, added)
+}
 
 /**
  * An entry with all its versions. Every version's password and note are sealed to [publicKey]; the
