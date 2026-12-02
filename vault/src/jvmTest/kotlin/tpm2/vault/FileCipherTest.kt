@@ -48,10 +48,10 @@ class FileCipherTest {
     fun importExportAndDeleteThroughTheFolder() {
         val dir = Files.createTempDirectory("tpm2-test")
         try {
-            val folder = AppFolder(dir)
-            val device = TestDevice()
+            val device = FakeDevice()
             val source = dir.resolve("passport.pdf").apply { writeBytes(Random(7).nextBytes(200_000)) }
-            Vault.create(folder.vaultStorage(), device).use { vault ->
+            AppFolder(dir).createVault(device).use { vault ->
+                val folder = AppFolder(dir).vault(vault.id)
                 val before = device.confirmations
                 val file = vault.importFile(folder, source)
                 assertEquals(before, device.confirmations, "adding needs no confirmation")
@@ -80,28 +80,19 @@ class FileCipherTest {
     fun failedExportLeavesNothingBehind() {
         val dir = Files.createTempDirectory("tpm2-test")
         try {
-            val folder = AppFolder(dir)
             val source = dir.resolve("a.txt").apply { writeText("hello") }
-            Vault.create(folder.vaultStorage(), TestDevice()).use { vault ->
+            AppFolder(dir).createVault(FakeDevice()).use { vault ->
+                val folder = AppFolder(dir).vault(vault.id)
                 val file = vault.importFile(folder, source)
                 folder.encryptedFile(file.id).writeBytes(byteArrayOf(1, 2, 3)) // damaged
                 val target = dir.resolve("restored.txt")
                 assertFailsWith<VaultCryptoException> { vault.exportFile(folder, file.id, target) }
                 assertFalse(target.exists())
-                assertEquals(listOf("a.txt", "files", "vault.tpm2"), dir.listDirectoryEntries().map { it.name }.sorted())
+                assertEquals(listOf("files", "vault.tpm2"), folder.path.listDirectoryEntries().map { it.name }.sorted())
+                assertEquals(listOf("a.txt", "vaults"), dir.listDirectoryEntries().map { it.name }.sorted())
             }
         } finally {
             dir.toFile().deleteRecursively()
-        }
-    }
-
-    /** Like VaultTest's fake Trezor: an invertible transform keyed by label and flags. */
-    private class TestDevice : DeviceCipher {
-        var confirmations = 0
-        override fun cipherKeyValue(path: String, label: String, value: ByteArray, encrypt: Boolean, askOnEncrypt: Boolean, askOnDecrypt: Boolean): ByteArray {
-            if (if (encrypt) askOnEncrypt else askOnDecrypt) confirmations++
-            val pad = "$path|$label|$askOnEncrypt|$askOnDecrypt".hashCode()
-            return ByteArray(value.size) { i -> (value[i].toInt() xor (pad shr (i % 4 * 8)) xor i * 31).toByte() }
         }
     }
 }

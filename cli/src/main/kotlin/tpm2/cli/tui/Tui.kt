@@ -27,20 +27,23 @@ import kotlin.io.path.readText
 internal interface SessionDevice : DeviceCipher, AutoCloseable {
     /** Ends the device session; the next call reconnects. */
     fun disconnect()
+
+    /** With several Trezors connected, connect to one with an ID from [ids]. */
+    fun prefer(ids: Collection<String>) {}
 }
 
-/** Runs the full-screen interface until the user quits. */
-fun runTui(folder: AppFolder) = runTui(folder, ::TuiDevice)
+/** Runs the full-screen interface until the user quits; [vault] picks one of several vaults by ID prefix. */
+fun runTui(folder: AppFolder, vault: String? = null) = runTui(folder, vault, ::TuiDevice)
 
-internal fun runTui(folder: AppFolder, newDevice: (Worker) -> SessionDevice) = runTui(
+internal fun runTui(folder: AppFolder, vault: String?, newDevice: (Worker) -> SessionDevice) = runTui(
     DefaultTerminalFactory()
         .setUnixTerminalCtrlCBehaviour(UnixLikeTerminal.CtrlCBehaviour.TRAP)
         .setTerminalEmulatorTitle("tpm2")
         .createScreen(),
-    folder, newDevice,
+    folder, vault, newDevice,
 )
 
-internal fun runTui(screen: Screen, folder: AppFolder, newDevice: (Worker) -> SessionDevice) {
+internal fun runTui(screen: Screen, folder: AppFolder, vault: String?, newDevice: (Worker) -> SessionDevice) {
     screen.startScreen()
     try {
         val gui = MultiWindowTextGUI(screen, TextColor.ANSI.DEFAULT)
@@ -54,7 +57,7 @@ internal fun runTui(screen: Screen, folder: AppFolder, newDevice: (Worker) -> Se
             // Without this the dialogs' shadow is drawn in the base colors and just blanks what's below.
             addOverride(WindowShadowRenderer::class.java, TextColor.ANSI.BLACK_BRIGHT, TextColor.ANSI.BLACK)
         }
-        TuiApp(gui, folder, newDevice).use { it.run() }
+        TuiApp(gui, folder, vault, newDevice).use { it.run() }
     } finally {
         screen.stopScreen()
     }
@@ -66,13 +69,15 @@ private enum class Mode { PASSWORDS, FILES }
 private class TuiApp(
     private val gui: WindowBasedTextGUI,
     private val folder: AppFolder,
+    private val selector: String?,
     newDevice: (Worker) -> SessionDevice,
 ) : AutoCloseable {
     private val worker = Worker(gui)
     private val device = newDevice(worker)
     private val clipboard = Clipboard()
     private var vault: Vault? = null
-    private val vaultPath: Path get() = folder.vaultFile
+    /** The open vault's folder, with its encrypted files. */
+    private var vaultFolder: VaultFolder? = null
     private var settings = Settings()
     private var mode = Mode.PASSWORDS
     /** Where the file selector opens; it remembers the last folder used. */
@@ -240,13 +245,35 @@ private class TuiApp(
     private fun unlock(): Boolean {
         while (true) {
             try {
-                vault = if (vaultPath.exists()) {
-                    worker.run("Unlocking the vault…") { Vault.open(folder.vaultStorage(), device) }
-                } else {
-                    if (!confirm(gui, "No vault", "There is no vault at\n$vaultPath\n\nCreate a new one?")) return false
-                    worker.run("Creating the vault…") { Vault.create(folder.vaultStorage(), device) }
+                val location = folder.locate(selector)
+                val opened = when (location) {
+                    VaultLocation.None -> {
+                        if (!confirm(gui, "No vault", "There is no vault in\n${folder.path}\n\nCreate a new one?")) return false
+                        worker.run("Creating the vault…") { folder.createVault(device) }
+                    }
+                    VaultLocation.Legacy -> {
+                        val text = "The vault in\n${folder.path}\nuses the previous format.\n\n" +
+                            "Convert it? Everything is kept; the old file stays as vault.tpm2.format2."
+                        if (!confirm(gui, "Convert the vault", text)) return false
+                        worker.run("Converting the vault…") { folder.open(location, device) }
+                    }
+                    is VaultLocation.Found -> {
+                        // The Trezor that opened it last, if several are connected.
+                        device.prefer(runCatching { location.folder.info().devices.map { it.id } }.getOrDefault(emptyList()))
+                        worker.run("Unlocking the vault…") { folder.open(location, device) }
+                    }
                 }
+                vault = opened
+                vaultFolder = (location as? VaultLocation.Found)?.folder ?: folder.vault(opened.id)
                 return true
+            } catch (e: VaultException) {
+                if (e !is VaultCryptoException) {
+                    showError(gui, e) // e.g. several vaults, or a damaged file: retrying won't help
+                    return false
+                }
+                device.disconnect()
+                showError(gui, e)
+                if (!confirm(gui, "Vault locked", "Try again?")) return false
             } catch (e: Exception) {
                 device.disconnect() // so a retry asks for the passphrase again
                 showError(gui, e)
@@ -480,7 +507,7 @@ private class TuiApp(
         lastDir = source.parent ?: lastDir
         val total = runCatching { source.fileSize() }.getOrDefault(0)
         val file = attempt {
-            worker.run("Encrypting “${source.fileName}”…") { vault.importFile(folder, source, progress = progress(total)) }
+            worker.run("Encrypting “${source.fileName}”…") { vault.importFile(vaultFolder!!, source, progress = progress(total)) }
         } ?: return
         search.text = ""
         refresh()
@@ -496,7 +523,7 @@ private class TuiApp(
         val target = FileChooserDialog("Export “${file.name}”", lastDir, save = true, suggestedName = file.name).showDialog(gui) ?: return
         lastDir = target.parent ?: lastDir
         attempt {
-            worker.run("Decrypting “${file.name}”…") { vault.exportFile(folder, file.id, target, progress(file.size)) }
+            worker.run("Decrypting “${file.name}”…") { vault.exportFile(vaultFolder!!, file.id, target, progress(file.size)) }
         } ?: return
         message("Saved to ${shortPath(target, 50)}")
     }
@@ -513,7 +540,7 @@ private class TuiApp(
         val vault = vault ?: return
         val file = selectedFile() ?: return
         if (!confirm(gui, "Delete", "Delete the encrypted “${file.name}”?\nThis cannot be undone.")) return
-        attempt { vault.deleteFile(folder, file.id) }
+        attempt { vault.deleteFile(vaultFolder!!, file.id) }
         refresh()
     }
 

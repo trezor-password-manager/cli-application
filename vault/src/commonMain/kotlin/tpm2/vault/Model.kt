@@ -69,9 +69,51 @@ class Revealed internal constructor(
     override fun close() = privateKey.fill(0)
 }
 
+/**
+ * Identifies a Trezor without asking it anything: its device ID (also its USB serial number) and the
+ * label the user gave it. Stored as a hint of which device opens a vault; not secret.
+ */
+@Serializable
+data class DeviceHint(val id: String, val label: String = "")
+
+/** What a vault file tells before it's unlocked. */
+data class VaultInfo(val id: String, val version: Int, val devices: List<DeviceHint>)
+
 /** The outer, unencrypted file envelope. */
 @Serializable
 internal data class VaultFile(
+    val format: String,
+    val version: Int,
+    /** Random, permanent; names the vault's folder and (later) its sync location. Hex. */
+    val id: String,
+    /** The vault key, wrapped once per way of opening the vault (one per Trezor, later). */
+    val slots: List<KeySlot>,
+    val iv: String,
+    val data: String,
+)
+
+/** One way of opening the vault: the vault key and the fingerprint key, both wrapped. */
+@Serializable
+internal data class KeySlot(
+    /** The random AES-256 vault key; unwrapping it asks on the device. */
+    val key: WrappedKey,
+    /** The random HMAC key for secret fingerprints; unwrapping it doesn't ask. */
+    val fingerprintKey: WrappedKey,
+    /** Which device this slot was last opened with. */
+    val device: DeviceHint? = null,
+)
+
+/**
+ * A key stored wrapped by the device. [type] says how: [Vault.TREZOR_CKV] is CipherKeyValue on
+ * [Vault.KEY_PATH] that asks on decryption; [Vault.TREZOR_CKV_SILENT] never asks. [label] is what the
+ * device shows (and part of the derivation); [value] is hex.
+ */
+@Serializable
+internal data class WrappedKey(val type: String, val label: String, val value: String)
+
+/** Format 2's envelope: the vault key came straight from the device and a nonce. */
+@Serializable
+internal data class LegacyVaultFile(
     val format: String,
     val version: Int,
     val nonce: String,
@@ -86,7 +128,7 @@ internal data class VaultContent(
     val files: List<StoredFile> = emptyList(),
 )
 
-/** An encrypted file: its content key is stored only wrapped by the device under [keyLabel]. */
+/** An encrypted file: its content key is stored only wrapped by the device. */
 @Serializable
 internal data class StoredFile(
     val id: String,
@@ -94,26 +136,24 @@ internal data class StoredFile(
     val size: Long,
     val publicNote: String = "",
     val added: Long,
-    /** What the device shows when the file is decrypted, e.g. "Decrypt passport.pdf?". */
-    val keyLabel: String,
-    /** The file's AES-256 content key, wrapped by the device; hex. */
-    val wrappedKey: String,
+    /** The file's AES-256 content key; the label is e.g. "Decrypt passport.pdf?". */
+    val key: WrappedKey,
+    /** Device ID of the Trezor that added the file (or last renamed it). */
+    val author: String? = null,
 ) {
     fun toFileEntry() = FileEntry(id, name, size, publicNote, added)
 }
 
 /**
  * An entry with all its versions. Every version's password and note are sealed to [publicKey]; the
- * matching private key is stored only wrapped by the device under [keyLabel].
+ * matching private key is stored only wrapped by the device, in [key].
  */
 @Serializable
 internal data class StoredEntry(
     val id: String,
     val created: Long,
-    /** What the device shows when the private key is unwrapped, e.g. "Unlock GitHub for pavel?". */
-    val keyLabel: String,
-    /** The X25519 private key, wrapped by the device; hex. */
-    val wrappedKey: String,
+    /** The X25519 private key; the label is e.g. "Unlock GitHub for pavel?". */
+    val key: WrappedKey,
     /** The X25519 public key; hex. */
     val publicKey: String,
     val importId: String? = null,
@@ -140,4 +180,6 @@ internal data class StoredVersion(
     /** Keyed fingerprints that tell whether a password or note changed without revealing it; hex. */
     val passwordFingerprint: String,
     val noteFingerprint: String,
+    /** Device ID of the Trezor in use when the version was made. */
+    val author: String? = null,
 )

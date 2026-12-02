@@ -1,25 +1,90 @@
 package tpm2.vault
 
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.exists
+import kotlin.io.path.isDirectory
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.moveTo
+import kotlin.io.path.name
 import kotlin.io.path.readText
 
 /**
- * The folder that holds everything tpm2 stores: the vault, the settings and (later) encrypted files.
+ * The folder that holds everything tpm2 stores:
+ * ```
+ * settings.json            this computer's settings
+ * vaults/<vault id>/       one folder per vault
+ *     vault.tpm2
+ *     files/<file id>.tpm2f
+ * ```
  */
 class AppFolder(val path: Path) {
-    val vaultFile: Path = path.resolve(VAULT_FILE)
     val settingsFile: Path = path.resolve(SETTINGS_FILE)
+    val vaultsDir: Path = path.resolve(VAULTS_DIR)
 
-    /** Where encrypted files are kept, named by their ID only. */
-    val filesDir: Path = path.resolve(FILES_DIR)
+    /** Where format 2 kept its single vault, and its files next to it. */
+    val legacyVaultFile: Path = path.resolve(VaultFolder.VAULT_FILE)
+    private val legacyFilesDir: Path = path.resolve(VaultFolder.FILES_DIR)
 
-    fun encryptedFile(id: String): Path {
-        require(id.matches(Regex("[0-9a-f]+"))) { "Invalid file ID" }
-        return filesDir.resolve("$id.tpm2f")
+    /** The vaults there are, by ID. */
+    fun vaults(): List<VaultFolder> =
+        if (!vaultsDir.isDirectory()) emptyList()
+        else vaultsDir.listDirectoryEntries()
+            .filter { it.name.matches(ID) && it.resolve(VaultFolder.VAULT_FILE).exists() }
+            .sortedBy { it.name }
+            .map(::VaultFolder)
+
+    fun vault(id: String): VaultFolder {
+        require(id.matches(ID)) { "Invalid vault ID" }
+        return VaultFolder(vaultsDir.resolve(id))
     }
 
-    fun vaultStorage() = FileVaultStorage(vaultFile)
+    /**
+     * Finds the vault to open: the one whose ID starts with [selector], or without one the only
+     * vault there is.
+     *
+     * @throws VaultException if [selector] matches no vault or several, or if there are several
+     *   vaults and no [selector]
+     */
+    fun locate(selector: String? = null): VaultLocation {
+        val all = vaults()
+        if (selector != null) {
+            val matches = all.filter { it.id.startsWith(selector.lowercase()) }
+            return when (matches.size) {
+                1 -> VaultLocation.Found(matches.single())
+                0 -> throw VaultException("No vault ID starts with “$selector”${list(all)}")
+                else -> throw VaultException("Several vault IDs start with “$selector”${list(matches)}")
+            }
+        }
+        return when {
+            all.size == 1 -> VaultLocation.Found(all.single())
+            all.size > 1 -> throw VaultException("There are several vaults; choose one with --vault${list(all)}")
+            legacyVaultFile.exists() -> VaultLocation.Legacy
+            else -> VaultLocation.None
+        }
+    }
+
+    /** Creates a vault in a new folder named by its ID. Needs no confirmation on the device. */
+    fun createVault(device: DeviceCipher): Vault = Vault.create(device) { id -> vault(id).storage() }
+
+    /** Opens what [locate] found; a format 2 vault is converted first (one confirmation either way). */
+    fun open(location: VaultLocation, device: DeviceCipher): Vault = when (location) {
+        is VaultLocation.Found -> Vault.open(location.folder.storage(), device)
+        VaultLocation.Legacy -> migrateLegacy(device)
+        VaultLocation.None -> throw VaultNotFoundException()
+    }
+
+    /**
+     * Converts the format 2 vault into `vaults/<id>/`, moves its files along, and keeps the old
+     * vault file as `vault.tpm2.format2` (it can be deleted).
+     */
+    private fun migrateLegacy(device: DeviceCipher): Vault {
+        val vault = Vault.migrate(FileVaultStorage(legacyVaultFile), device) { id -> vault(id).storage() }
+        val target = vault(vault.id)
+        if (legacyFilesDir.isDirectory()) Files.move(legacyFilesDir, target.filesDir)
+        legacyVaultFile.moveTo(path.resolve("${VaultFolder.VAULT_FILE}.format2"), overwrite = true)
+        return vault
+    }
 
     /**
      * The saved settings, or the defaults if there are none yet.
@@ -32,9 +97,49 @@ class AppFolder(val path: Path) {
 
     override fun toString() = path.toString()
 
+    private fun list(vaults: List<VaultFolder>) =
+        if (vaults.isEmpty()) "." else ":\n" + vaults.joinToString("\n") { "  ${it.id}" }
+
+    companion object {
+        const val SETTINGS_FILE = "settings.json"
+        const val VAULTS_DIR = "vaults"
+        private val ID = Regex("[0-9a-f]{32}")
+    }
+}
+
+/** What [AppFolder.locate] found. */
+sealed interface VaultLocation {
+    data class Found(val folder: VaultFolder) : VaultLocation
+
+    /** Only a format 2 vault, converted when opened. */
+    data object Legacy : VaultLocation
+
+    /** No vault yet. */
+    data object None : VaultLocation
+}
+
+/** One vault's folder: the vault file and its encrypted files. */
+class VaultFolder(val path: Path) {
+    val id: String get() = path.name
+    val vaultFile: Path = path.resolve(VAULT_FILE)
+
+    /** Where encrypted files are kept, named by their ID only. */
+    val filesDir: Path = path.resolve(FILES_DIR)
+
+    fun encryptedFile(id: String): Path {
+        require(id.matches(Regex("[0-9a-f]+"))) { "Invalid file ID" }
+        return filesDir.resolve("$id.tpm2f")
+    }
+
+    fun storage() = FileVaultStorage(vaultFile)
+
+    /** What the vault file tells without unlocking it, e.g. which Trezor opened it last. */
+    fun info(): VaultInfo = Vault.info(storage())
+
+    override fun toString() = path.toString()
+
     companion object {
         const val VAULT_FILE = "vault.tpm2"
-        const val SETTINGS_FILE = "settings.json"
         const val FILES_DIR = "files"
     }
 }

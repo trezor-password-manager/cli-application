@@ -14,4 +14,7 @@ interface DeviceCipher {
         askOnEncrypt: Boolean,
         askOnDecrypt: Boolean,
     ): ByteArray
+
+    /** The device in use, recorded as a hint in the vault and with changes; `null` if unknown. */
+    fun deviceHint(): DeviceHint? = null
 }

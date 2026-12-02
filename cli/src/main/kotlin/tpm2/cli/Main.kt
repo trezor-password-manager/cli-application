@@ -32,8 +32,12 @@ import kotlin.system.exitProcess
 class Tpm2 : CliktCommand(name = "tpm2") {
     private val dir by option(
         "--dir", "-d", envvar = "TPM2_DIR",
-        help = "Folder with the vault, the settings and (later) encrypted files; created when needed",
+        help = "Folder with the settings and the vaults; created when needed",
     ).path(canBeFile = false).default(defaultDir(), defaultForHelp = "platform data directory")
+    private val vault by option(
+        "--vault", "-V", envvar = "TPM2_VAULT",
+        help = "Which vault to use, by the start of its ID (see: tpm2 vaults); needed only if there are several",
+    )
 
     override val invokeWithoutSubcommand = true
 
@@ -41,21 +45,21 @@ class Tpm2 : CliktCommand(name = "tpm2") {
         "Password manager secured by a Trezor. Without a command, opens the full-screen interface."
 
     override fun run() {
-        val folder = AppFolder(dir)
-        currentContext.obj = folder
-        if (currentContext.invokedSubcommand == null) runTui(folder)
+        val target = Target(AppFolder(dir), vault)
+        currentContext.obj = target
+        if (currentContext.invokedSubcommand == null) runTui(target.folder, target.vault)
     }
 }
 
 private class TuiCommand : VaultCommand("tui") {
     override fun help(context: Context) = "Open the full-screen interface (the default without a command)."
 
-    override fun run() = runTui(folder)
+    override fun run() = runTui(folder, target.vault)
 }
 
 private abstract class VaultCommand(name: String) : CliktCommand(name) {
-    protected val folder by requireObject<AppFolder>()
-    protected val vaultPath: Path get() = folder.vaultFile
+    protected val target by requireObject<Target>()
+    protected val folder: AppFolder get() = target.folder
 
     protected val settings: Settings by lazy {
         try {
@@ -109,14 +113,40 @@ private class DeviceCommand : CliktCommand("device") {
 }
 
 private class InitCommand : VaultCommand("init") {
+    private val another by option("--another", help = "Create one more vault next to the existing one(s)").flag()
+
     override fun help(context: Context) = "Create a new, empty vault."
 
     override fun run() {
-        if (vaultPath.exists()) throw UsageError("$vaultPath already exists")
-        withTrezor { client ->
-            Vault.create(folder.vaultStorage(), TrezorDeviceCipher(client)).close()
+        val existing = folder.vaults()
+        if ((existing.isNotEmpty() || folder.legacyVaultFile.exists()) && !another) {
+            throw UsageError("$folder already has a vault. To create one more, use: tpm2 init --another")
         }
-        echo("Created vault $vaultPath")
+        val id = withTrezor { client -> folder.createVault(TrezorDeviceCipher(client)).use { it.id } }
+        echo("Created vault ${folder.vault(id).path}")
+        if (existing.isNotEmpty()) echo("There are several vaults now; choose one with --vault ${id.take(ID_LENGTH)} (or set TPM2_VAULT).")
+    }
+}
+
+private class VaultsCommand : VaultCommand("vaults") {
+    override fun help(context: Context) = "List the vaults in the data folder (no Trezor needed)."
+
+    override fun run() {
+        val vaults = folder.vaults()
+        if (folder.legacyVaultFile.exists()) echo("${folder.legacyVaultFile}: previous format, converted when opened")
+        if (vaults.isEmpty()) {
+            if (!folder.legacyVaultFile.exists()) echo("No vault in $folder yet. Create one with: tpm2 init")
+            return
+        }
+        for (v in vaults) {
+            val devices = runCatching { v.info().devices }.getOrNull()
+            val opened = when {
+                devices == null -> "unreadable"
+                devices.isEmpty() -> ""
+                else -> "opened with " + devices.joinToString(", ") { d -> "Trezor “${d.label.ifEmpty { d.id }}”" }
+            }
+            echo("${v.id}  $opened".trimEnd())
+        }
     }
 }
 
@@ -138,7 +168,7 @@ private class ListCommand : VaultCommand("list") {
         } catch (e: IllegalArgumentException) {
             throw UsageError(e.message ?: "Invalid search")
         }
-        withVault(vaultPath) { vault ->
+        target.withVault { vault ->
             if (vault.entries.isEmpty()) {
                 echo("The vault is empty. Add an entry with: tpm2 add --title <title>")
                 return@withVault
@@ -166,7 +196,7 @@ private class ShowCommand : VaultCommand("show") {
     override fun help(context: Context) =
         "Reveal an entry's password and note (confirm on the Trezor). Every change is kept as a version."
 
-    override fun run() = withVault(vaultPath) { vault ->
+    override fun run() = target.withVault { vault ->
         val entry = vault.find(query)
         printEntry(entry)
         echo("Confirm on the Trezor to reveal the secret…")
@@ -198,10 +228,10 @@ private class AddCommand : VaultCommand("add") {
     override fun help(context: Context) = "Add an entry."
 
     override fun run() {
-        requireVault(vaultPath)
+        target.requireVault()
         val password = newPassword(generate)
         val note = Console.readLine("Secret note (optional): ")
-        withVault(vaultPath) { vault ->
+        target.withVault { vault ->
             val entry = vault.add(title, username, url, tpm2.vault.Secret(password, note), publicNote)
             echo("Added ${entry.title} (${entry.id.take(ID_LENGTH)})")
         }
@@ -226,10 +256,10 @@ private class EditCommand : VaultCommand("edit") {
             throw UsageError("Nothing to change. Use --title, --username, --url, --public-note, --password, --generate or --note.")
         }
         if (password && generate) throw UsageError("Use either --password or --generate, not both.")
-        requireVault(vaultPath)
+        target.requireVault()
         val changedPassword = if (password || generate) newPassword(generate) else null
         val newNote = if (note) Console.readLine("New secret note: ") else null
-        withVault(vaultPath) { vault ->
+        target.withVault { vault ->
             val entry = vault.find(query)
             val updated = vault.edit(entry.id, title, username, url, changedPassword, newNote, publicNote)
             echo("Updated ${updated.title} (${updated.id.take(ID_LENGTH)})")
@@ -276,8 +306,8 @@ private class ImportCommand : VaultCommand("import") {
             echo("Would import ${result.entries.size} entries.")
             return
         }
-        requireVault(vaultPath)
-        withVault(vaultPath) { vault ->
+        target.requireVault()
+        target.withVault { vault ->
             val plan = vault.planImport(result.entries)
             echo("New: ${plan.added}, changed: ${plan.updated}, unchanged: ${plan.unchanged}")
             if (plan.added + plan.updated == 0) return@withVault
@@ -296,7 +326,7 @@ private class RemoveCommand : VaultCommand("remove") {
 
     override fun help(context: Context) = "Delete an entry."
 
-    override fun run() = withVault(vaultPath) { vault ->
+    override fun run() = target.withVault { vault ->
         val entry = vault.find(query)
         if (!yes && !Console.confirm("Remove ${entry.title}${entry.username.let { if (it.isEmpty()) "" else " ($it)" }}?")) {
             echo("Nothing removed.")
@@ -356,7 +386,7 @@ private val usbLogger = Logger.getLogger("net.codecrete.usb").apply { level = Le
 
 fun main(args: Array<String>) {
     val command = Tpm2().subcommands(
-        TuiCommand(), DeviceCommand(), InitCommand(), ListCommand(), ShowCommand(), AddCommand(), EditCommand(), RemoveCommand(),
+        TuiCommand(), DeviceCommand(), InitCommand(), VaultsCommand(), ListCommand(), ShowCommand(), AddCommand(), EditCommand(), RemoveCommand(),
         ImportCommand(),
     )
     try {

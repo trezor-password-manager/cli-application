@@ -3,32 +3,7 @@ package tpm2.vault
 import kotlin.test.*
 
 class VaultTest {
-    /**
-     * Stands in for a Trezor: an invertible, deterministic transform keyed by "seed", path, label
-     * and ask flags, like CipherKeyValue. Counts the operations that would need a confirmation.
-     */
-    private class FakeDevice(private val seed: Int = 1) : DeviceCipher {
-        var confirmations = 0
-        val asked = mutableListOf<String>()
-
-        override fun cipherKeyValue(
-            path: String, label: String, value: ByteArray,
-            encrypt: Boolean, askOnEncrypt: Boolean, askOnDecrypt: Boolean,
-        ): ByteArray {
-            if (if (encrypt) askOnEncrypt else askOnDecrypt) {
-                confirmations++
-                asked += label
-            }
-            val pad = "$seed|$path|$label|$askOnEncrypt|$askOnDecrypt".hashCode()
-            return ByteArray(value.size) { i -> (value[i].toInt() xor (pad shr (i % 4 * 8)) xor i * 31).toByte() }
-        }
-    }
-
-    private class MemoryStorage(var data: ByteArray? = null) : VaultStorage {
-        override fun read() = data
-        override fun write(data: ByteArray) { this.data = data }
-    }
-
+    private val json = kotlinx.serialization.json.Json { prettyPrint = true }
     private val storage = MemoryStorage()
     private val device = FakeDevice()
 
@@ -59,15 +34,16 @@ class VaultTest {
     @Test
     fun createAddRevealAcrossSessions() {
         Vault.create(storage, device).use { it.add("GitHub", "pavel", "https://github.com", Secret("s3cret", "2fa codes")) }
-        assertEquals(1, device.confirmations, "creating confirms once, adding needs none")
+        assertEquals(0, device.confirmations, "creating and adding need no confirmation")
 
         reopen().use { vault ->
             val entry = vault.entries.single()
             assertEquals("GitHub", entry.title)
             assertEquals("pavel", entry.username)
-            assertEquals(2, device.confirmations, "opening confirms once")
+            assertEquals(1, device.confirmations, "opening confirms once")
+            assertEquals(Vault.VAULT_LABEL, device.asked.last())
             assertEquals(Secret("s3cret", "2fa codes"), vault.reveal(entry.id).latest.secret)
-            assertEquals(3, device.confirmations, "each reveal confirms once")
+            assertEquals(2, device.confirmations, "each reveal confirms once")
             assertEquals("Unlock GitHub for pavel?", device.asked.last())
         }
     }
@@ -230,15 +206,72 @@ class VaultTest {
     @Test
     fun otherDeviceCannotOpen() {
         Vault.create(storage, device).close()
-        assertFailsWith<VaultCryptoException> { reopen(FakeDevice(seed = 2)) }
+        val e = assertFailsWith<VaultCryptoException> { reopen(FakeDevice(seed = 2)) }
+        assertTrue("Trezor “Trezor 1”" in e.message!!, e.message)
     }
 
     @Test
-    fun tamperedHeaderIsRejected() {
+    fun tamperedIdIsRejected() {
         Vault.create(storage, device).close()
-        val text = storage.data!!.decodeToString()
-        storage.data = text.replace("\"version\": 2", "\"version\": 3").encodeToByteArray()
-        assertFailsWith<VaultException> { reopen() }
+        val file = json.decodeFromString(VaultFile.serializer(), storage.data!!.decodeToString())
+        storage.data = json.encodeToString(VaultFile.serializer(), file.copy(id = "00" + file.id.drop(2))).encodeToByteArray()
+        assertFailsWith<VaultCryptoException> { reopen() }
+    }
+
+    @Test
+    fun headerTellsIdAndDeviceWithoutUnlocking() {
+        val id = Vault.create(storage, device).use { it.id }
+        assertEquals(32, id.length)
+        assertEquals(VaultInfo(id, Vault.VERSION, listOf(DeviceHint("dev1", "Trezor 1"))), Vault.info(storage))
+        assertEquals(0, device.confirmations)
+        assertEquals(id, reopen().use { it.id }, "the ID is permanent")
+    }
+
+    @Test
+    fun changesRecordTheDeviceAndANewDeviceUpdatesTheHint() {
+        // Same seed on another Trezor (a restored backup): it opens the vault, and becomes the hint.
+        val other = FakeDevice(seed = 1, hint = DeviceHint("dev9", "Backup"))
+        Vault.create(storage, device).use { it.add("A", "", "", Secret("1")) }
+        reopen(other).use { it.add("B", "", "", Secret("2")) }
+        assertEquals(listOf(DeviceHint("dev9", "Backup")), Vault.info(storage).devices)
+        rewriteContent { content ->
+            assertEquals(listOf("dev1", "dev9"), content.entries.map { it.current.author })
+            content
+        }
+    }
+
+    @Test
+    fun unknownKeyTypesAreRefused() {
+        val id = Vault.create(storage, device).use { it.add("A", "", "", Secret("1")).id }
+        rewriteContent { c -> c.copy(entries = c.entries.map { it.copy(key = it.key.copy(type = "future")) }) }
+        reopen().use { vault ->
+            val e = assertFailsWith<VaultException> { vault.reveal(id) }
+            assertTrue("future" in e.message!!)
+        }
+    }
+
+    @Test
+    fun formatTwoIsMigratedWithEverything() {
+        storage.data = formatTwoVault(device)
+        device.confirmations = 0
+        assertFailsWith<LegacyVaultException> { reopen() }
+        val target = MemoryStorage()
+        var targetId = ""
+        val id = Vault.migrate(storage, device) { id -> target.also { targetId = id } }.use { vault ->
+            assertEquals(1, device.confirmations, "converting confirms once")
+            val entry = vault.entries.single()
+            assertEquals("GitHub", entry.title)
+            // The same fingerprints: an unchanged password adds no version.
+            vault.edit(entry.id, password = "s3cret", relabel = false)
+            assertEquals(1, vault.entry(entry.id).versions)
+            assertEquals(listOf("old.pdf"), vault.files.map { it.name })
+            vault.id
+        }
+        assertEquals(targetId, id)
+        Vault.open(target, device).use { vault ->
+            assertEquals(Secret("s3cret", "note"), vault.reveal(vault.entries.single().id).latest.secret)
+            assertEquals("Unlock GitHub for pavel?", device.asked.last())
+        }
     }
 
     @Test
@@ -265,7 +298,7 @@ class VaultTest {
         }
         rewriteContent { content ->
             val (x, y) = content.entries
-            VaultContent(listOf(x.copy(wrappedKey = y.wrappedKey), y))
+            VaultContent(listOf(x.copy(key = y.key), y))
         }
         reopen().use { vault -> assertFailsWith<VaultCryptoException> { vault.reveal(a) } }
     }
@@ -273,18 +306,17 @@ class VaultTest {
     @Test
     fun formatOneIsRefusedWithAnExplanation() {
         Vault.create(storage, device).close()
-        storage.data = storage.data!!.decodeToString().replace("\"version\": 2", "\"version\": 1").encodeToByteArray()
+        storage.data = storage.data!!.decodeToString().replace("\"version\": 3", "\"version\": 1").encodeToByteArray()
         val e = assertFailsWith<VaultException> { reopen() }
         assertTrue("format 1" in e.message!!)
     }
 
     /** Decrypts the vault's first layer, transforms it and encrypts it back, as an attacker with the vault key could. */
     private fun rewriteContent(transform: (VaultContent) -> VaultContent) {
-        val json = kotlinx.serialization.json.Json
         val file = json.decodeFromString(VaultFile.serializer(), storage.data!!.decodeToString())
-        val nonce = file.nonce.hexToByteArray()
-        val key = device.cipherKeyValue(Vault.KEY_PATH, Vault.VAULT_LABEL, nonce, true, true, true)
-        val aad = "${Vault.FORMAT}:${Vault.VERSION}:${file.nonce}".encodeToByteArray()
+        val slot = file.slots.single().key
+        val key = device.cipherKeyValue(Vault.KEY_PATH, slot.label, slot.value.hexToByteArray(), false, false, true)
+        val aad = "${Vault.FORMAT}:${Vault.VERSION}:${file.id}".encodeToByteArray()
         val b64 = kotlin.io.encoding.Base64
         val content = json.decodeFromString(
             VaultContent.serializer(),

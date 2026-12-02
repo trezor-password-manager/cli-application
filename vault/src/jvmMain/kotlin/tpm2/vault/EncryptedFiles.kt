@@ -12,10 +12,10 @@ import kotlin.io.path.name
 import kotlin.io.path.outputStream
 
 /**
- * Encrypts [source] into the folder's `files/` directory and records it in the vault. Needs no
+ * Encrypts [source] into the vault folder's `files/` directory and records it in the vault. Needs no
  * confirmation on the device. [progress] gets the number of bytes done so far.
  */
-fun Vault.importFile(folder: AppFolder, source: Path, publicNote: String = "", progress: (Long) -> Unit = {}): FileEntry {
+fun Vault.importFile(folder: VaultFolder, source: Path, publicNote: String = "", progress: (Long) -> Unit = {}): FileEntry {
     folder.filesDir.createDirectories()
     var written: Path? = null
     try {
@@ -42,7 +42,7 @@ fun Vault.importFile(folder: AppFolder, source: Path, publicNote: String = "", p
  * Decrypts a file to [target], which it replaces if it exists. The device asks the user to confirm.
  * Nothing is left at [target] if decryption fails. [progress] gets the number of bytes done so far.
  */
-fun Vault.exportFile(folder: AppFolder, id: String, target: Path, progress: (Long) -> Unit = {}) {
+fun Vault.exportFile(folder: VaultFolder, id: String, target: Path, progress: (Long) -> Unit = {}) {
     val source = folder.encryptedFile(id)
     if (!Files.exists(source)) throw VaultException("The encrypted content of “${file(id).name}” is missing: $source")
     val dir = target.toAbsolutePath().parent
@@ -61,7 +61,7 @@ fun Vault.exportFile(folder: AppFolder, id: String, target: Path, progress: (Lon
 }
 
 /** Forgets a file and deletes its encrypted content. */
-fun Vault.deleteFile(folder: AppFolder, id: String) {
+fun Vault.deleteFile(folder: VaultFolder, id: String) {
     removeFile(id)
     folder.encryptedFile(id).deleteIfExists()
 }

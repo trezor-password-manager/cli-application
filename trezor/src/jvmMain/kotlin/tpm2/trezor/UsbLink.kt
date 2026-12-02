@@ -30,11 +30,15 @@ class UsbLink private constructor(private val device: UsbDevice) : TrezorLink {
             Usb.getDevices().filter { it.vendorId == VENDOR_ID && it.productId == PRODUCT_ID }
 
         /**
-         * Opens the first connected Trezor.
+         * Opens a connected Trezor: one whose device ID is in [preferred] if connected, else the
+         * first one. (A Trezor's USB serial number is its device ID, so no need to open it to tell.)
          * @throws TrezorNotFoundException if no usable device is connected
          */
-        fun open(): UsbLink {
-            val device = devices().firstOrNull() ?: throw TrezorNotFoundException(notFoundReason())
+        fun open(preferred: Collection<String> = emptyList()): UsbLink {
+            val connected = devices()
+            val device = connected.firstOrNull { it.serialNumber in preferred }
+                ?: connected.firstOrNull()
+                ?: throw TrezorNotFoundException(notFoundReason())
             try {
                 device.open()
                 device.claimInterface(INTERFACE)

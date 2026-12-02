@@ -2,6 +2,7 @@ package tpm2.cli.tui
 
 import com.satoshilabs.trezor.lib.protobuf.ButtonRequest
 import com.satoshilabs.trezor.lib.protobuf.PinMatrixRequest
+import tpm2.cli.hint
 import tpm2.trezor.*
 
 /**
@@ -11,6 +12,13 @@ import tpm2.trezor.*
  */
 internal class TuiDevice(private val worker: Worker) : SessionDevice, TrezorUi {
     private var client: TrezorClient? = null
+    @Volatile private var preferred: Collection<String> = emptyList()
+
+    override fun prefer(ids: Collection<String>) {
+        preferred = ids
+    }
+
+    override fun deviceHint() = (client ?: connect()).features.hint()
 
     override fun cipherKeyValue(
         path: String, label: String, value: ByteArray,
@@ -35,7 +43,7 @@ internal class TuiDevice(private val worker: Worker) : SessionDevice, TrezorUi {
         val deadline = System.currentTimeMillis() + CONNECT_TIMEOUT_MS
         while (true) {
             try {
-                val link = UsbLink.open()
+                val link = UsbLink.open(preferred)
                 worker.status("")
                 val client = TrezorClient(link, this)
                 try {
