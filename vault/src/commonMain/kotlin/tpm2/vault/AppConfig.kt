@@ -13,7 +13,20 @@ data class AppConfig(
     val settings: Settings = Settings(),
     /** Most recently used first. */
     val recent: List<RecentFolder> = emptyList(),
+    /** Where vaults are synced to. */
+    val sync: List<SyncTarget> = emptyList(),
 ) {
+    /** The sync targets [vault] is synced with. */
+    fun syncTargets(vault: String): List<SyncTarget> = sync.filter { vault in it.vaults }
+
+    fun syncTarget(id: String): SyncTarget? = sync.find { it.id == id }
+
+    /** [target] added, or replacing the one with its ID. */
+    fun withSyncTarget(target: SyncTarget): AppConfig =
+        copy(sync = sync.map { if (it.id == target.id) target else it } + listOf(target).filter { t -> sync.none { it.id == t.id } })
+
+    fun withoutSyncTarget(id: String): AppConfig = copy(sync = sync.filter { it.id != id })
+
     /** The vault last opened in [folder], by ID; `null` if none is remembered. */
     fun lastVault(folder: String): String? = recent.firstOrNull { it.path == folder }?.vault
 
@@ -49,3 +62,32 @@ data class AppConfig(
 /** A data folder (holding `vaults/`) and the vault last opened there. */
 @Serializable
 data class RecentFolder(val path: String, val vault: String? = null)
+
+/**
+ * A place vaults are synced to: an account of a cloud service, or a folder (e.g. one a Dropbox or
+ * Proton Drive app keeps in sync). Each vault synced there has its own folder, named by its ID.
+ */
+@Serializable
+data class SyncTarget(
+    /** Short and unique among the targets, e.g. `gdrive`; names the target in commands. */
+    val id: String,
+    /** [GOOGLE_DRIVE] or [FOLDER]. */
+    val type: String,
+    /** What to show, e.g. "Google Drive (pavel@example.com)". */
+    val name: String = "",
+    /** [FOLDER]: the folder. */
+    val path: String? = null,
+    /** [GOOGLE_DRIVE]: the OAuth client to sign in with (see the README). */
+    val clientId: String? = null,
+    val clientSecret: String? = null,
+    /** The IDs of the vaults synced here. */
+    val vaults: List<String> = emptyList(),
+) {
+    val title: String get() = name.ifEmpty { id }
+
+    companion object {
+        const val GOOGLE_DRIVE = "gdrive"
+        const val FOLDER = "folder"
+        val TYPES = listOf(GOOGLE_DRIVE, FOLDER)
+    }
+}

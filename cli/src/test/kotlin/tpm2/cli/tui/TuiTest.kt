@@ -13,6 +13,9 @@ import tpm2.vault.AppConfigFile
 import tpm2.vault.AppFolder
 import tpm2.vault.DeviceHint
 import tpm2.vault.Secret
+import tpm2.vault.SyncTarget
+import tpm2.vault.Vault
+import tpm2.sync.syncVault
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.concurrent.thread
@@ -122,6 +125,30 @@ class TuiTest {
 
         terminal.addInput(KeyStroke(KeyType.Escape))
         terminal.addInput(KeyStroke(KeyType.Escape))
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
+    fun opensWithWhatWasSyncedFromElsewhere() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val home = AppFolder(dir.resolve("home"))
+        val id = home.createVault(trezor, "Synced").use { it.add("GitHub", "pavel", "", Secret("pw")); it.id }
+        val cloud = SyncTarget("cloud", SyncTarget.FOLDER, "Cloud", path = dir.resolve("cloud").toString(), vaults = listOf(id))
+        syncVault(home.vault(id), listOf(cloud))
+        // A laptop copies the vault, adds an entry and syncs it back.
+        val laptop = AppFolder(dir.resolve("laptop"))
+        syncVault(laptop.vault(id), listOf(cloud))
+        Vault.open(laptop.vault(id).storage(), trezor).use { it.add("Bank", "", "", Secret("x")) }
+        syncVault(laptop.vault(id), listOf(cloud))
+
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        configFile.save(AppConfig(sync = listOf(cloud)).opened(home.path.toAbsolutePath().normalize().toString(), id))
+        val terminal = DefaultVirtualTerminal(TerminalSize(100, 24))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(home, null, Workspace(configFile))) { trezor } }
+        val screen = waitFor(terminal) { "Bank" in it && "⇅" in it }
+        println(screen)
+        assertTrue("GitHub" in screen && "Bank" in screen, screen)
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
     }

@@ -88,7 +88,7 @@ class FileCipherTest {
                 val target = dir.resolve("restored.txt")
                 assertFailsWith<VaultCryptoException> { vault.exportFile(folder, file.id, target) }
                 assertFalse(target.exists())
-                assertEquals(listOf("files", "vault.tpm2"), folder.path.listDirectoryEntries().map { it.name }.sorted())
+                assertEquals(listOf("changes", "files", "vault.tpm2"), folder.path.listDirectoryEntries().map { it.name }.sorted())
                 assertEquals(listOf("a.txt", "vaults"), dir.listDirectoryEntries().map { it.name }.sorted())
             }
         } finally {

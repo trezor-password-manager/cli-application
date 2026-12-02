@@ -12,18 +12,14 @@ class VaultTest {
     @Test
     fun addAllNeedsNoConfirmationAndWritesOnce() {
         Vault.create(storage, device).close()
-        var writes = 0
-        val counting = object : VaultStorage {
-            override fun read() = storage.read()
-            override fun write(data: ByteArray) { writes++; storage.write(data) }
-        }
         val before = device.confirmations
         val progress = mutableListOf<Int>()
-        Vault.open(counting, device).use { vault ->
+        Vault.open(storage, device).use { vault ->
+            val writes = storage.writes
             vault.addAll((1..50).map { NewEntry("Site $it", "user$it", "", Secret("pw$it")) }, progress::add)
+            assertEquals(1, storage.writes - writes, "one change record")
         }
         assertEquals(1, device.confirmations - before, "only opening the vault confirms")
-        assertEquals(1, writes)
         assertEquals((1..50).toList(), progress)
         reopen().use { vault ->
             assertEquals(50, vault.entries.size)
@@ -51,7 +47,7 @@ class VaultTest {
     @Test
     fun fileContainsNoPlaintext() {
         Vault.create(storage, device).use { it.add("GitHub", "pavel", "https://github.com", Secret("s3cret")) }
-        val text = storage.data!!.decodeToString()
+        val text = storage.blobs.values.joinToString { it.decodeToString() }
         for (word in listOf("GitHub", "pavel", "github.com", "s3cret")) assertFalse(word in text, word)
     }
 
@@ -204,7 +200,7 @@ class VaultTest {
             assertEquals(listOf(id), vault.search(EntryQuery.parse("note:personal username:pavel")).map { it.id })
             assertEquals(emptyList(), vault.search(EntryQuery.parse("note:work")))
         }
-        assertFalse("personal" in storage.data!!.decodeToString())
+        assertFalse(storage.blobs.values.any { "personal" in it.decodeToString() })
     }
 
     @Test
@@ -239,9 +235,9 @@ class VaultTest {
     @Test
     fun olderVaultWithoutSeedIdLearnsIt() {
         Vault.create(storage, device).close()
-        val file = json.decodeFromString(VaultFile.serializer(), storage.data!!.decodeToString())
+        val file = json.decodeFromString(VaultHeader.serializer(), storage.header!!.decodeToString())
         val old = file.copy(slots = file.slots.map { it.copy(seed = null, devices = emptyList(), device = DeviceHint("dev1", "Trezor 1")) })
-        storage.data = json.encodeToString(VaultFile.serializer(), old).encodeToByteArray()
+        storage.blobs[Vault.HEADER] = json.encodeToString(VaultHeader.serializer(), old).encodeToByteArray()
         assertEquals(emptyList(), Vault.info(storage).seeds)
         assertEquals(listOf(DeviceHint("dev1", "Trezor 1")), Vault.info(storage).devices, "the old single device is read")
 
@@ -259,8 +255,8 @@ class VaultTest {
     @Test
     fun tamperedIdIsRejected() {
         Vault.create(storage, device).close()
-        val file = json.decodeFromString(VaultFile.serializer(), storage.data!!.decodeToString())
-        storage.data = json.encodeToString(VaultFile.serializer(), file.copy(id = "00" + file.id.drop(2))).encodeToByteArray()
+        val file = json.decodeFromString(VaultHeader.serializer(), storage.header!!.decodeToString())
+        storage.blobs[Vault.HEADER] = json.encodeToString(VaultHeader.serializer(), file.copy(id = "00" + file.id.drop(2))).encodeToByteArray()
         assertFailsWith<VaultCryptoException> { reopen() }
     }
 
@@ -322,7 +318,7 @@ class VaultTest {
 
     @Test
     fun formatTwoIsMigratedWithEverything() {
-        storage.data = formatTwoVault(device)
+        storage.blobs[Vault.HEADER] = formatTwoVault(device)
         device.confirmations = 0
         assertFailsWith<LegacyVaultException> { reopen() }
         val target = MemoryStorage()
@@ -353,7 +349,7 @@ class VaultTest {
         }
         rewriteContent { content ->
             val (x, y) = content.entries
-            VaultContent(listOf(x.copy(versions = y.versions), y.copy(versions = x.versions)))
+            VaultContent(listOf(x.copy(versions = y.versions), y.copy(versions = x.versions)), label = content.label, labelAt = content.labelAt)
         }
         reopen().use { vault ->
             assertFailsWith<VaultCryptoException> { vault.reveal(a) }
@@ -368,7 +364,7 @@ class VaultTest {
         }
         rewriteContent { content ->
             val (x, y) = content.entries
-            VaultContent(listOf(x.copy(key = y.key), y))
+            VaultContent(listOf(x.copy(key = y.key), y), label = content.label, labelAt = content.labelAt)
         }
         reopen().use { vault -> assertFailsWith<VaultCryptoException> { vault.reveal(a) } }
     }
@@ -376,25 +372,24 @@ class VaultTest {
     @Test
     fun formatOneIsRefusedWithAnExplanation() {
         Vault.create(storage, device).close()
-        storage.data = storage.data!!.decodeToString().replace("\"version\": 3", "\"version\": 1").encodeToByteArray()
+        storage.blobs[Vault.HEADER] = storage.header!!.decodeToString().replace("\"version\": 4", "\"version\": 1").encodeToByteArray()
         val e = assertFailsWith<VaultException> { reopen() }
         assertTrue("format 1" in e.message!!)
     }
 
-    /** Decrypts the vault's first layer, transforms it and encrypts it back, as an attacker with the vault key could. */
+    /**
+     * Decrypts every record, merges them, transforms the result and writes it back as the only
+     * snapshot, as an attacker with the vault key could.
+     */
     private fun rewriteContent(transform: (VaultContent) -> VaultContent) {
-        val file = json.decodeFromString(VaultFile.serializer(), storage.data!!.decodeToString())
-        val slot = file.slots.single().key
+        val header = json.decodeFromString(VaultHeader.serializer(), storage.header!!.decodeToString())
+        val slot = header.slots.single().key
         val key = device.cipherKeyValue(Vault.KEY_PATH, slot.label, slot.value.hexToByteArray(), false, false, true)
-        val aad = "${Vault.FORMAT}:${Vault.VERSION}:${file.id}".encodeToByteArray()
-        val b64 = kotlin.io.encoding.Base64
-        val content = json.decodeFromString(
-            VaultContent.serializer(),
-            aesGcmDecrypt(key, b64.decode(file.iv), b64.decode(file.data), aad).decodeToString(),
-        )
-        val iv = secureRandomBytes(IV_SIZE)
-        val data = aesGcmEncrypt(key, iv, json.encodeToString(VaultContent.serializer(), transform(content)).encodeToByteArray(), aad)
-        storage.data = json.encodeToString(VaultFile.serializer(), file.copy(iv = b64.encode(iv), data = b64.encode(data))).encodeToByteArray()
+        val records = storage.blobs.keys.filter { it != Vault.HEADER }
+        val content = records.map { readRecord(key, header.id, it, storage.blobs.getValue(it)) }.reduce { a, b -> a.merge(b) }
+        records.forEach { storage.blobs.remove(it) }
+        val name = "${Vault.SNAPSHOTS}/000000000000-forged${Vault.SNAPSHOT_SUFFIX}"
+        storage.blobs[name] = writeRecord(key, header.id, name, transform(content))
     }
 
     @Test
@@ -425,7 +420,7 @@ class VaultTest {
             vault.removeFile(id)
             assertTrue(vault.files.isEmpty())
         }
-        assertFalse("passport" in storage.data!!.decodeToString(), "file names are encrypted too")
+        assertFalse(storage.blobs.values.any { "passport" in it.decodeToString() }, "file names are encrypted too")
     }
 
     @Test

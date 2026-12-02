@@ -424,6 +424,7 @@ fun main(args: Array<String>) {
     val command = Tpm2().subcommands(
         TuiCommand(), DeviceCommand(), InitCommand(), VaultsCommand(), LabelCommand(), ListCommand(), ShowCommand(), AddCommand(), EditCommand(), RemoveCommand(),
         ImportCommand(),
+        SyncCommand().subcommands(SyncAddCommand(), SyncListCommand(), SyncRemoveCommand(), SyncCloneCommand()),
     )
     try {
         command.main(args)

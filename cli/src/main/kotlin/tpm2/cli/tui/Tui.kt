@@ -15,6 +15,9 @@ import com.googlecode.lanterna.screen.Screen
 import com.googlecode.lanterna.terminal.DefaultTerminalFactory
 import com.googlecode.lanterna.terminal.ansi.UnixLikeTerminal
 import tpm2.cli.NEWEST_FIRST
+import tpm2.cli.SyncService
+import tpm2.sync.SignInRequiredException
+import tpm2.sync.TargetResult
 import tpm2.cli.Target
 import tpm2.cli.Workspace
 import tpm2.vault.*
@@ -101,6 +104,9 @@ private class TuiApp(
     private val vaultBox = Dropdown()
     /** The Trezor in use; shown only while a vault is open. */
     private val trezorLabel = Label("").setForegroundColor(Colors.date)
+    /** How syncing goes, while the open vault is synced somewhere. */
+    private val syncLabel = Label("")
+    private var sync: SyncService? = null
     private val search = TextBox(TerminalSize(30, 1))
     private val count = Label("")
     private var shown: List<Entry> = emptyList()
@@ -211,6 +217,7 @@ private class TuiApp(
             addComponent(Label(" Vault:").setForegroundColor(Colors.heading).addStyle(SGR.BOLD))
             addComponent(vaultBox)
             addComponent(trezorLabel)
+            addComponent(syncLabel)
         }
         val searchRow = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
             addComponent(Label("Search:").setForegroundColor(Colors.heading).addStyle(SGR.BOLD))
@@ -251,6 +258,7 @@ private class TuiApp(
     }
 
     override fun close() {
+        stopSync()
         vault?.close()
         device.close()
         clipboard.close()
@@ -376,6 +384,7 @@ private class TuiApp(
         vaultFolder = target
         attempt { workspace.opened(folder, opened.id) }
         trezorLabel.text = trezor?.let { "   ${Vault.describe(it)}" } ?: ""
+        startSync(target, opened)
         search.text = ""
         updateChoosers()
         refresh()
@@ -384,6 +393,7 @@ private class TuiApp(
 
     /** Closes the open vault, wiping its keys. */
     private fun lock() {
+        stopSync()
         vault?.close()
         vault = null
         vaultFolder = null
@@ -735,6 +745,61 @@ private class TuiApp(
                 shownPercent = percent
                 worker.status("$percent %  (${formatSize(done)} of ${formatSize(total)})")
             }
+        }
+    }
+
+    /**
+     * Syncs [opened] in the background while it's open, if it's synced anywhere: right after every
+     * change, and every minute to pick up changes made elsewhere.
+     */
+    private fun startSync(target: VaultFolder, opened: Vault) {
+        if (workspace.syncTargets(opened.id).isEmpty()) return
+        syncLabel.text = "  ⇅ …"
+        syncLabel.foregroundColor = Colors.date
+        lateinit var service: SyncService
+        service = SyncService(target, { workspace.syncTargets(opened.id) }) { results ->
+            gui.guiThread.invokeLater { synced(service, results) }
+        }
+        sync = service
+        opened.onCommit = { service.request() }
+        service.start()
+    }
+
+    private fun stopSync() {
+        val service = sync ?: return
+        sync = null
+        vault?.onCommit = null
+        syncLabel.text = ""
+        service.close() // pushes a change still waiting
+    }
+
+    /** After a sync (on the GUI thread): shows what came in, squashes now and then, and the status. */
+    private fun synced(service: SyncService, results: List<TargetResult>) {
+        if (service !== sync) return // the vault was locked meanwhile
+        val vault = vault ?: return
+        val folder = vaultFolder ?: return
+        val changed = runCatching { vault.refresh() }.getOrDefault(false)
+        if (changed) {
+            runCatching { vault.deleteRemovedFiles(folder) }
+            updateChoosers()
+            refresh()
+        }
+        if (vault.squashDue && service.lock.tryLock()) {
+            try {
+                if (runCatching { vault.squash() }.getOrDefault(false)) service.request()
+            } finally {
+                service.lock.unlock()
+            }
+        }
+        val failed = results.filter { it.error != null }
+        if (failed.isEmpty()) {
+            syncLabel.text = "  ⇅ " + java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+            syncLabel.foregroundColor = Colors.date
+        } else {
+            val first = failed.first()
+            syncLabel.text = "  ⇅ ${first.target.id}: " + (if (first.error is SignInRequiredException) "sign in (tpm2 sync add ${first.target.type})" else "failed")
+            syncLabel.foregroundColor = Colors.secret
+            if (changed.not()) message("Sync with ${first.target.title}: ${first.error?.message ?: first.error?.javaClass?.simpleName}")
         }
     }
 

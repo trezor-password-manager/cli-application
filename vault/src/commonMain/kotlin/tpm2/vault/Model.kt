@@ -88,16 +88,42 @@ data class VaultInfo(
     val seeds: List<String> = emptyList(),
 )
 
-/** The outer, unencrypted file envelope. */
+/**
+ * The vault's header (`vault.tpm2`), not encrypted: what's needed to unlock the vault. The content is
+ * in the encrypted records next to it. Copies of the header are merged when syncing (see [merge]).
+ */
 @Serializable
-internal data class VaultFile(
+internal data class VaultHeader(
     val format: String,
     val version: Int,
-    /** Random, permanent; names the vault's folder and (later) its sync location. Hex. */
+    /** Random, permanent; names the vault's folder and its sync location. Hex. */
     val id: String,
-    /** A name for the vault, shown before it's unlocked; not secret and not authenticated. */
+    /** A copy of the vault's name, shown before it's unlocked; not secret and not authenticated. */
     val label: String = "",
-    /** The vault key, wrapped once per way of opening the vault (one per Trezor, later). */
+    val labelAt: Long = 0,
+    /** The vault key, wrapped once per seed that opens the vault. */
+    val slots: List<KeySlot>,
+    /** Tells whether an unwrapped vault key is the right one: a keyed hash of the vault ID; hex. */
+    val check: String = "",
+) {
+    /** Both copies' slots (and the Trezors they know), and the newer label. */
+    fun merge(other: VaultHeader): VaultHeader {
+        require(other.id == id) { "Different vaults" }
+        val slots = (slots + other.slots).groupBy { it.seed ?: it.key.value }.map { (_, same) ->
+            same.first().copy(devices = same.flatMap { it.knownDevices }.distinctBy { it.id }, device = null)
+        }
+        val newer = if (other.labelAt > labelAt || (other.labelAt == labelAt && other.label > label)) other else this
+        return copy(version = maxOf(version, other.version), slots = slots, label = newer.label, labelAt = newer.labelAt)
+    }
+}
+
+/** Format 3's single file: the header and the whole content, encrypted. Read to migrate it. */
+@Serializable
+internal data class FormatThreeFile(
+    val format: String,
+    val version: Int,
+    val id: String,
+    val label: String = "",
     val slots: List<KeySlot>,
     val iv: String,
     val data: String,
@@ -141,11 +167,17 @@ internal data class LegacyVaultFile(
     val data: String,
 )
 
-/** The decrypted vault (first layer). */
+/**
+ * Decrypted vault content (first layer): the whole of it, or a change to it. Snapshots and change
+ * records hold one each; the vault is all of them [merged][VaultContent.merge].
+ */
 @Serializable
 internal data class VaultContent(
     val entries: List<StoredEntry> = emptyList(),
     val files: List<StoredFile> = emptyList(),
+    /** The vault's name and when it was set; `null` if this doesn't set it. */
+    val label: String? = null,
+    val labelAt: Long = 0,
 )
 
 /** An encrypted file: its content key is stored only wrapped by the device. */
@@ -160,6 +192,10 @@ internal data class StoredFile(
     val key: WrappedKey,
     /** Device ID of the Trezor that added the file (or last renamed it). */
     val author: String? = null,
+    /** When this state of the file was made; the latest state wins. */
+    val at: Long = 0,
+    /** Removed; a removal is final. */
+    val removed: Boolean = false,
 ) {
     fun toFileEntry() = FileEntry(id, name, size, publicNote, added)
 }
@@ -174,13 +210,21 @@ internal data class StoredEntry(
     val created: Long,
     /** The X25519 private key; the label is e.g. "Unlock GitHub for pavel?". */
     val key: WrappedKey,
+    /** When [key] was wrapped (under its label); the latest wins. */
+    val keyAt: Long = 0,
     /** The X25519 public key; hex. */
     val publicKey: String,
     val importId: String? = null,
-    /** Oldest first; the last one is the current state. */
+    val importIdAt: Long = 0,
+    /** Oldest first; the last one is the current state. Empty once removed. */
     val versions: List<StoredVersion>,
+    /** IDs of the versions a removal saw: they're gone, versions made meanwhile elsewhere stay. */
+    val removed: Set<String> = emptySet(),
 ) {
     val current: StoredVersion get() = versions.last()
+
+    /** Whether the entry is there (not removed, or changed elsewhere since). */
+    val visible: Boolean get() = versions.isNotEmpty()
 
     fun toEntry() = Entry(
         id, current.title, current.username, current.url, current.publicNote, created, current.modified,
@@ -190,6 +234,8 @@ internal data class StoredEntry(
 
 @Serializable
 internal data class StoredVersion(
+    /** Unique within the entry; random. */
+    val id: String = "",
     val title: String,
     val username: String = "",
     val url: String = "",

@@ -13,9 +13,7 @@ import kotlin.io.path.readText
  * The folder that holds everything tpm2 stores:
  * ```
  * settings.json            settings of earlier versions (now in [AppConfigFile])
- * vaults/<vault id>/       one folder per vault
- *     vault.tpm2
- *     files/<file id>.tpm2f
+ * vaults/<vault id>/       one folder per vault (see [VaultFolder])
  * ```
  */
 class AppFolder(val path: Path) {
@@ -81,7 +79,7 @@ class AppFolder(val path: Path) {
      * vault file as `vault.tpm2.format2` (it can be deleted).
      */
     private fun migrateLegacy(device: DeviceCipher): Vault {
-        val vault = Vault.migrate(FileVaultStorage(legacyVaultFile), device) { id -> vault(id).storage() }
+        val vault = Vault.migrate(FileVaultStorage(path), device) { id -> vault(id).storage() }
         val target = vault(vault.id)
         if (legacyFilesDir.isDirectory()) Files.move(legacyFilesDir, target.filesDir)
         legacyVaultFile.moveTo(path.resolve("${VaultFolder.VAULT_FILE}.format2"), overwrite = true)
@@ -120,7 +118,17 @@ sealed interface VaultLocation {
     data object None : VaultLocation
 }
 
-/** One vault's folder: the vault file and its encrypted files. */
+/**
+ * One vault's folder:
+ * ```
+ * vault.tpm2                the header: which Trezors open the vault
+ * changes/<id>.tpm2c        encrypted change records, one per save
+ * snapshots/<id>.tpm2s      encrypted snapshots, each replacing the records before it
+ * files/<file id>.tpm2f     encrypted files
+ * .sync/                    what was synced where (not synced itself)
+ * ```
+ * Everything but the header is written once and never changed.
+ */
 class VaultFolder(val path: Path) {
     val id: String get() = path.name
     val vaultFile: Path = path.resolve(VAULT_FILE)
@@ -133,7 +141,7 @@ class VaultFolder(val path: Path) {
         return filesDir.resolve("$id.tpm2f")
     }
 
-    fun storage() = FileVaultStorage(vaultFile)
+    fun storage() = FileVaultStorage(path)
 
     /** What the vault file tells without unlocking it, e.g. which Trezor opened it last. */
     fun info(): VaultInfo = Vault.info(storage())

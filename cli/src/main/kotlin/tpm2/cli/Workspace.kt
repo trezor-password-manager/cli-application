@@ -5,6 +5,7 @@ import tpm2.vault.AppConfigFile
 import tpm2.vault.AppDirs
 import tpm2.vault.AppFolder
 import tpm2.vault.Settings
+import tpm2.vault.SyncTarget
 import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.io.path.absolute
@@ -50,6 +51,13 @@ class Workspace(private val file: AppConfigFile = AppConfigFile()) {
     fun opened(folder: AppFolder, vaultId: String?) = update(config.opened(key(folder), vaultId))
 
     fun saveSettings(settings: Settings) = update(config.copy(settings = settings))
+
+    /** Where the vault [vaultId] is synced to. */
+    fun syncTargets(vaultId: String): List<SyncTarget> = config.syncTargets(vaultId)
+
+    fun saveSyncTarget(target: SyncTarget) = update(config.withSyncTarget(target))
+
+    fun removeSyncTarget(id: String) = update(config.withoutSyncTarget(id))
 
     private fun update(updated: AppConfig) {
         config = updated

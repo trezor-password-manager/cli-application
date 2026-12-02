@@ -1,6 +1,8 @@
 package tpm2.cli
 
 import com.github.ajalt.clikt.core.CliktError
+import tpm2.sync.TargetResult
+import tpm2.sync.syncVault
 import tpm2.trezor.TrezorClient
 import tpm2.trezor.TrezorNotFoundException
 import tpm2.trezor.UsbLink
@@ -84,9 +86,30 @@ fun <T> Target.withVault(block: (Vault) -> T): T {
             is VaultLocation.Found -> println("Unlocking vault ${describe(location.folder, info)}")
             else -> println("Converting the vault in ${folder.path.toAbsolutePath()} to the new format (the old file is kept as vault.tpm2.format2)")
         }
+        val targets = (location as? VaultLocation.Found)?.let { workspace.syncTargets(it.folder.id) }.orEmpty()
+        if (targets.isNotEmpty()) report(syncVault((location as VaultLocation.Found).folder, targets), quiet = true)
         folder.open(location, TrezorDeviceCipher(client)).use { vault ->
             workspace.opened(folder, vault.id)
-            block(vault)
+            var changed = false
+            vault.onCommit = { changed = true }
+            val result = block(vault)
+            if (targets.isNotEmpty() && (changed || vault.squashDue)) {
+                if (vault.squashDue) vault.squash()
+                report(syncVault(folder.vault(vault.id), targets), quiet = false)
+            }
+            result
+        }
+    }
+}
+
+/** Prints how syncing went: problems always, successes unless [quiet]. */
+fun report(results: List<TargetResult>, quiet: Boolean) {
+    for (r in results) {
+        val error = r.error
+        when {
+            error != null -> System.err.println("Sync with ${r.target.title} failed: ${error.message ?: error.javaClass.simpleName}")
+            !quiet -> println("Synced with ${r.target.title}: ${r.result}")
+            r.result?.changedHere == true -> println("Synced with ${r.target.title}: ${r.result}")
         }
     }
 }

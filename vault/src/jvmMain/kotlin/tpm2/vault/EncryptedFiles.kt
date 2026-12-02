@@ -66,6 +66,11 @@ fun Vault.deleteFile(folder: VaultFolder, id: String) {
     folder.encryptedFile(id).deleteIfExists()
 }
 
+/** Deletes the encrypted content of files removed (here or on another copy of the vault). */
+fun Vault.deleteRemovedFiles(folder: VaultFolder) {
+    for (id in removedFiles) folder.encryptedFile(id).deleteIfExists()
+}
+
 private fun moveAtomically(from: Path, to: Path) {
     try {
         Files.move(from, to, ATOMIC_MOVE, REPLACE_EXISTING)

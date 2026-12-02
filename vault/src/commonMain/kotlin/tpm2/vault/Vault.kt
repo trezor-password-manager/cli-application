@@ -6,11 +6,15 @@ import kotlin.io.encoding.Base64
 
 /**
  * An unlocked vault: the entry list is decrypted; every entry's passwords and notes are still sealed
- * to the entry's own key pair, whose private key only the device can unwrap. Changes are written to
- * [storage] immediately.
+ * to the entry's own key pair, whose private key only the device can unwrap.
  *
- * Every change to an entry adds a version; nothing is overwritten. Adding entries and versions needs
- * no confirmation on the device. Revealing an entry needs one and shows its whole history.
+ * Every change is written to [storage] immediately, as a new encrypted change record; nothing is
+ * overwritten. The vault is all its records merged (see [VaultContent.merge]), so copies of a vault
+ * kept on several computers or in the cloud are synced just by copying the records they lack, and
+ * never conflict. [squash] folds the records into one snapshot now and then.
+ *
+ * Every change to an entry adds a version. Adding entries and versions needs no confirmation on the
+ * device. Revealing an entry needs one and shows its whole history.
  *
  * Close it when done to wipe the vault key from memory.
  */
@@ -19,39 +23,45 @@ class Vault private constructor(
     private val device: DeviceCipher,
     /** Random and permanent; names the vault's folder. */
     val id: String,
-    label: String,
-    private var slots: List<KeySlot>,
-    private val slot: Int,
+    private var header: VaultHeader,
+    private val fingerprintSlot: WrappedKey,
     private val vaultKey: ByteArray,
-    private var content: VaultContent,
 ) : AutoCloseable {
+    private var content = VaultContent()
     private var fingerprintKey: ByteArray? = null
     private val author: String? by lazy { device.deviceHint()?.id }
 
+    /** The records merged into [content], by blob name. */
+    private val loaded = mutableSetOf<String>()
+
+    /** The latest time used, so that changes made here sort after every change seen (a hybrid clock). */
+    private var clock = 0L
+
+    /** Records that couldn't be decrypted (damaged, or not of this vault), by blob name; they're skipped. */
+    val damaged: List<String> get() = damagedNames.toList()
+    private val damagedNames = mutableSetOf<String>()
+
+    /** Called after every change is written, e.g. to sync it right away. */
+    var onCommit: (() -> Unit)? = null
+
     /** The vault's name, shown before it's unlocked (e.g. to choose between vaults); may be empty. */
-    var label: String = label
-        private set
+    val label: String get() = content.label ?: header.label
 
     /** The Trezors known to open the vault, of every slot. */
     val devices: List<DeviceHint>
-        get() = slots.flatMap { it.knownDevices }.distinctBy { it.id }
+        get() = header.slots.flatMap { it.knownDevices }.distinctBy { it.id }
 
     /** Renames the vault. Needs no confirmation on the device. */
     fun rename(label: String) {
         val new = label.trim()
         if (new == this.label) return
-        val old = this.label
-        this.label = new
-        try {
-            write(content)
-        } catch (e: Exception) {
-            this.label = old
-            throw e
-        }
+        val at = now()
+        commit(VaultContent(label = new, labelAt = at))
+        writeHeader(header.copy(label = new, labelAt = at))
     }
 
     val entries: List<Entry>
-        get() = content.entries.map { it.toEntry() }
+        get() = liveEntries().map { it.toEntry() }
 
     fun entry(id: String): Entry = stored(id).toEntry()
 
@@ -99,9 +109,9 @@ class Vault private constructor(
      */
     fun addAll(entries: List<NewEntry>, progress: (done: Int) -> Unit = {}): List<Entry> {
         entries.forEach { require(it.title.isNotBlank()) { "Title must not be empty" } }
-        val now = currentTimeMillis()
+        val now = now()
         val stored = entries.mapIndexed { i, e -> newEntry(e, now).also { progress(i + 1) } }
-        update(content.entries + stored)
+        commit(VaultContent(entries = stored))
         return stored.map { it.toEntry() }
     }
 
@@ -124,21 +134,25 @@ class Vault private constructor(
         relabel: Boolean = true,
     ): Entry {
         val old = stored(id)
-        val updated = changed(old, title, username, url, publicNote, password, note, currentTimeMillis())
+        val updated = changed(old, title, username, url, publicNote, password, note, now())
             ?.let { if (relabel) relabeled(it, revealed) else it }
             ?: return old.toEntry()
-        update(content.entries.map { if (it.id == id) updated else it })
-        return updated.toEntry()
+        commit(VaultContent(entries = listOf(updated.delta())))
+        return stored(id).toEntry()
     }
 
+    /**
+     * Removes an entry with its history. Should it be changed meanwhile on another copy of the vault,
+     * the entry comes back when they're synced, with the versions made there.
+     */
     fun remove(id: String) {
-        stored(id)
-        update(content.entries.filter { it.id != id })
+        val old = stored(id)
+        commit(VaultContent(entries = listOf(old.copy(versions = emptyList(), removed = old.versions.map { it.id }.toSet()))))
     }
 
     /** The encrypted files, in the order they were added. */
     val files: List<FileEntry>
-        get() = content.files.map { it.toFileEntry() }
+        get() = content.files.filter { !it.removed }.map { it.toFileEntry() }
 
     fun file(id: String): FileEntry = storedFile(id).toFileEntry()
 
@@ -154,8 +168,9 @@ class Vault private constructor(
         try {
             val wrapped = wrap(key, fileLabel(name))
             encrypt(id, key)
-            val stored = StoredFile(id, name, size, publicNote, currentTimeMillis(), wrapped, author)
-            updateFiles(content.files + stored)
+            val now = now()
+            val stored = StoredFile(id, name, size, publicNote, now, wrapped, author, at = now)
+            commit(VaultContent(files = listOf(stored)))
             return stored.toFileEntry()
         } finally {
             key.fill(0)
@@ -185,14 +200,14 @@ class Vault private constructor(
         if (label != old.key.label) {
             updated = updated.copy(key = openFile(id) { key -> wrap(key, label) }, author = author)
         }
-        updateFiles(content.files.map { if (it.id == id) updated else it })
+        commit(VaultContent(files = listOf(updated.copy(at = now()))))
         return updated.toFileEntry()
     }
 
     /** Forgets a file; deleting its encrypted content is up to the caller. */
     fun removeFile(id: String) {
-        storedFile(id)
-        updateFiles(content.files.filter { it.id != id })
+        val old = storedFile(id)
+        commit(VaultContent(files = listOf(old.copy(removed = true, at = now()))))
     }
 
     /**
@@ -202,8 +217,9 @@ class Vault private constructor(
      * confirmation on the device: changed secrets are spotted by their fingerprints.
      */
     fun planImport(incoming: List<NewEntry>): ImportPlan {
-        val byImportId = content.entries.filter { it.importId != null }.associateBy { it.importId }
-        val byName = content.entries.groupBy { nameKey(it.current.title, it.current.username) }
+        val live = liveEntries()
+        val byImportId = live.filter { it.importId != null }.associateBy { it.importId }
+        val byName = live.groupBy { nameKey(it.current.title, it.current.username) }
         val matched = mutableSetOf<String>()
         val items = incoming.map { new ->
             val match = new.importId?.let { byImportId[it] }
@@ -226,9 +242,10 @@ class Vault private constructor(
      * entries keep the label the device shows. [progress] gets the number of items done so far.
      */
     fun applyImport(plan: ImportPlan, progress: (done: Int) -> Unit = {}) {
-        val now = currentTimeMillis()
-        val byId = content.entries.associateBy { it.id }.toMutableMap()
+        val now = now()
+        val byId = liveEntries().associateBy { it.id }
         val added = mutableListOf<StoredEntry>()
+        val changed = mutableListOf<StoredEntry>()
         plan.items.forEachIndexed { i, item ->
             val new = item.entry
             when (item.action) {
@@ -239,13 +256,17 @@ class Vault private constructor(
                 ImportAction.UPDATE, ImportAction.UNCHANGED -> {
                     val old = byId[item.existingId] ?: throw EntryNotFoundException(item.existingId ?: "")
                     val s = new.secret
-                    val changed = changed(old, new.title, new.username, new.url, new.publicNote, s.password, s.note, now)
-                    byId[old.id] = (changed ?: old).copy(importId = new.importId ?: old.importId)
+                    val version = changed(old, new.title, new.username, new.url, new.publicNote, s.password, s.note, now)
+                    val importId = new.importId ?: old.importId
+                    if (version != null || importId != old.importId) {
+                        changed += (version?.delta() ?: old.copy(versions = emptyList(), removed = emptySet()))
+                            .let { if (importId != old.importId) it.copy(importId = importId, importIdAt = now) else it }
+                    }
                 }
             }
             progress(i + 1)
         }
-        update(content.entries.map { byId.getValue(it.id) } + added)
+        if (added.isNotEmpty() || changed.isNotEmpty()) commit(VaultContent(entries = changed + added))
     }
 
     override fun close() {
@@ -253,17 +274,98 @@ class Vault private constructor(
         fingerprintKey?.fill(0)
     }
 
-    private fun stored(id: String) = content.entries.find { it.id == id } ?: throw EntryNotFoundException(id)
+    private fun liveEntries() = content.entries.filter { it.visible }
 
-    private fun storedFile(id: String) = content.files.find { it.id == id } ?: throw EntryNotFoundException(id)
+    private fun stored(id: String) = content.entries.find { it.id == id && it.visible } ?: throw EntryNotFoundException(id)
 
-    private fun update(entries: List<StoredEntry>) = write(content.copy(entries = entries))
+    private fun storedFile(id: String) = content.files.find { it.id == id && !it.removed } ?: throw EntryNotFoundException(id)
 
-    private fun updateFiles(files: List<StoredFile>) = write(content.copy(files = files))
+    /** Only what [changed] (and [relabeled]) added: the new version, and the key if it was re-wrapped. */
+    private fun StoredEntry.delta() = copy(versions = listOf(current), removed = emptySet())
 
-    private fun write(updated: VaultContent) {
-        storage.write(encodeFile(id, label, slots, vaultKey, updated))
-        content = updated
+    /** Writes [delta] as a new change record and merges it in. */
+    private fun commit(delta: VaultContent) {
+        val name = "$CHANGES/${recordId()}$CHANGE_SUFFIX"
+        storage.write(name, seal(name, delta))
+        loaded += name
+        content = content.merge(delta)
+        onCommit?.invoke()
+    }
+
+    /** A time for a change: now, but later than anything seen, even if this computer's clock is behind. */
+    private fun now(): Long = maxOf(currentTimeMillis(), clock + 1).also { clock = it }
+
+    private fun seal(name: String, value: VaultContent): ByteArray {
+        val iv = secureRandomBytes(IV_SIZE)
+        val plaintext = compactJson.encodeToString(VaultContent.serializer(), value).encodeToByteArray()
+        return RECORD_MAGIC + iv + aesGcmEncrypt(vaultKey, iv, plaintext, recordAad(id, name))
+    }
+
+    /** The record [name], decrypted; `null` (and noted in [damaged]) if it can't be. */
+    private fun unseal(name: String, bytes: ByteArray): VaultContent? = try {
+        decryptRecord(vaultKey, id, name, bytes)
+    } catch (e: VaultException) {
+        damagedNames += name
+        null
+    }
+
+    /** The names of the records in [storage]. */
+    private fun recordNames(): List<String> =
+        storage.list(SNAPSHOTS).filter { it.endsWith(SNAPSHOT_SUFFIX) }.map { "$SNAPSHOTS/$it" } +
+            storage.list(CHANGES).filter { it.endsWith(CHANGE_SUFFIX) }.map { "$CHANGES/$it" }
+
+    /**
+     * Merges in the records written since the vault was opened (or last refreshed) by others, e.g.
+     * by a sync, and forgets those that are gone (squashed). Needs no confirmation on the device.
+     * Returns whether the content changed.
+     */
+    fun refresh(): Boolean {
+        val before = content
+        val names = recordNames()
+        loaded.retainAll(names.toSet())
+        for (name in names) {
+            if (name in loaded || name in damagedNames) continue
+            val bytes = storage.read(name) ?: continue
+            unseal(name, bytes)?.let { content = content.merge(it) }
+            loaded += name
+        }
+        clock = maxOf(clock, content.latest())
+        storage.read(HEADER)?.let { bytes ->
+            runCatching { decodeHeader(bytes) }.getOrNull()?.takeIf { it.id == id }?.let { header = header.merge(it) }
+        }
+        return content != before
+    }
+
+    /** Whether there are enough records that [squash] is worth it. */
+    val squashDue: Boolean
+        get() = loaded.count { it.startsWith("$CHANGES/") } >= SQUASH_AFTER || loaded.count { it.startsWith("$SNAPSHOTS/") } > 1
+
+    /**
+     * Writes the whole content as one snapshot and deletes the records it replaces (those seen so
+     * far; any written meanwhile are kept). Removed entries' history is dropped from the snapshot.
+     * Needs no confirmation on the device. Returns whether anything was squashed.
+     */
+    fun squash(): Boolean {
+        refresh()
+        val replaced = loaded.toList()
+        if (replaced.size <= 1 && replaced.none { it.startsWith("$CHANGES/") }) return false
+        val name = "$SNAPSHOTS/${recordId()}$SNAPSHOT_SUFFIX"
+        storage.write(name, seal(name, content))
+        loaded += name
+        for (old in replaced) {
+            storage.delete(old)
+            loaded -= old
+        }
+        return true
+    }
+
+    /** IDs of removed files, whose encrypted content can be deleted wherever it's still around. */
+    val removedFiles: List<String> get() = content.files.filter { it.removed }.map { it.id }
+
+    private fun writeHeader(updated: VaultHeader) {
+        if (updated == header) return
+        storage.write(HEADER, encodeHeader(updated))
+        header = updated
     }
 
     private fun newEntry(new: NewEntry, now: Long): StoredEntry {
@@ -273,6 +375,7 @@ class Vault private constructor(
             val publicKey = SealedBox.publicKey(privateKey)
             val label = entryLabel(new.title, new.username)
             val version = StoredVersion(
+                id = newVersionId(),
                 title = new.title,
                 username = new.username,
                 url = new.url,
@@ -288,6 +391,7 @@ class Vault private constructor(
                 id = id,
                 created = now,
                 key = wrap(privateKey, label),
+                keyAt = now,
                 publicKey = publicKey.toHexString(),
                 importId = new.importId,
                 versions = listOf(version),
@@ -318,6 +422,7 @@ class Vault private constructor(
         val publicKey = old.publicKey.hexToByteArray()
         return old.copy(
             versions = old.versions + version.copy(
+                id = newVersionId(),
                 modified = now,
                 author = author,
                 password = if (passwordPrint != null) SealedBox.seal(publicKey, password!!.encodeToByteArray(), aad(old.id, PASSWORD)) else current.password,
@@ -334,7 +439,7 @@ class Vault private constructor(
         if (label == entry.key.label) return entry
         val privateKey = revealed?.takeIf { it.entryId == entry.id }?.privateKey?.copyOf() ?: unwrap(entry)
         try {
-            return entry.copy(key = wrap(privateKey, label))
+            return entry.copy(key = wrap(privateKey, label), keyAt = entry.current.modified)
         } finally {
             privateKey.fill(0)
         }
@@ -359,15 +464,26 @@ class Vault private constructor(
      * confirmation (once per session), so fingerprints can only be checked with the device connected.
      */
     private fun fingerprint(id: String, part: String, value: String): String {
-        val key = fingerprintKey ?: unwrap(slots[slot].fingerprintKey).also { fingerprintKey = it }
+        val key = fingerprintKey ?: unwrap(fingerprintSlot).also { fingerprintKey = it }
         return hmacSha256(key, "$id\u0000$part\u0000$value".encodeToByteArray()).copyOf(16).toHexString()
     }
 
     companion object {
         const val FORMAT = "tpm2-vault"
-        const val VERSION = 3
+        const val VERSION = 4
         const val KEY_PATH = "m/10016'/0"
         const val VAULT_LABEL = "Unlock password vault?"
+
+        /** The header's blob name. */
+        const val HEADER = "vault.tpm2"
+        /** Directories of the change records and snapshots, and their names' endings. */
+        const val CHANGES = "changes"
+        const val SNAPSHOTS = "snapshots"
+        const val CHANGE_SUFFIX = ".tpm2c"
+        const val SNAPSHOT_SUFFIX = ".tpm2s"
+        /** How many change records make a [squash] due. */
+        const val SQUASH_AFTER = 32
+
         /** CipherKeyValue on [KEY_PATH]: no confirmation to wrap, one to unwrap. */
         internal const val TREZOR_CKV = "trezor-ckv"
         /** CipherKeyValue on [KEY_PATH] that never asks. */
@@ -377,10 +493,15 @@ class Vault private constructor(
         private const val ID_SIZE = 16
         private const val PASSWORD = "password"
         private const val NOTE = "note"
+        private val RECORD_MAGIC = byteArrayOf('t'.code.toByte(), '2'.code.toByte(), 'r'.code.toByte(), 1)
 
         private val json = Json {
             ignoreUnknownKeys = true
             prettyPrint = true
+        }
+        private val compactJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = false
         }
 
         /**
@@ -388,7 +509,7 @@ class Vault private constructor(
          * Needs no confirmation on the device.
          */
         fun create(storage: VaultStorage, device: DeviceCipher, label: String = ""): Vault {
-            if (storage.read() != null) throw VaultExistsException()
+            if (storage.read(HEADER) != null) throw VaultExistsException()
             return newVault(storage, device, secureRandomBytes(KEY_SIZE), secureRandomBytes(KEY_SIZE), VaultContent(), label)
         }
 
@@ -412,34 +533,65 @@ class Vault private constructor(
             return sha256(value).copyOf(16).toHexString()
         }
 
-        /** Reads what a vault file tells without unlocking it: its ID, label and which devices open it. */
+        /** Reads what a vault's header tells without unlocking it: its ID, label and which devices open it. */
         fun info(storage: VaultStorage): VaultInfo {
-            val (version, root) = parseEnvelope(storage)
-            if (version != VERSION) return VaultInfo("", version, emptyList())
-            val file = decodeEnvelope(VaultFile.serializer(), root)
+            val (version, root) = parseHeader(storage)
+            if (version != VERSION && version != 3) return VaultInfo("", version, emptyList())
+            val header = decode(VaultHeader.serializer(), root)
             return VaultInfo(
-                file.id, version,
-                devices = file.slots.flatMap { it.knownDevices }.distinctBy { it.id },
-                label = file.label,
-                seeds = file.slots.mapNotNull { it.seed }.distinct(),
+                header.id, version,
+                devices = header.slots.flatMap { it.knownDevices }.distinctBy { it.id },
+                label = header.label,
+                seeds = header.slots.mapNotNull { it.seed }.distinct(),
             )
         }
 
-        /** Unlocks the vault's entry list. The device asks the user to confirm. */
-        fun open(storage: VaultStorage, device: DeviceCipher): Vault {
-            val (version, root) = parseEnvelope(storage)
-            if (version == 2) throw LegacyVaultException()
-            if (version != VERSION) throw VaultException("Unsupported vault version $version")
-            val file = decodeEnvelope(VaultFile.serializer(), root)
-            val hint = device.deviceHint()
-            val known = file.slots.flatMap { it.knownDevices }.distinctBy { it.id }
+        /**
+         * Two copies of a header (e.g. the local one and a synced one) merged, or `null` if they're
+         * not both headers of the same vault in this format.
+         */
+        fun mergeHeaders(a: ByteArray, b: ByteArray): ByteArray? {
+            val first = runCatching { decodeHeader(a) }.getOrNull() ?: return null
+            val second = runCatching { decodeHeader(b) }.getOrNull() ?: return null
+            if (first.id != second.id || first.check != second.check) return null
+            return encodeHeader(first.merge(second))
+        }
 
-            // Slots with a seed ID tell without a confirmation whether this Trezor opens them. Older
-            // slots don't know theirs: they're tried, and a wrong device yields a wrong key, which the
-            // authenticated decryption tells.
-            val seed = if (file.slots.any { it.seed != null }) seedId(device) else null
-            val candidates = file.slots.indices.filter { i ->
-                val slot = file.slots[i]
+        /**
+         * Unlocks the vault's entry list. The device asks the user to confirm. A format 3 vault is
+         * converted on the way (its old file is kept as `vault.tpm2.format3`).
+         */
+        fun open(storage: VaultStorage, device: DeviceCipher): Vault {
+            val (version, root) = parseHeader(storage)
+            if (version == 2) throw LegacyVaultException()
+            if (version == 3) return migrateFormatThree(storage, device, root)
+            if (version != VERSION) throw VaultException("This vault was made by a newer version of tpm2 (format $version). Update tpm2.")
+            val header = decode(VaultHeader.serializer(), root)
+            val (index, key) = unlock(device, header.id, header.slots) { key -> checkValue(key, header.id) == header.check }
+            val vault = Vault(storage, device, header.id, header, header.slots[index].fingerprintKey, key)
+            vault.refresh()
+            val content = vault.content
+            val named = if (content.label != null && content.labelAt >= vault.header.labelAt) {
+                vault.header.copy(label = content.label, labelAt = content.labelAt)
+            } else {
+                vault.header
+            }
+            vault.writeHeader(named.copy(slots = learned(device, vault.header.slots, index)))
+            if (vault.squashDue) vault.squash()
+            return vault
+        }
+
+        /**
+         * Finds the slot that opens with [device] and unwraps its vault key (one confirmation), which
+         * [valid] checks. Slots with a seed ID tell without a confirmation whether this Trezor opens
+         * them; older ones are tried.
+         */
+        private fun unlock(device: DeviceCipher, id: String, slots: List<KeySlot>, valid: (ByteArray) -> Boolean): Pair<Int, ByteArray> {
+            val hint = device.deviceHint()
+            val known = slots.flatMap { it.knownDevices }.distinctBy { it.id }
+            val seed = if (slots.any { it.seed != null }) seedId(device) else null
+            val candidates = slots.indices.filter { i ->
+                val slot = slots[i]
                 slot.key.type == TREZOR_CKV && (slot.seed == null || slot.seed == seed)
             }
             if (candidates.isEmpty()) {
@@ -450,7 +602,7 @@ class Vault private constructor(
                 )
             }
             val order = candidates.sortedBy { i ->
-                val slot = file.slots[i]
+                val slot = slots[i]
                 when {
                     slot.seed != null -> 0
                     hint != null && slot.knownDevices.any { it.id == hint.id } -> 1
@@ -458,34 +610,76 @@ class Vault private constructor(
                 }
             }
             for (index in order) {
-                val slot = file.slots[index]
-                val key = unwrapKey(device, slot.key)
-                val plaintext = try {
-                    aesGcmDecrypt(key, Base64.decode(file.iv), Base64.decode(file.data), vaultAad(file.id))
-                } catch (e: VaultCryptoException) {
-                    key.fill(0)
-                    continue
-                }
-                val content = json.decodeFromString(VaultContent.serializer(), plaintext.decodeToString())
-                // Remember this Trezor (another one with the same seed is added), and the seed ID if
-                // the slot didn't have it yet; written right away, so the next open knows.
-                val updated = slot.copy(
-                    seed = slot.seed ?: seedId(device),
-                    devices = slot.knownDevices.let { devices ->
-                        if (hint == null) devices else devices.filter { it.id != hint.id } + hint
-                    },
-                    device = null,
-                )
-                val slots = file.slots.mapIndexed { i, s -> if (i == index) updated else s }
-                val vault = Vault(storage, device, file.id, file.label, slots, index, key, content)
-                if (updated != slot) vault.write(content)
-                return vault
+                val key = unwrapKey(device, slots[index].key)
+                if (valid(key)) return index to key
+                key.fill(0)
             }
             throw VaultCryptoException(
-                if (order.any { file.slots[it].seed != null }) "Cannot decrypt the vault: the file is damaged"
+                if (order.any { slots[it].seed != null }) "Cannot decrypt the vault: the file is damaged"
                 else "Cannot decrypt the vault: a different Trezor, seed or passphrase, or a damaged file" + lastOpened(known),
             )
         }
+
+        /**
+         * [slots] with this Trezor remembered in slot [index] (another one with the same seed is
+         * added), and the seed ID if the slot didn't have it yet.
+         */
+        private fun learned(device: DeviceCipher, slots: List<KeySlot>, index: Int): List<KeySlot> {
+            val hint = device.deviceHint()
+            val slot = slots[index]
+            val updated = slot.copy(
+                seed = slot.seed ?: seedId(device),
+                devices = slot.knownDevices.let { devices -> if (hint == null) devices else devices.filter { it.id != hint.id } + hint },
+                device = null,
+            )
+            return slots.mapIndexed { i, s -> if (i == index) updated else s }
+        }
+
+        /**
+         * Converts a format 3 vault (one file holding everything) in place: its content becomes the
+         * first snapshot, and the old file is kept as `vault.tpm2.format3`. One confirmation.
+         */
+        private fun migrateFormatThree(storage: VaultStorage, device: DeviceCipher, root: JsonObject): Vault {
+            val file = decode(FormatThreeFile.serializer(), root)
+            var content: VaultContent? = null
+            val (index, key) = unlock(device, file.id, file.slots) { key ->
+                try {
+                    val plaintext = aesGcmDecrypt(key, Base64.decode(file.iv), Base64.decode(file.data), "$FORMAT:3:${file.id}".encodeToByteArray())
+                    content = json.decodeFromString(VaultContent.serializer(), plaintext.decodeToString())
+                    true
+                } catch (e: VaultCryptoException) {
+                    false
+                }
+            }
+            val header = VaultHeader(FORMAT, VERSION, file.id, file.label, 0, file.slots, checkValue(key, file.id))
+            val vault = Vault(storage, device, file.id, header, file.slots[index].fingerprintKey, key)
+            val migrated = withIds(content!!).let { if (file.label.isEmpty()) it else it.copy(label = file.label) }
+            // The snapshot first, the header last: until then the vault is still format 3.
+            val name = "$SNAPSHOTS/${recordId()}$SNAPSHOT_SUFFIX"
+            storage.write(name, vault.seal(name, migrated))
+            storage.write("$HEADER.format3", storage.read(HEADER)!!)
+            storage.write(HEADER, encodeHeader(header.copy(slots = learned(device, file.slots, index))))
+            vault.header = decodeHeader(storage.read(HEADER)!!)
+            vault.refresh()
+            return vault
+        }
+
+        /**
+         * Gives versions without an ID (from formats 2 and 3) one, derived from the version, so that
+         * two copies of the same old vault, converted separately, still merge.
+         */
+        private fun withIds(content: VaultContent) = content.copy(
+            entries = content.entries.map { entry ->
+                entry.copy(
+                    keyAt = entry.versions.lastOrNull()?.modified ?: entry.created,
+                    versions = entry.versions.mapIndexed { i, v ->
+                        if (v.id.isNotEmpty()) v
+                        else v.copy(id = sha256("${entry.id}|$i|${v.modified}|${v.passwordFingerprint}|${v.noteFingerprint}".encodeToByteArray()).copyOf(8).toHexString())
+                    },
+                )
+            },
+            files = content.files.map { if (it.at == 0L) it.copy(at = it.added) else it },
+        )
 
         private fun lastOpened(known: List<DeviceHint>) =
             if (known.isEmpty()) "." else ". It opens with ${known.joinToString(" or ") { describe(it) }}."
@@ -496,9 +690,9 @@ class Vault private constructor(
          * fingerprint. The device asks the user to confirm once.
          */
         fun migrate(legacy: VaultStorage, device: DeviceCipher, target: (id: String) -> VaultStorage): Vault {
-            val (version, root) = parseEnvelope(legacy)
+            val (version, root) = parseHeader(legacy)
             if (version != 2) throw VaultException("Not a format 2 vault")
-            val file = decodeEnvelope(LegacyVaultFile.serializer(), root)
+            val file = decode(LegacyVaultFile.serializer(), root)
             val nonce = file.nonce.hexToByteArray()
             val vaultKey = device.cipherKeyValue(KEY_PATH, VAULT_LABEL, nonce, encrypt = true, askOnEncrypt = true, askOnDecrypt = true)
             try {
@@ -513,7 +707,7 @@ class Vault private constructor(
                     encrypt = true, askOnEncrypt = false, askOnDecrypt = true,
                 )
                 val content = json.decodeFromJsonElement(VaultContent.serializer(), migrateContent(json.parseToJsonElement(plaintext.decodeToString())))
-                return newVault(null, device, vaultKey.copyOf(), fingerprintKey, content, "", target)
+                return newVault(null, device, vaultKey.copyOf(), fingerprintKey, withIds(content), "", target)
             } finally {
                 vaultKey.fill(0)
             }
@@ -551,9 +745,14 @@ class Vault private constructor(
                     seed = seedId(device),
                     devices = listOfNotNull(device.deviceHint()),
                 )
-                val vault = Vault(storage ?: target!!(id), device, id, label.trim(), listOf(slot), 0, vaultKey, content)
+                val now = currentTimeMillis()
+                val name = label.trim()
+                val header = VaultHeader(FORMAT, VERSION, id, name, now, listOf(slot), checkValue(vaultKey, id))
+                val vault = Vault(storage ?: target!!(id), device, id, header, slot.fingerprintKey, vaultKey)
                 vault.fingerprintKey = fingerprintKey
-                vault.write(content)
+                vault.clock = maxOf(now, content.latest())
+                vault.commit(content.copy(label = name, labelAt = now))
+                vault.storage.write(HEADER, encodeHeader(header))
                 return vault
             } catch (e: Exception) {
                 vaultKey.fill(0)
@@ -591,9 +790,11 @@ class Vault private constructor(
             )
         }
 
-        /** The envelope's version and its JSON. */
-        private fun parseEnvelope(storage: VaultStorage): Pair<Int, JsonObject> {
-            val bytes = storage.read() ?: throw VaultNotFoundException()
+        /** The header's version and its JSON. */
+        private fun parseHeader(storage: VaultStorage): Pair<Int, JsonObject> =
+            parseHeader(storage.read(HEADER) ?: throw VaultNotFoundException())
+
+        private fun parseHeader(bytes: ByteArray): Pair<Int, JsonObject> {
             val root = try {
                 json.parseToJsonElement(bytes.decodeToString()) as? JsonObject
             } catch (e: SerializationException) {
@@ -607,7 +808,16 @@ class Vault private constructor(
             return version to root
         }
 
-        private fun <T> decodeEnvelope(serializer: kotlinx.serialization.KSerializer<T>, root: JsonObject): T = try {
+        private fun decodeHeader(bytes: ByteArray): VaultHeader {
+            val (version, root) = parseHeader(bytes)
+            if (version != VERSION) throw VaultException("Unsupported vault version $version")
+            return decode(VaultHeader.serializer(), root)
+        }
+
+        private fun encodeHeader(header: VaultHeader): ByteArray =
+            json.encodeToString(VaultHeader.serializer(), header).encodeToByteArray()
+
+        private fun <T> decode(serializer: kotlinx.serialization.KSerializer<T>, root: JsonObject): T = try {
             json.decodeFromJsonElement(serializer, root)
         } catch (e: SerializationException) {
             throw VaultException("Damaged vault file", e)
@@ -615,22 +825,30 @@ class Vault private constructor(
             throw VaultException("Damaged vault file", e)
         }
 
-        private fun encodeFile(id: String, label: String, slots: List<KeySlot>, key: ByteArray, content: VaultContent): ByteArray {
-            val iv = secureRandomBytes(IV_SIZE)
-            val plaintext = json.encodeToString(VaultContent.serializer(), content).encodeToByteArray()
-            val file = VaultFile(
-                format = FORMAT,
-                version = VERSION,
-                id = id,
-                label = label,
-                slots = slots,
-                iv = Base64.encode(iv),
-                data = Base64.encode(aesGcmEncrypt(key, iv, plaintext, vaultAad(id))),
-            )
-            return json.encodeToString(VaultFile.serializer(), file).encodeToByteArray()
-        }
+        /** Tells whether a vault key is the right one, without anything else to decrypt. */
+        private fun checkValue(key: ByteArray, id: String) =
+            hmacSha256(key, "tpm2-vault-check:$id".encodeToByteArray()).copyOf(16).toHexString()
 
-        private fun vaultAad(id: String) = "$FORMAT:$VERSION:$id".encodeToByteArray()
+        /** A new record's name: the time first, so names sort by when they were written. */
+        private fun recordId() = currentTimeMillis().toString(16).padStart(12, '0') + "-" + secureRandomBytes(8).toHexString()
+
+        private fun newVersionId() = secureRandomBytes(8).toHexString()
+
+        /** Binds a record to its vault and its name, so records can't be moved between vaults or renamed. */
+        private fun recordAad(id: String, name: String) = "$FORMAT:$VERSION:$id:$name".encodeToByteArray()
+
+        private fun decryptRecord(key: ByteArray, id: String, name: String, bytes: ByteArray): VaultContent {
+            val header = RECORD_MAGIC.size + IV_SIZE
+            if (bytes.size < header || !bytes.copyOf(RECORD_MAGIC.size).contentEquals(RECORD_MAGIC)) throw VaultException("Not a record")
+            val plaintext = aesGcmDecrypt(key, bytes.copyOfRange(RECORD_MAGIC.size, header), bytes.copyOfRange(header, bytes.size), recordAad(id, name))
+            return try {
+                compactJson.decodeFromString(VaultContent.serializer(), plaintext.decodeToString())
+            } catch (e: SerializationException) {
+                throw VaultException("Damaged record", e)
+            } catch (e: IllegalArgumentException) {
+                throw VaultException("Damaged record", e)
+            }
+        }
 
         /** Binds a sealed value to its entry and field, so values can't be swapped around. */
         private fun aad(id: String, part: String) = "tpm2-entry:$id:$part".encodeToByteArray()

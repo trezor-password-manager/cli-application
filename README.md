@@ -15,13 +15,13 @@ Suite or Trezor Bridge. Everything it needs runs inside the JVM and ships in a s
 ## How it works: two layers of encryption
 
 ```
-vault.tpm2 ──(vault key, 1 confirmation on device)──▶ list of entries, each with its versions
+records ───(vault key, 1 confirmation on device)──▶ list of entries, each with its versions
                                                         title, username, URL, public note  (readable once unlocked)
                                                         sealed password + note ──(entry private key,
                                                           1 confirmation per reveal)──▶ every version's secrets
 ```
 
-1. **Vault layer.** The vault file is encrypted as a whole with a random *vault key*, which is stored
+1. **Vault layer.** The vault's content is encrypted with a random *vault key*, which is stored
    only wrapped by the Trezor (in a *key slot* in the header). Unlocking it shows the
    list of entries (title, username, URL, public note) but none of the passwords. You confirm
    **once** on the device per session.
@@ -54,10 +54,11 @@ All use the path `m/10016'/0`. Every wrapped key records its wrapping method (`t
 for vaults shared between several Trezors) can be added without changing the format.
 
 Each sealed value is ECIES: an ephemeral X25519 key agreement with the entry's public key,
-HKDF-SHA256, then **AES-256-GCM** (random 96-bit IV, 128-bit tag). The vault itself is AES-256-GCM
-with the vault key.
-- The format, version and vault ID are passed as associated data, so they can't be tampered with.
-  (A tampered key slot only yields a wrong key, which the decryption detects.)
+HKDF-SHA256, then **AES-256-GCM** (random 96-bit IV, 128-bit tag). The vault's records are
+AES-256-GCM with the vault key.
+- Each record is bound to the vault ID and its own name (associated data), so records can't be moved
+  between vaults or renamed. The header holds a keyed check value of the vault key, so a tampered key
+  slot or a wrong key is detected.
 - Each sealed value is bound to its entry ID and field (`password` / `note`), so values can't be
   swapped between entries or fields. After unwrapping, the private key is checked against the stored
   public key.
@@ -85,16 +86,28 @@ confirmation right after a reveal (e.g. F4 in the edit form), one otherwise. Imp
 so after an import that renamed an entry the Trezor shows the name it had before until you rename it
 yourself.
 
-### Vault file format (version 3)
+### Vault format (version 4)
 
-The file is JSON. Binary values are Base64 (`iv`, `data`) or hex (keys, IDs).
+A vault is a folder of files that are written once and never changed (only the header is), so that
+copies of a vault on several computers and in the cloud can be synced just by copying the files the
+other side lacks:
+
+```
+vault.tpm2              the header: which Trezors open the vault (JSON, not encrypted)
+changes/<id>.tpm2c      one encrypted change record per save
+snapshots/<id>.tpm2s    encrypted snapshots, each replacing the records before it
+files/<file id>.tpm2f   encrypted files
+```
+
+The **header**:
 
 ```json
 {
   "format": "tpm2-vault",
-  "version": 3,
+  "version": 4,
   "id": "<32 hex chars: random, permanent vault ID>",
   "label": "Personal",
+  "labelAt": 1764500000000,
   "slots": [
     {
       "key": { "type": "trezor-ckv", "label": "Unlock password vault?", "value": "<hex: wrapped vault key>" },
@@ -103,23 +116,27 @@ The file is JSON. Binary values are Base64 (`iv`, `data`) or hex (keys, IDs).
       "devices": [ { "id": "<Trezor device ID>", "label": "My Trezor" }, { "id": "…", "label": "Backup" } ]
     }
   ],
-  "iv": "<base64, 12 bytes>",
-  "data": "<base64 AES-GCM ciphertext + tag of the vault content>"
+  "check": "<hex: HMAC-SHA256(vault key, vault ID), 16 bytes>"
 }
 ```
 
-- **`id`** names the vault's folder (`vaults/<id>/`) and, later, its place in a sync service.
-- **`label`** names the vault in the vault list. It's readable without unlocking and not
-  authenticated: changing it in the file only changes what's shown.
+- **`id`** names the vault's folder (`vaults/<id>/`) and its folder wherever it's synced.
+- **`label`** is a copy of the vault's name (which is kept, authenticated, in the records), so it can
+  be shown in the vault list without unlocking.
 - **`slots`**: one way of opening the vault each, per seed. Today there's one. A vault shared by
   Trezors with different seeds would get one slot per seed, each holding the same vault key.
 - **`seed`** tells without a confirmation whether a Trezor opens the slot (see above).
 - **`devices`** are hints, not secrets: the Trezors that opened the slot, the most recent last. With
   several Trezors connected, tpm2 uses one of these; if none is connected, it checks the connected
-  ones' seed IDs. They're named in the error message when the wrong Trezor is used. (Older files
-  have a single `device`; it's read and replaced by `devices`.)
+  ones' seed IDs. They're named in the error message when the wrong Trezor is used.
 
-The decrypted `data` is JSON as well:
+When copies of the header meet (syncing), their slots and Trezors are combined and the newer label
+kept.
+
+A **record** (change or snapshot) is `t2r\x01`, a 12-byte IV and the AES-256-GCM encryption of a JSON
+document, with `tpm2-vault:4:<vault id>:<record name>` as associated data. Record names start with
+the time in hex, so they sort by when they were written. A change record holds just what changed; a
+snapshot holds everything. Both have the same shape:
 
 ```json
 {
@@ -128,10 +145,12 @@ The decrypted `data` is JSON as well:
       "id": "6f1c0e5e…",
       "created": 1764500000000,
       "key": { "type": "trezor-ckv", "label": "Unlock GitHub for pavel?", "value": "<hex: wrapped X25519 private key>" },
+      "keyAt": 1764500000000,
       "publicKey": "<hex, 32 bytes>",
       "importId": "bitwarden:<item id>",
       "versions": [
         {
+          "id": "<16 hex chars, random>",
           "title": "GitHub",
           "username": "pavel",
           "url": "https://github.com",
@@ -143,22 +162,53 @@ The decrypted `data` is JSON as well:
           "noteFingerprint": "<hex, 16 bytes>",
           "author": "<device ID of the Trezor that made this version>"
         }
-      ]
+      ],
+      "removed": [ "<IDs of versions a removal saw>" ]
     }
   ],
   "files": [
     { "id": "…", "name": "passport.pdf", "size": 182044, "publicNote": "", "added": 1764500000000,
-      "key": { "type": "trezor-ckv", "label": "Decrypt passport.pdf?", "value": "<hex>" }, "author": "…" }
-  ]
+      "key": { "type": "trezor-ckv", "label": "Decrypt passport.pdf?", "value": "<hex>" }, "author": "…",
+      "at": 1764500000000, "removed": false }
+  ],
+  "label": "Personal",
+  "labelAt": 1764500000000
 }
 ```
 
-**Older formats.** A format 2 vault (`vault.tpm2` directly in the data folder) is converted when you
-first open it: one confirmation, every entry, version, file and fingerprint is kept, the files move
-into the vault's folder, and the old file stays as `vault.tpm2.format2` (delete it once you're happy).
-Format 1 (early development versions) is no longer supported.
+**Merging.** The vault is all its records merged. Merging gives the same result in any order and
+never conflicts, which is what makes syncing safe:
 
-Writes are atomic: the app writes a temporary file, then renames it over the vault.
+- An entry's versions are a set, ordered by time. Two computers editing the same entry at the same
+  time both add a version; the later one is current, and the other stays in the history.
+- A removal names the versions it saw. They're gone; a version added meanwhile on another computer
+  brings the entry back (with just that version), so no edit is lost.
+- The device label (wrapped key), the import ID, a file's name and note, and the vault's name: the
+  latest wins.
+- A file removal is final.
+
+The times come from a hybrid clock: a change is stamped "now", but always later than every change
+the vault has seen, so a computer whose clock is behind still orders its changes after what it
+synced.
+
+**Squashing.** Every save adds a record. Now and then (after 32 records, or with more than one
+snapshot) the vault writes one snapshot with everything and deletes the records it replaces. The
+snapshot leaves out removed entries' history (only the entry's keys and the removed versions' IDs
+remain). Squashing needs the vault
+open (the Trezor), so it happens when a vault is opened or synced in the full-screen interface, or
+after a command changed it. Records written meanwhile elsewhere are kept and merged as usual.
+
+A record that can't be decrypted (damaged, or not of this vault) is skipped.
+
+**Older formats.** A format 3 vault (one `vault.tpm2` holding everything) is converted in place
+when you first open it: one confirmation, its content becomes the first snapshot, and the old file
+stays as `vault.tpm2.format3`. Two copies of the same format 3 vault converted on different
+computers merge without duplicates. A format 2 vault (`vault.tpm2` directly in the data folder) is
+converted when you first open it too, its files moving into the vault's folder; the old file stays
+as `vault.tpm2.format2`. Format 1 (early development versions) is no longer supported. Delete the
+old files once you're happy.
+
+Writes are atomic: the app writes a temporary file, then renames it.
 
 ### Data folders
 
@@ -167,8 +217,10 @@ several vaults:
 
 ```
 vaults/<vault id>/
-    vault.tpm2            the vault
+    vault.tpm2            the header
+    changes/, snapshots/  the encrypted records
     files/<file id>.tpm2f encrypted files
+    .sync/<place>.json    what was synced where (not synced itself)
 ```
 
 In the full-screen interface, the lists at the top choose the folder (recent ones, or another one)
@@ -213,11 +265,81 @@ target only when decryption succeeded.
 Adding a file leaves the original where it was: delete it yourself if you no longer need it (on SSDs
 and journaling file systems, deleting doesn't reliably wipe the data).
 
+### Sync
+
+A vault can be synced to Google Drive or to a folder (e.g. one the Dropbox, Proton Drive or
+Syncthing app keeps in sync, a network drive, a USB stick), and several computers can sync to the
+same place. Syncing copies only encrypted records, so it needs neither the Trezor nor the vault key,
+and the place learns nothing but the vault's header, how many records there are and when they were
+written.
+
+- Every change is synced **right after it's saved**: in the full-screen interface in the background,
+  after a command when it's done. The full-screen interface also syncs every minute while a vault is
+  open, to pick up changes made elsewhere (shown at the top: `⇅ 14:02`). Commands sync before
+  opening the vault too.
+- Since records are never changed and merging never conflicts (see *Merging* above), two computers
+  can change the vault at the same time, even offline, and sync later.
+- A place keeps one folder per vault, named by its ID, laid out as on disk. A vault can be synced to
+  several places; each is synced in turn and a failing one doesn't stop the others.
+- Which files were deleted on purpose (squashed records, removed files) and which are just new is
+  told by the list of files both sides had after the last sync, kept in `.sync/<place>.json`. A
+  deletion is followed only after the snapshot that replaces the records is copied. If a place is
+  emptied, everything is copied there again.
+
+```sh
+tpm2 sync add gdrive        # sign in to Google in the browser; the vault syncs to Google Drive from now on
+tpm2 sync add folder ~/Dropbox/tpm2
+tpm2 sync                   # sync now
+tpm2 sync list              # where vaults are synced
+tpm2 sync remove gdrive     # stop syncing this vault there (what's there is kept)
+```
+
+On a **second computer**: run `tpm2 sync add gdrive` (or `folder …`), which only signs in when
+there's no vault yet, then `tpm2 sync clone gdrive` to copy the vaults that are there. They open
+with the same Trezor (or one with the same seed and passphrase).
+
+**Google Drive.** tpm2 keeps the vaults in a folder `tpm2` in My Drive and asks only for the
+`drive.file` permission: it sees the files it made, nothing else in your Drive. Signing in uses
+OAuth 2.0 for installed apps (the browser, a redirect to a local port, PKCE). The tokens are kept in
+`tokens/<place>.json` in the config folder, readable only by you; they give access to tpm2's
+encrypted files, not to the vault.
+
+tpm2 doesn't come with a Google OAuth client yet, so you need your own (free, once):
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable
+   the **Google Drive API**.
+2. Under *Google Auth Platform*, set up the consent screen (External, add yourself as a test user)
+   and add the scope `.../auth/drive.file`.
+3. Create a client: *Clients → Create client → Desktop app*. Note the client ID and secret (for
+   desktop apps Google doesn't treat the secret as secret).
+4. `tpm2 sync add gdrive --client-id <ID> --client-secret <SECRET>`, or set `TPM2_GOOGLE_CLIENT_ID`
+   and `TPM2_GOOGLE_CLIENT_SECRET`. Use the same client on every computer: `drive.file` only shows a
+   client the files that client made.
+
+While the consent screen is in *Testing*, Google ends the sign-in after 7 days and tpm2 asks you to
+sign in again (`tpm2 sync add gdrive`); publishing the app (no review needed for `drive.file`) avoids
+that.
+
+Places are kept in `config.json`:
+
+```json
+"sync": [
+  { "id": "gdrive", "type": "gdrive", "name": "Google Drive (you@gmail.com)",
+    "clientId": "….apps.googleusercontent.com", "clientSecret": "…", "vaults": [ "<vault id>" ] },
+  { "id": "folder", "type": "folder", "name": "Folder /home/you/Dropbox/tpm2", "path": "/home/you/Dropbox/tpm2",
+    "vaults": [ "<vault id>" ] }
+]
+```
+
+Other services (Dropbox's and Proton Drive's APIs, WebDAV, S3, IPFS) only need to list, copy and
+delete files (`RemoteStore` in `vault/src/jvmMain/kotlin/tpm2/sync/`).
+
 ### Recovery and caveats
 
 - The vault is tied to the Trezor's **seed and passphrase**. If you restore the same seed on another
   Trezor, the vault opens. A different passphrase acts like a different device.
-- **Back up the whole folder** (`vaults/` with each vault's file and `files/`). The Trezor holds the keys but not the data.
+- **Back up the whole folder** (`vaults/` with each vault's folder). The Trezor holds the keys but not
+  the data. Syncing (below) keeps a copy elsewhere too, but a removal is synced like everything else.
 - While a session is open, the vault key and the fingerprint key stay in the process memory. Revealed passwords are kept in
   memory only as long as they're needed.
 
@@ -338,6 +460,13 @@ tpm2 [--dir FOLDER] [--vault ID] [<command>]
   remove <entry>         delete an entry
   import FILE [--format F] [--dry-run]
                          import entries from another password manager
+
+  sync                   sync the vault now (no Trezor needed)
+  sync add gdrive [--client-id ID --client-secret S] | add folder PATH  [--id NAME]
+                         sync the vault there from now on
+  sync list              where vaults are synced
+  sync remove PLACE      stop syncing the vault there
+  sync clone PLACE       copy the vaults there that aren't here yet
 ```
 
 ### Importing
@@ -424,9 +553,10 @@ trezor/   Trezor communication (KMP)
                Codec v1 framing, TrezorClient (PIN / passphrase / button flow, CipherKeyValue)
   jvmMain      USB link via java-does-usb
 vault/    Vault format and operations (KMP)
-  commonMain   model, two-layer sealing, VaultSession (list / reveal / add / edit / remove),
+  commonMain   model, two-layer sealing, records and merging, Vault (list / reveal / add / edit / remove),
                configuration and settings, password generator
-  jvmMain      AES-GCM and random numbers (JCA), file storage, data folder layout, config file
+  jvmMain      AES-GCM and random numbers (JCA), file storage, data folder layout, config file,
+               sync (three-way vault sync, folder and Google Drive places)
 cli/      Command-line application (JVM), builds the runnable JAR
   tui/         full-screen interface (Lanterna)
 ```
@@ -447,7 +577,8 @@ on the roadmap.
 3. THP transport (Noise XX handshake, code-entry pairing, stored pairing credentials)
 4. Desktop GUI (Compose Multiplatform)
 5. Android target (USB via `UsbManager`)
-6. Sync (e.g. Dropbox / WebDAV / any synced folder), auto-lock after inactivity
+6. ~~Sync: Google Drive, any synced folder~~; more places (Dropbox and Proton Drive APIs, WebDAV, S3, IPFS)
+7. Auto-lock after inactivity
 
 ## License
 
