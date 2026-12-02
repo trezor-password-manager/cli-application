@@ -64,6 +64,21 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
         keyBar.keys = keys.toList()
     }
 
+    /** Fits the height to the content again, after rows were added or removed. */
+    protected fun refit() {
+        val gui = textGUI ?: return
+        fit(gui.screen.terminalSize, minWidth = size.columns)
+    }
+
+    /** Sizes the dialog for its content, [widthPercent] of the screen and at least [minWidth]. */
+    private fun fit(screen: TerminalSize, minWidth: Int = 0) {
+        val preferred = preferredSize
+        val width = maxOf(preferred.columns, MIN_WIDTH, minWidth, screen.columns * widthPercent / 100)
+            .coerceAtMost(maxOf(MAX_WIDTH, preferred.columns))
+            .coerceAtMost(screen.columns - 4)
+        setFixedSize(TerminalSize(width, preferred.rows.coerceAtMost(screen.rows - 2)))
+    }
+
     protected fun cancelKey(label: String = "Cancel") = Key(KeyType.F10, label) { close() }
 
     override fun handleInput(key: KeyStroke): Boolean {
@@ -81,12 +96,7 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
     override fun showDialog(textGUI: WindowBasedTextGUI): T? {
         result = null
         theme = textGUI.theme // needed to measure the content before the window is shown
-        val screen = textGUI.screen.terminalSize
-        val preferred = preferredSize
-        val width = maxOf(preferred.columns, MIN_WIDTH, screen.columns * widthPercent / 100)
-            .coerceAtMost(maxOf(MAX_WIDTH, preferred.columns))
-            .coerceAtMost(screen.columns - 4)
-        setFixedSize(TerminalSize(width, preferred.rows.coerceAtMost(screen.rows - 2)))
+        fit(textGUI.screen.terminalSize)
         super.showDialog(textGUI)
         return result
     }
@@ -178,6 +188,7 @@ internal data class EntryForm(
  *
  * When editing, [reveal] (one confirmation on the Trezor) fills in the current password and secret
  * note so they can be seen and changed. It returns `null` if revealing failed (it reports the error).
+ * In privacy mode the secret fields stay closed when editing until F5 (Change), F4 or F3.
  */
 internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> Revealed?)? = null) :
     ResultDialog<EntryForm>(if (existing == null) "New entry" else "Edit entry") {
@@ -202,17 +213,37 @@ internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> 
             replaceNote.addListener { secretNote.isEnabled = it }
         }
 
-        val form = Form().apply {
+        // Editing in privacy mode: the password and secret note fields only open on request.
+        var secretsOpen = !(privacy && existing != null)
+        val form = Form()
+        fun buildForm() = form.apply {
+            removeAllComponents()
             row("Title", Colors.title, title)
             row("Username", Colors.username, username)
             row("URL", Colors.url, url)
+            note(EmptySpace())
             row("Public note", Colors.note, publicNote)
-            note(hint("Not secret: readable when the vault is open; searchable."))
-            row("Password", Colors.secret, password)
-            if (privacy) row("Repeat", Colors.secret, repeat)
-            note(generated)
-            if (existing != null) note(replaceNote)
-            row("Secret note", Colors.secret, secretNote)
+            if (secretsOpen) {
+                row("Password", Colors.secret, password)
+                if (privacy) row("Repeat", Colors.secret, repeat)
+                note(generated)
+                if (existing != null) note(replaceNote)
+                row("Secret note", Colors.secret, secretNote)
+            } else {
+                row("Password", Colors.secret, hint("unchanged"))
+                row("Secret note", Colors.secret, hint("unchanged"))
+            }
+        }
+        buildForm()
+        lateinit var keys: () -> Array<Key>
+        /** Shows the password and secret note fields, if they aren't yet. */
+        fun openSecrets() {
+            if (secretsOpen) return
+            secretsOpen = true
+            buildForm()
+            refit()
+            password.takeFocus()
+            setKeys(*keys())
         }
 
         val save = {
@@ -228,13 +259,14 @@ internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> 
                         url = url.text.trim(),
                         publicNote = publicNote.text.trim(),
                         password = password.text.ifEmpty { null },
-                        secretNote = if (existing == null || replaceNote.isChecked) secretNote.text else null,
+                        secretNote = if (existing == null || secretsOpen && replaceNote.isChecked) secretNote.text else null,
                     ))
                     ""
                 }
             }
         }
         val generate = {
+            openSecrets()
             try {
                 val value = PasswordGenerator.generate(settings.generator)
                 password.text = value
@@ -249,13 +281,13 @@ internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> 
             repeat.setMask(if (masked) '*' else null)
         }
 
-        lateinit var keys: () -> Array<Key>
         val revealKey = {
             when {
                 reveal == null -> null
                 revealed == null -> Key(KeyType.F4, "Reveal") {
                     val secret = reveal()?.latest?.secret
                     if (secret != null) {
+                        openSecrets()
                         revealed = secret
                         password.text = secret.password
                         repeat.text = secret.password
@@ -264,6 +296,7 @@ internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> 
                         secretNote.text = secret.note
                         setMasked(false)
                         generated.text = "Current password and secret note revealed."
+                        refit()
                         setKeys(*keys())
                     }
                 }
@@ -280,6 +313,7 @@ internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> 
                 Key(KeyType.F2, "Save", save),
                 Key(KeyType.F3, "Generate", generate),
                 revealKey(),
+                if (!secretsOpen) Key(KeyType.F5, "Change") { openSecrets() } else null,
                 cancelKey(),
             ).toTypedArray()
         }
@@ -320,7 +354,9 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
             row("Username", Colors.username, username)
             row("URL", Colors.url, url)
             if (versions.any { it.publicNote.isNotEmpty() }) row("Public note", Colors.note, publicNote)
+            note(EmptySpace())
             row("Password", Colors.secret, password)
+            note(EmptySpace())
             if (versions.any { it.secret.note.isNotEmpty() }) row("Secret note", Colors.secret, secretNote)
         }
         layout(
