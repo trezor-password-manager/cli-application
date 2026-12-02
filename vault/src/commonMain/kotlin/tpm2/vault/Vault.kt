@@ -57,6 +57,15 @@ class Vault private constructor(
         }
     }
 
+    /**
+     * Whether the entry's latest version has a secret note, told by its fingerprint without revealing
+     * it. Needs no confirmation on the device.
+     */
+    fun hasSecretNote(id: String): Boolean {
+        val entry = stored(id)
+        return entry.current.noteFingerprint != fingerprint(id, NOTE, "")
+    }
+
     /** Adds an entry. Needs no confirmation on the device. */
     fun add(title: String, username: String, url: String, secret: Secret, publicNote: String = ""): Entry =
         addAll(listOf(NewEntry(title, username, url, secret, publicNote))).single()

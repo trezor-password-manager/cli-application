@@ -166,6 +166,21 @@ class VaultTest {
     }
 
     @Test
+    fun tellsWhetherThereIsASecretNoteWithoutConfirmation() {
+        val (a, b) = Vault.create(storage, device).use {
+            it.add("A", "", "", Secret("1", "note")).id to it.add("B", "", "", Secret("2")).id
+        }
+        reopen().use { vault ->
+            val before = device.confirmations
+            assertTrue(vault.hasSecretNote(a))
+            assertFalse(vault.hasSecretNote(b))
+            vault.edit(a, note = "")
+            assertFalse(vault.hasSecretNote(a))
+            assertEquals(before, device.confirmations)
+        }
+    }
+
+    @Test
     fun editPasswordKeepsNote() {
         val id = Vault.create(storage, device).use { it.add("Site", "user", "", Secret("pw", "note")).id }
         reopen().use { vault ->

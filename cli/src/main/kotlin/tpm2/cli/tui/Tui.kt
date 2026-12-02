@@ -448,7 +448,8 @@ private class TuiApp(
             val revealSecret = {
                 attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id) } }?.also { revealed = it }
             }
-            val form = EntryDialog(entry, settings, revealSecret).showDialog(gui) ?: return
+            val hasNote = attempt { worker.run("Opening “${entry.title}”…") { vault.hasSecretNote(entry.id) } } ?: return
+            val form = EntryDialog(entry, settings, revealSecret, hasNote).showDialog(gui) ?: return
             attempt {
                 worker.run("Saving “${form.title}”…") {
                     vault.edit(

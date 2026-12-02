@@ -186,12 +186,16 @@ internal data class EntryForm(
  * Add/edit form. In privacy mode the password is masked and typed twice; otherwise it's typed once in
  * plain sight.
  *
- * When editing, [reveal] (one confirmation on the Trezor) fills in the current password and secret
- * note so they can be seen and changed. It returns `null` if revealing failed (it reports the error).
- * In privacy mode the secret fields stay closed when editing until F5 (Change), F4 or F3.
+ * When editing, the password and secret note stay closed, each with a button to change it (or add a
+ * note if [hasNote] is false). [reveal] (one confirmation on the Trezor) opens both with the current
+ * values filled in; it returns `null` if revealing failed (it reports the error).
  */
-internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> Revealed?)? = null) :
-    ResultDialog<EntryForm>(if (existing == null) "New entry" else "Edit entry") {
+internal class EntryDialog(
+    existing: Entry?,
+    settings: Settings,
+    reveal: (() -> Revealed?)? = null,
+    hasNote: Boolean = false,
+) : ResultDialog<EntryForm>(if (existing == null) "New entry" else "Edit entry") {
     private var revealed: Secret? = null
 
     init {
@@ -202,20 +206,23 @@ internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> 
         val publicNote = field(existing?.publicNote ?: "", rows = 3)
         val password = field().apply { if (privacy) setMask('*') }
         val repeat = field().setMask('*')
-        val keepHint = if (existing != null) "Leave empty to keep the current password." else ""
-        val generated = hint(keepHint)
+        val generated = hint("")
         val secretNote = field(rows = 4)
-        val replaceNote = CheckBox("Replace the secret note")
+        val noteHint = hint("")
         val error = ErrorLabel()
 
-        if (existing != null) {
-            secretNote.isEnabled = false
-            replaceNote.addListener { secretNote.isEnabled = it }
-        }
-
-        // Editing in privacy mode: the password and secret note fields only open on request.
-        var secretsOpen = !(privacy && existing != null)
+        // Editing: the password and the secret note open only on request.
+        var passwordOpen = existing == null
+        var noteOpen = existing == null
         val form = Form()
+        lateinit var keys: () -> Array<Key>
+        lateinit var openPassword: () -> Unit
+        lateinit var openNote: () -> Unit
+
+        fun closed(text: String, button: String, open: () -> Unit) = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
+            addComponent(hint(text))
+            addComponent(Button(button, open))
+        }
         fun buildForm() = form.apply {
             removeAllComponents()
             row("Title", Colors.title, title)
@@ -223,34 +230,51 @@ internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> 
             row("URL", Colors.url, url)
             note(EmptySpace())
             row("Public note", Colors.note, publicNote)
-            if (secretsOpen) {
+            note(EmptySpace())
+            if (passwordOpen) {
                 row("Password", Colors.secret, password)
                 if (privacy) row("Repeat", Colors.secret, repeat)
                 note(generated)
-                if (existing != null) note(replaceNote)
-                row("Secret note", Colors.secret, secretNote)
             } else {
-                row("Password", Colors.secret, hint("unchanged"))
-                row("Secret note", Colors.secret, hint("unchanged"))
+                row("Password", Colors.secret, closed("saved", "Change") { openPassword() })
+            }
+            if (noteOpen) {
+                row("Secret note", Colors.secret, secretNote)
+                if (existing != null) note(noteHint)
+            } else if (hasNote) {
+                row("Secret note", Colors.secret, closed("saved", "Change") { openNote() })
+            } else {
+                row("Secret note", Colors.secret, closed("none", "Add") { openNote() })
+            }
+        }
+        /** Rebuilds the form after a row opened; focuses [focus]. */
+        fun reopen(focus: Interactable) {
+            buildForm()
+            refit()
+            focus.takeFocus()
+            setKeys(*keys())
+        }
+        openPassword = {
+            if (!passwordOpen) {
+                passwordOpen = true
+                generated.text = "Leave empty to keep the current password."
+                reopen(password)
+            }
+        }
+        openNote = {
+            if (!noteOpen) {
+                noteOpen = true
+                noteHint.text = if (hasNote) "Leave empty to keep the current note." else ""
+                reopen(secretNote)
             }
         }
         buildForm()
-        lateinit var keys: () -> Array<Key>
-        /** Shows the password and secret note fields, if they aren't yet. */
-        fun openSecrets() {
-            if (secretsOpen) return
-            secretsOpen = true
-            buildForm()
-            refit()
-            password.takeFocus()
-            setKeys(*keys())
-        }
 
         val save = {
             error.text = when {
                 title.text.isBlank() -> "The title must not be empty."
                 existing == null && password.text.isEmpty() -> "Enter a password."
-                privacy && password.text != repeat.text -> "The passwords don't match."
+                privacy && passwordOpen && password.text != repeat.text -> "The passwords don't match."
                 else -> {
                     // Unchanged values are fine to pass on: the vault adds a version only if something differs.
                     finish(EntryForm(
@@ -259,14 +283,20 @@ internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> 
                         url = url.text.trim(),
                         publicNote = publicNote.text.trim(),
                         password = password.text.ifEmpty { null },
-                        secretNote = if (existing == null || secretsOpen && replaceNote.isChecked) secretNote.text else null,
+                        // An empty note keeps the current one, unless it was revealed (then it was cleared on purpose).
+                        secretNote = when {
+                            existing == null -> secretNote.text
+                            !noteOpen -> null
+                            secretNote.text.isEmpty() && revealed == null -> null
+                            else -> secretNote.text
+                        },
                     ))
                     ""
                 }
             }
         }
         val generate = {
-            openSecrets()
+            openPassword()
             try {
                 val value = PasswordGenerator.generate(settings.generator)
                 password.text = value
@@ -287,17 +317,16 @@ internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> 
                 revealed == null -> Key(KeyType.F4, "Reveal") {
                     val secret = reveal()?.latest?.secret
                     if (secret != null) {
-                        openSecrets()
                         revealed = secret
+                        passwordOpen = true
+                        noteOpen = true
                         password.text = secret.password
                         repeat.text = secret.password
-                        replaceNote.isChecked = true
-                        secretNote.isEnabled = true
                         secretNote.text = secret.note
                         setMasked(false)
                         generated.text = "Current password and secret note revealed."
-                        refit()
-                        setKeys(*keys())
+                        noteHint.text = ""
+                        reopen(password)
                     }
                 }
                 // Revealed: in privacy mode F4 hides and shows the password again.
@@ -313,7 +342,6 @@ internal class EntryDialog(existing: Entry?, settings: Settings, reveal: (() -> 
                 Key(KeyType.F2, "Save", save),
                 Key(KeyType.F3, "Generate", generate),
                 revealKey(),
-                if (!secretsOpen) Key(KeyType.F5, "Change") { openSecrets() } else null,
                 cancelKey(),
             ).toTypedArray()
         }
