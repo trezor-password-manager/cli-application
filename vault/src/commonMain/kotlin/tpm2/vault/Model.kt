@@ -76,8 +76,17 @@ class Revealed internal constructor(
 @Serializable
 data class DeviceHint(val id: String, val label: String = "")
 
-/** What a vault file tells before it's unlocked. */
-data class VaultInfo(val id: String, val version: Int, val devices: List<DeviceHint>)
+/**
+ * What a vault file tells before it's unlocked: its [label], the Trezors known to open it and the
+ * [seeds] (seed IDs, see [Vault.seedId]) whose Trezors can open it.
+ */
+data class VaultInfo(
+    val id: String,
+    val version: Int,
+    val devices: List<DeviceHint>,
+    val label: String = "",
+    val seeds: List<String> = emptyList(),
+)
 
 /** The outer, unencrypted file envelope. */
 @Serializable
@@ -86,22 +95,33 @@ internal data class VaultFile(
     val version: Int,
     /** Random, permanent; names the vault's folder and (later) its sync location. Hex. */
     val id: String,
+    /** A name for the vault, shown before it's unlocked; not secret and not authenticated. */
+    val label: String = "",
     /** The vault key, wrapped once per way of opening the vault (one per Trezor, later). */
     val slots: List<KeySlot>,
     val iv: String,
     val data: String,
 )
 
-/** One way of opening the vault: the vault key and the fingerprint key, both wrapped. */
+/**
+ * One way of opening the vault: the vault key and the fingerprint key, both wrapped by one seed.
+ * Every Trezor with that seed (and passphrase) opens it.
+ */
 @Serializable
 internal data class KeySlot(
     /** The random AES-256 vault key; unwrapping it asks on the device. */
     val key: WrappedKey,
     /** The random HMAC key for secret fingerprints; unwrapping it doesn't ask. */
     val fingerprintKey: WrappedKey,
-    /** Which device this slot was last opened with. */
+    /** The seed ID of the Trezors that open this slot (see [Vault.seedId]); `null` in older vaults. */
+    val seed: String? = null,
+    /** The Trezors that opened this slot, the most recent last. */
+    val devices: List<DeviceHint> = emptyList(),
+    /** Older vaults kept only the last device; read, never written. */
     val device: DeviceHint? = null,
-)
+) {
+    val knownDevices: List<DeviceHint> get() = devices.ifEmpty { listOfNotNull(device) }
+}
 
 /**
  * A key stored wrapped by the device. [type] says how: [Vault.TREZOR_CKV] is CipherKeyValue on

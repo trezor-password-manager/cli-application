@@ -20,6 +20,13 @@ internal object Colors {
     val note: TextColor = TextColor.ANSI.MAGENTA
     val secret: TextColor = TextColor.ANSI.RED
     val hint: TextColor = TextColor.ANSI.CYAN
+    /** In the vault list: a connected Trezor is known to open it, or not. */
+    val available: TextColor = TextColor.ANSI.GREEN
+    val unavailable: TextColor = TextColor.ANSI.RED
+
+    /** Fields that take input, like the theme's editable text fields. */
+    val field: TextColor = TextColor.ANSI.BLACK
+    val fieldBackground: TextColor = TextColor.ANSI.CYAN
     val heading: TextColor = TextColor.ANSI.DEFAULT // headings are bold
 
     val keyName: TextColor = TextColor.ANSI.WHITE_BRIGHT

@@ -12,6 +12,7 @@ dependencies {
     implementation(project(":vault"))
     implementation(libs.clikt)
     implementation(libs.lanterna)
+    testImplementation(kotlin("test"))
 }
 
 application {

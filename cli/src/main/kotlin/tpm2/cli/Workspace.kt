@@ -1,0 +1,60 @@
+package tpm2.cli
+
+import tpm2.vault.AppConfig
+import tpm2.vault.AppConfigFile
+import tpm2.vault.AppDirs
+import tpm2.vault.AppFolder
+import tpm2.vault.Settings
+import java.nio.file.Path
+import kotlin.io.path.Path
+import kotlin.io.path.absolute
+import kotlin.io.path.isDirectory
+
+/**
+ * This computer's configuration as the commands and the TUI use it: the settings and the recently
+ * used data folders and vaults. If the file is broken, [error] says so, the defaults are used and
+ * nothing is saved (so the file stays as it is to be fixed).
+ */
+class Workspace(private val file: AppConfigFile = AppConfigFile()) {
+    var config: AppConfig
+        private set
+
+    /** Why the configuration couldn't be read; `null` if it could. */
+    val error: String?
+
+    init {
+        var problem: String? = null
+        config = try {
+            file.load(legacy = AppFolder(AppDirs.data()))
+        } catch (e: Exception) {
+            problem = "$file: ${e.message}"
+            AppConfig()
+        }
+        error = problem
+    }
+
+    val settings: Settings get() = config.settings
+
+    /** The recently used data folders that still exist, most recent first. */
+    val recentFolders: List<Path>
+        get() = config.recent.map { Path(it.path) }.filter { it.isDirectory() }
+
+    /** The data folder to use: [explicit] if given, else the one used last, else the default one. */
+    fun folder(explicit: Path?): AppFolder = AppFolder(explicit ?: recentFolders.firstOrNull() ?: AppDirs.data())
+
+    /** The vault last opened in [folder], if it's still there. */
+    fun lastVault(folder: AppFolder): String? =
+        config.lastVault(key(folder))?.takeIf { id -> folder.vaults().any { it.id == id } }
+
+    /** Remembers that [vaultId] in [folder] was opened (or only [folder] was chosen, if `null`). */
+    fun opened(folder: AppFolder, vaultId: String?) = update(config.opened(key(folder), vaultId))
+
+    fun saveSettings(settings: Settings) = update(config.copy(settings = settings))
+
+    private fun update(updated: AppConfig) {
+        config = updated
+        if (error == null) file.save(updated)
+    }
+
+    private fun key(folder: AppFolder) = folder.path.absolute().normalize().toString()
+}

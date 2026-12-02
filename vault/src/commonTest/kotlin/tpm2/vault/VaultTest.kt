@@ -219,10 +219,41 @@ class VaultTest {
     }
 
     @Test
-    fun otherDeviceCannotOpen() {
+    fun otherSeedIsRejectedWithoutConfirmation() {
         Vault.create(storage, device).close()
-        val e = assertFailsWith<VaultCryptoException> { reopen(FakeDevice(seed = 2)) }
-        assertTrue("Trezor “Trezor 1”" in e.message!!, e.message)
+        val other = FakeDevice(seed = 2)
+        val e = assertFailsWith<WrongDeviceException> { reopen(other) }
+        assertEquals(0, other.confirmations, "the seed ID tells without asking")
+        assertTrue("Trezor “Trezor 2”" in e.message!! && "Trezor “Trezor 1”" in e.message!!, e.message)
+        assertEquals(listOf(DeviceHint("dev1", "Trezor 1")), e.known)
+    }
+
+    @Test
+    fun seedIdDependsOnlyOnTheSeed() {
+        assertEquals(Vault.seedId(FakeDevice(seed = 1)), Vault.seedId(FakeDevice(seed = 1, hint = DeviceHint("x", "Other"))))
+        assertNotEquals(Vault.seedId(FakeDevice(seed = 1)), Vault.seedId(FakeDevice(seed = 2)))
+        assertEquals(32, Vault.seedId(device).length)
+        assertEquals(0, device.confirmations)
+    }
+
+    @Test
+    fun olderVaultWithoutSeedIdLearnsIt() {
+        Vault.create(storage, device).close()
+        val file = json.decodeFromString(VaultFile.serializer(), storage.data!!.decodeToString())
+        val old = file.copy(slots = file.slots.map { it.copy(seed = null, devices = emptyList(), device = DeviceHint("dev1", "Trezor 1")) })
+        storage.data = json.encodeToString(VaultFile.serializer(), old).encodeToByteArray()
+        assertEquals(emptyList(), Vault.info(storage).seeds)
+        assertEquals(listOf(DeviceHint("dev1", "Trezor 1")), Vault.info(storage).devices, "the old single device is read")
+
+        // Without a seed ID, a wrong Trezor can only be told by trying (one confirmation).
+        val other = FakeDevice(seed = 2)
+        assertFailsWith<VaultCryptoException> { reopen(other) }
+        assertEquals(1, other.confirmations)
+
+        reopen().close()
+        assertEquals(listOf(Vault.seedId(device)), Vault.info(storage).seeds, "learned and written on open")
+        assertFailsWith<WrongDeviceException> { reopen(other) }
+        assertEquals(1, other.confirmations, "now told without asking")
     }
 
     @Test
@@ -237,22 +268,46 @@ class VaultTest {
     fun headerTellsIdAndDeviceWithoutUnlocking() {
         val id = Vault.create(storage, device).use { it.id }
         assertEquals(32, id.length)
-        assertEquals(VaultInfo(id, Vault.VERSION, listOf(DeviceHint("dev1", "Trezor 1"))), Vault.info(storage))
+        assertEquals(
+            VaultInfo(id, Vault.VERSION, listOf(DeviceHint("dev1", "Trezor 1")), seeds = listOf(Vault.seedId(device))),
+            Vault.info(storage),
+        )
         assertEquals(0, device.confirmations)
         assertEquals(id, reopen().use { it.id }, "the ID is permanent")
     }
 
     @Test
-    fun changesRecordTheDeviceAndANewDeviceUpdatesTheHint() {
-        // Same seed on another Trezor (a restored backup): it opens the vault, and becomes the hint.
+    fun anotherTrezorWithTheSameSeedOpensTheVaultAndIsRemembered() {
+        // Same seed on another Trezor (a restored backup) with its own label.
         val other = FakeDevice(seed = 1, hint = DeviceHint("dev9", "Backup"))
         Vault.create(storage, device).use { it.add("A", "", "", Secret("1")) }
-        reopen(other).use { it.add("B", "", "", Secret("2")) }
-        assertEquals(listOf(DeviceHint("dev9", "Backup")), Vault.info(storage).devices)
+        reopen(other).use { vault ->
+            assertEquals(listOf(DeviceHint("dev1", "Trezor 1"), DeviceHint("dev9", "Backup")), vault.devices)
+            vault.add("B", "", "", Secret("2"))
+        }
+        assertEquals(listOf(DeviceHint("dev1", "Trezor 1"), DeviceHint("dev9", "Backup")), Vault.info(storage).devices)
+
+        // A renamed Trezor updates its label; the most recent one is listed last.
+        reopen(FakeDevice(seed = 1, hint = DeviceHint("dev1", "Renamed"))).close()
+        assertEquals(listOf(DeviceHint("dev9", "Backup"), DeviceHint("dev1", "Renamed")), Vault.info(storage).devices)
         rewriteContent { content ->
             assertEquals(listOf("dev1", "dev9"), content.entries.map { it.current.author })
             content
         }
+    }
+
+    @Test
+    fun labelIsReadableBeforeUnlockingAndCanBeChanged() {
+        Vault.create(storage, device, label = " Personal ").use { assertEquals("Personal", it.label) }
+        assertEquals("Personal", Vault.info(storage).label)
+        val before = device.confirmations
+        reopen().use { vault ->
+            vault.add("A", "", "", Secret("1"))
+            vault.rename("Family")
+            assertEquals(before + 1, device.confirmations, "renaming needs no confirmation")
+        }
+        assertEquals("Family", Vault.info(storage).label)
+        reopen().use { assertEquals(listOf("A"), it.entries.map { e -> e.title }) }
     }
 
     @Test

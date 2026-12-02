@@ -19,6 +19,7 @@ class Vault private constructor(
     private val device: DeviceCipher,
     /** Random and permanent; names the vault's folder. */
     val id: String,
+    label: String,
     private var slots: List<KeySlot>,
     private val slot: Int,
     private val vaultKey: ByteArray,
@@ -26,6 +27,28 @@ class Vault private constructor(
 ) : AutoCloseable {
     private var fingerprintKey: ByteArray? = null
     private val author: String? by lazy { device.deviceHint()?.id }
+
+    /** The vault's name, shown before it's unlocked (e.g. to choose between vaults); may be empty. */
+    var label: String = label
+        private set
+
+    /** The Trezors known to open the vault, of every slot. */
+    val devices: List<DeviceHint>
+        get() = slots.flatMap { it.knownDevices }.distinctBy { it.id }
+
+    /** Renames the vault. Needs no confirmation on the device. */
+    fun rename(label: String) {
+        val new = label.trim()
+        if (new == this.label) return
+        val old = this.label
+        this.label = new
+        try {
+            write(content)
+        } catch (e: Exception) {
+            this.label = old
+            throw e
+        }
+    }
 
     val entries: List<Entry>
         get() = content.entries.map { it.toEntry() }
@@ -239,7 +262,7 @@ class Vault private constructor(
     private fun updateFiles(files: List<StoredFile>) = write(content.copy(files = files))
 
     private fun write(updated: VaultContent) {
-        storage.write(encodeFile(id, slots, vaultKey, updated))
+        storage.write(encodeFile(id, label, slots, vaultKey, updated))
         content = updated
     }
 
@@ -350,6 +373,7 @@ class Vault private constructor(
         /** CipherKeyValue on [KEY_PATH] that never asks. */
         internal const val TREZOR_CKV_SILENT = "trezor-ckv-silent"
         internal const val FINGERPRINT_LABEL = "tpm2 fingerprints"
+        internal const val SEED_ID_LABEL = "tpm2 seed id"
         private const val ID_SIZE = 16
         private const val PASSWORD = "password"
         private const val NOTE = "note"
@@ -363,24 +387,42 @@ class Vault private constructor(
          * Creates an empty vault with a random ID, a random vault key and one key slot for [device].
          * Needs no confirmation on the device.
          */
-        fun create(storage: VaultStorage, device: DeviceCipher): Vault {
+        fun create(storage: VaultStorage, device: DeviceCipher, label: String = ""): Vault {
             if (storage.read() != null) throw VaultExistsException()
-            return newVault(storage, device, secureRandomBytes(KEY_SIZE), secureRandomBytes(KEY_SIZE), VaultContent())
+            return newVault(storage, device, secureRandomBytes(KEY_SIZE), secureRandomBytes(KEY_SIZE), VaultContent(), label)
         }
 
         /**
          * Like [create], for a vault whose storage depends on its ID (e.g. a folder named by it):
          * [target] gives the storage for the new ID.
          */
-        fun create(device: DeviceCipher, target: (id: String) -> VaultStorage): Vault =
-            newVault(null, device, secureRandomBytes(KEY_SIZE), secureRandomBytes(KEY_SIZE), VaultContent(), target)
+        fun create(device: DeviceCipher, label: String = "", target: (id: String) -> VaultStorage): Vault =
+            newVault(null, device, secureRandomBytes(KEY_SIZE), secureRandomBytes(KEY_SIZE), VaultContent(), label, target)
 
-        /** Reads what a vault file tells without unlocking it: its ID and which devices opened it. */
+        /**
+         * Identifies the seed (and passphrase) of the connected Trezor without asking for a
+         * confirmation: every Trezor with the same seed and passphrase gives the same ID, others a
+         * different one. Derived by the device like the keys, so it can't be computed without it, and
+         * it says nothing about the keys themselves. The device must be unlocked (PIN).
+         */
+        fun seedId(device: DeviceCipher): String {
+            val value = device.cipherKeyValue(
+                KEY_PATH, SEED_ID_LABEL, ByteArray(32), encrypt = true, askOnEncrypt = false, askOnDecrypt = false,
+            )
+            return sha256(value).copyOf(16).toHexString()
+        }
+
+        /** Reads what a vault file tells without unlocking it: its ID, label and which devices open it. */
         fun info(storage: VaultStorage): VaultInfo {
             val (version, root) = parseEnvelope(storage)
             if (version != VERSION) return VaultInfo("", version, emptyList())
             val file = decodeEnvelope(VaultFile.serializer(), root)
-            return VaultInfo(file.id, version, file.slots.mapNotNull { it.device })
+            return VaultInfo(
+                file.id, version,
+                devices = file.slots.flatMap { it.knownDevices }.distinctBy { it.id },
+                label = file.label,
+                seeds = file.slots.mapNotNull { it.seed }.distinct(),
+            )
         }
 
         /** Unlocks the vault's entry list. The device asks the user to confirm. */
@@ -390,13 +432,33 @@ class Vault private constructor(
             if (version != VERSION) throw VaultException("Unsupported vault version $version")
             val file = decodeEnvelope(VaultFile.serializer(), root)
             val hint = device.deviceHint()
+            val known = file.slots.flatMap { it.knownDevices }.distinctBy { it.id }
 
-            // With several slots, the one this device opened last goes first. A wrong device yields a
-            // wrong key, which the authenticated decryption tells.
-            val order = file.slots.indices.sortedBy { if (hint != null && file.slots[it].device?.id == hint.id) 0 else 1 }
+            // Slots with a seed ID tell without a confirmation whether this Trezor opens them. Older
+            // slots don't know theirs: they're tried, and a wrong device yields a wrong key, which the
+            // authenticated decryption tells.
+            val seed = if (file.slots.any { it.seed != null }) seedId(device) else null
+            val candidates = file.slots.indices.filter { i ->
+                val slot = file.slots[i]
+                slot.key.type == TREZOR_CKV && (slot.seed == null || slot.seed == seed)
+            }
+            if (candidates.isEmpty()) {
+                throw WrongDeviceException(
+                    "This Trezor${hint?.let { " (${describe(it)})" } ?: ""} doesn't open the vault: a different seed or passphrase" +
+                        lastOpened(known),
+                    known,
+                )
+            }
+            val order = candidates.sortedBy { i ->
+                val slot = file.slots[i]
+                when {
+                    slot.seed != null -> 0
+                    hint != null && slot.knownDevices.any { it.id == hint.id } -> 1
+                    else -> 2
+                }
+            }
             for (index in order) {
                 val slot = file.slots[index]
-                if (slot.key.type != TREZOR_CKV) continue
                 val key = unwrapKey(device, slot.key)
                 val plaintext = try {
                     aesGcmDecrypt(key, Base64.decode(file.iv), Base64.decode(file.data), vaultAad(file.id))
@@ -405,17 +467,28 @@ class Vault private constructor(
                     continue
                 }
                 val content = json.decodeFromString(VaultContent.serializer(), plaintext.decodeToString())
-                // Remember the device that opened it, written with the next change.
-                val slots = if (hint == null || slot.device == hint) file.slots
-                else file.slots.mapIndexed { i, s -> if (i == index) s.copy(device = hint) else s }
-                return Vault(storage, device, file.id, slots, index, key, content)
+                // Remember this Trezor (another one with the same seed is added), and the seed ID if
+                // the slot didn't have it yet; written right away, so the next open knows.
+                val updated = slot.copy(
+                    seed = slot.seed ?: seedId(device),
+                    devices = slot.knownDevices.let { devices ->
+                        if (hint == null) devices else devices.filter { it.id != hint.id } + hint
+                    },
+                    device = null,
+                )
+                val slots = file.slots.mapIndexed { i, s -> if (i == index) updated else s }
+                val vault = Vault(storage, device, file.id, file.label, slots, index, key, content)
+                if (updated != slot) vault.write(content)
+                return vault
             }
-            val known = file.slots.mapNotNull { it.device?.let(::describe) }.distinct()
             throw VaultCryptoException(
-                "Cannot decrypt the vault: a different Trezor, seed or passphrase, or a damaged file" +
-                    if (known.isEmpty()) "" else ". It was last opened with ${known.joinToString(" or ")}.",
+                if (order.any { file.slots[it].seed != null }) "Cannot decrypt the vault: the file is damaged"
+                else "Cannot decrypt the vault: a different Trezor, seed or passphrase, or a damaged file" + lastOpened(known),
             )
         }
+
+        private fun lastOpened(known: List<DeviceHint>) =
+            if (known.isEmpty()) "." else ". It opens with ${known.joinToString(" or ") { describe(it) }}."
 
         /**
          * Converts a format 2 vault (from [legacy]) to the current format and writes it to the storage
@@ -440,7 +513,7 @@ class Vault private constructor(
                     encrypt = true, askOnEncrypt = false, askOnDecrypt = true,
                 )
                 val content = json.decodeFromJsonElement(VaultContent.serializer(), migrateContent(json.parseToJsonElement(plaintext.decodeToString())))
-                return newVault(null, device, vaultKey.copyOf(), fingerprintKey, content, target)
+                return newVault(null, device, vaultKey.copyOf(), fingerprintKey, content, "", target)
             } finally {
                 vaultKey.fill(0)
             }
@@ -468,16 +541,17 @@ class Vault private constructor(
 
         private fun newVault(
             storage: VaultStorage?, device: DeviceCipher, vaultKey: ByteArray, fingerprintKey: ByteArray,
-            content: VaultContent, target: ((String) -> VaultStorage)? = null,
+            content: VaultContent, label: String, target: ((String) -> VaultStorage)? = null,
         ): Vault {
             try {
                 val id = secureRandomBytes(ID_SIZE).toHexString()
                 val slot = KeySlot(
                     key = wrapKey(device, vaultKey, VAULT_LABEL, TREZOR_CKV),
                     fingerprintKey = wrapKey(device, fingerprintKey, FINGERPRINT_LABEL, TREZOR_CKV_SILENT),
-                    device = device.deviceHint(),
+                    seed = seedId(device),
+                    devices = listOfNotNull(device.deviceHint()),
                 )
-                val vault = Vault(storage ?: target!!(id), device, id, listOf(slot), 0, vaultKey, content)
+                val vault = Vault(storage ?: target!!(id), device, id, label.trim(), listOf(slot), 0, vaultKey, content)
                 vault.fingerprintKey = fingerprintKey
                 vault.write(content)
                 return vault
@@ -495,7 +569,7 @@ class Vault private constructor(
         fun entryLabel(title: String, username: String) =
             if (username.isEmpty()) "Unlock $title?" else "Unlock $title for $username?"
 
-        private fun describe(hint: DeviceHint) = if (hint.label.isNotEmpty()) "Trezor “${hint.label}”" else "Trezor ${hint.id}"
+        fun describe(hint: DeviceHint) = if (hint.label.isNotEmpty()) "Trezor “${hint.label}”" else "Trezor ${hint.id}"
 
         private fun nameKey(title: String, username: String) = title.trim().lowercase() to username
 
@@ -541,13 +615,14 @@ class Vault private constructor(
             throw VaultException("Damaged vault file", e)
         }
 
-        private fun encodeFile(id: String, slots: List<KeySlot>, key: ByteArray, content: VaultContent): ByteArray {
+        private fun encodeFile(id: String, label: String, slots: List<KeySlot>, key: ByteArray, content: VaultContent): ByteArray {
             val iv = secureRandomBytes(IV_SIZE)
             val plaintext = json.encodeToString(VaultContent.serializer(), content).encodeToByteArray()
             val file = VaultFile(
                 format = FORMAT,
                 version = VERSION,
                 id = id,
+                label = label,
                 slots = slots,
                 iv = Base64.encode(iv),
                 data = Base64.encode(aesGcmEncrypt(key, iv, plaintext, vaultAad(id))),

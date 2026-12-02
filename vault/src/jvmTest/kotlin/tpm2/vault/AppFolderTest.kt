@@ -37,6 +37,32 @@ class AppFolderTest {
     }
 
     @Test
+    fun vaultsCanBeChosenByLabel() {
+        val a = folder.createVault(device, "Personal").use { it.id }
+        folder.createVault(device, "Work").close()
+        assertEquals(a, (folder.locate("personal") as VaultLocation.Found).folder.id)
+        assertEquals("Personal", folder.vault(a).info().label)
+    }
+
+    @Test
+    fun configRemembersRecentFoldersAndMovesOldSettings() {
+        dir.resolve("settings.json").writeText(Settings(privacyMode = false).encode())
+        val file = AppConfigFile(dir.resolve("config/config.json"))
+        val config = file.load(legacy = folder)
+        assertFalse(config.settings.privacyMode, "settings of the data folder are taken over")
+
+        val updated = config.opened("/a", "1").opened("/b", null).opened("/a", null)
+        assertEquals(listOf("/a", "/b"), updated.recent.map { it.path })
+        assertEquals("1", updated.lastVault("/a"), "a folder keeps its vault until another one is opened")
+        file.save(updated)
+        assertEquals(updated, file.load())
+        assertEquals(AppConfig.MAX_RECENT, (1..20).fold(AppConfig()) { c, i -> c.opened("/$i", null) }.recent.size)
+
+        file.path.writeText("{ broken")
+        assertFailsWith<SettingsException> { file.load() }
+    }
+
+    @Test
     fun formatTwoFolderIsConverted() {
         dir.resolve("vault.tpm2").writeBytes(formatTwoVault(device))
         dir.resolve("files").createDirectories().resolve("cd.tpm2f").writeText("encrypted")

@@ -29,6 +29,9 @@ class UsbLink private constructor(private val device: UsbDevice) : TrezorLink {
         fun devices(): List<UsbDevice> =
             Usb.getDevices().filter { it.vendorId == VENDOR_ID && it.productId == PRODUCT_ID }
 
+        /** The device IDs of the connected Trezors (their USB serial numbers), without opening them. */
+        fun connectedIds(): List<String> = devices().mapNotNull { it.serialNumber }
+
         /**
          * Opens a connected Trezor: one whose device ID is in [preferred] if connected, else the
          * first one. (A Trezor's USB serial number is its device ID, so no need to open it to tell.)

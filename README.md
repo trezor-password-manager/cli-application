@@ -42,12 +42,12 @@ wrapped with `CipherKeyValue(encrypt, key)`, recovered with `CipherKeyValue(decr
 label string and the "ask" flags. It's deterministic, so the same device (same seed and passphrase)
 always unwraps the same keys.
 
-| | Vault key | Entry private key | File key | Fingerprint key |
-|---|---|---|---|---|
-| What | AES-256 | X25519 | AES-256 | HMAC-SHA256 |
-| Where it's stored | key slot in the header | entry | file record | key slot in the header |
-| Label (shown on device) | `Unlock password vault?` | `Unlock <title> for <username>?` | `Decrypt <name>?` | `tpm2 fingerprints` (never shown) |
-| Device asks | to unwrap | to unwrap | to unwrap | never |
+| | Vault key | Entry private key | File key | Fingerprint key | Seed ID |
+|---|---|---|---|---|---|
+| What | AES-256 | X25519 | AES-256 | HMAC-SHA256 | identifier, 128 bits |
+| Where it's stored | key slot in the header | entry | file record | key slot in the header | key slot in the header |
+| Label (shown on device) | `Unlock password vault?` | `Unlock <title> for <username>?` | `Decrypt <name>?` | `tpm2 fingerprints` (never shown) | `tpm2 seed id` (never shown) |
+| Device asks | to unwrap | to unwrap | to unwrap | never | never |
 
 All use the path `m/10016'/0`. Every wrapped key records its wrapping method (`type`:
 `trezor-ckv`, or `trezor-ckv-silent` for the fingerprint key) and its label, so other methods (e.g.
@@ -61,6 +61,16 @@ with the vault key.
 - Each sealed value is bound to its entry ID and field (`password` / `note`), so values can't be
   swapped between entries or fields. After unwrapping, the private key is checked against the stored
   public key.
+
+**Which Trezor opens a vault.** Every key slot records the *seed ID* of the Trezors that open it:
+`SHA-256(CipherKeyValue(encrypt, 32 zero bytes))`, cut to 128 bits, with the label `tpm2 seed id`
+and no confirmation. Every Trezor with the same seed and passphrase gives the same ID; any other
+gives a different one. It reveals nothing about the keys (CipherKeyValue derives a separate key for
+each label), and it can't be computed without the device. With it, a wrong Trezor or a wrong
+passphrase is told **before** asking for a confirmation. The slot also lists the Trezors that opened
+it (device ID and label, as hints). A second Trezor restored from the same seed, with its own label,
+opens the vault too and is added to that list. Vaults made before seed IDs learn theirs the next
+time they're opened. The seed ID does tell that two vaults belong to the same seed.
 
 **Fingerprints.** To tell whether an imported password differs from the stored one without revealing
 it, each version stores a keyed fingerprint (HMAC-SHA256, truncated to 128 bits) of its password and
@@ -84,11 +94,13 @@ The file is JSON. Binary values are Base64 (`iv`, `data`) or hex (keys, IDs).
   "format": "tpm2-vault",
   "version": 3,
   "id": "<32 hex chars: random, permanent vault ID>",
+  "label": "Personal",
   "slots": [
     {
       "key": { "type": "trezor-ckv", "label": "Unlock password vault?", "value": "<hex: wrapped vault key>" },
       "fingerprintKey": { "type": "trezor-ckv-silent", "label": "tpm2 fingerprints", "value": "<hex>" },
-      "device": { "id": "<Trezor device ID>", "label": "My Trezor" }
+      "seed": "<32 hex chars: seed ID of the Trezors that open this slot>",
+      "devices": [ { "id": "<Trezor device ID>", "label": "My Trezor" }, { "id": "…", "label": "Backup" } ]
     }
   ],
   "iv": "<base64, 12 bytes>",
@@ -97,11 +109,15 @@ The file is JSON. Binary values are Base64 (`iv`, `data`) or hex (keys, IDs).
 ```
 
 - **`id`** names the vault's folder (`vaults/<id>/`) and, later, its place in a sync service.
-- **`slots`**: one way of opening the vault each. Today there's one, for your Trezor. A vault shared
-  by several Trezors would get one slot per member, each holding the same vault key.
-- **`device`** is a hint, not a secret: which Trezor opened the vault last. With several Trezors
-  connected, tpm2 uses that one. It's updated when a different device (e.g. one with the same seed
-  restored) opens the vault, and it's named in the error message when the wrong Trezor is used.
+- **`label`** names the vault in the vault list. It's readable without unlocking and not
+  authenticated: changing it in the file only changes what's shown.
+- **`slots`**: one way of opening the vault each, per seed. Today there's one. A vault shared by
+  Trezors with different seeds would get one slot per seed, each holding the same vault key.
+- **`seed`** tells without a confirmation whether a Trezor opens the slot (see above).
+- **`devices`** are hints, not secrets: the Trezors that opened the slot, the most recent last. With
+  several Trezors connected, tpm2 uses one of these; if none is connected, it checks the connected
+  ones' seed IDs. They're named in the error message when the wrong Trezor is used. (Older files
+  have a single `device`; it's read and replaced by `devices`.)
 
 The decrypted `data` is JSON as well:
 
@@ -144,27 +160,41 @@ Format 1 (early development versions) is no longer supported.
 
 Writes are atomic: the app writes a temporary file, then renames it over the vault.
 
-### Data folder
+### Data folders
 
-Everything lives in one folder:
+A data folder holds vaults; there can be several folders (e.g. one in a synced folder), each with
+several vaults:
 
 ```
-settings.json             this computer's settings
 vaults/<vault id>/
     vault.tpm2            the vault
     files/<file id>.tpm2f encrypted files
 ```
 
-There's normally one vault. More can be created with `tpm2 init --another`. Then choose one with
-`--vault <ID prefix>` (or `TPM2_VAULT`), and `tpm2 vaults` lists them. The settings aren't secret
-and are stored as plain JSON:
+In the full-screen interface, the lists at the top choose the folder (recent ones, or another one)
+and the vault in it (or create one). On the command line, `--dir` chooses the folder and
+`--vault <label or ID prefix>` the vault (or `TPM2_DIR` / `TPM2_VAULT`); without them, the ones used
+last are used. `tpm2 vaults` lists a folder's vaults.
+
+### Configuration
+
+This computer's configuration is kept apart from the data, in `config.json` in the platform's config
+folder: `$XDG_CONFIG_HOME/tpm2` (`~/.config/tpm2`) on Linux, `~/Library/Application Support/tpm2`
+on macOS, `%APPDATA%\tpm2` on Windows. It holds the settings and the recently used folders, each
+with the vault opened last there. Nothing in it is secret:
 
 ```json
 {
-  "privacyMode": true,
-  "generator": { "length": 20, "lowercase": true, "uppercase": true, "digits": true, "symbols": true, "avoidAmbiguous": false }
+  "settings": {
+    "privacyMode": true,
+    "generator": { "length": 20, "lowercase": true, "uppercase": true, "digits": true, "symbols": true, "avoidAmbiguous": false }
+  },
+  "recent": [ { "path": "/home/pavel/.local/share/tpm2", "vault": "<vault id>" } ]
 }
 ```
+
+Earlier versions kept the settings in `settings.json` in the data folder. They're taken over the
+first time, and the old file can be deleted.
 
 ### Encrypted files
 
@@ -201,7 +231,9 @@ open: browsing and searching need nothing more, and each reveal is one confirmat
 there's no vault yet, it offers to create one.
 
 ```
-┌tpm2 — ~/.local/share/tpm2────────────────────────────────────────────────────┐
+┌tpm2 — passwords──────────────────────────────────────────────────────────────┐
+│Folder: ~/.local/share/tpm2       │▼  Vault: ● Personal       │▼  Trezor “Black│
+├──────────────────────────────────────────────────────────────────────────────┤
 │Search: github                                                        2 of 3 │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │Modified   Title        Username      URL                       Note          │
@@ -223,11 +255,29 @@ F1Help F2Reveal F3Copy F4Edit F5Import F6Files F7New F8Delete F9Setup F10Quit
 | F5 | import from Bitwarden (see [Importing](#importing)) |
 | F6 | switch to encrypted files (and back) |
 | `/` or just start typing | search (same syntax as `list`, below); Esc clears it |
-| F9 | settings: privacy mode and password generator |
+| F9 | settings: the vault's name, privacy mode and password generator |
+| Alt+F | choose the folder: a recent one, or another one (see below) |
+| Alt+V | choose a vault in the folder, or create one |
 | F1 | help |
 | F10, Ctrl+Q | quit |
 
 The list shows the most recently changed entries first.
+
+**Folders and vaults** (the lists at the top; Alt+F, Alt+V, or Tab to them and Enter). The vault list
+shows the vaults' names; `●` marks the ones a connected Trezor is known to open. Choosing a vault
+unlocks it (one confirmation); if that fails, the open one stays open. With several Trezors
+connected, tpm2 uses one known to open the vault, or else finds one by its seed (each may ask for its
+PIN). A Trezor that doesn't open the vault is told before any confirmation. Choosing another folder
+locks the open vault; if the folder holds one vault, it's opened, if several, the vault list opens to
+choose one, and if none, tpm2 offers to create one. (At start, the vault used last is opened.)
+*New vault…* asks for a name and, with several Trezors connected, which one it belongs to.
+
+*Open another folder…* shows a folder selector. The field at the top holds the folder that F2
+chooses: the folder shown, or the one highlighted in the list. Type or paste a path there and press
+Enter to go to it (or F2 to choose it right away; a folder that doesn't exist is created if you
+agree). The list shows everything in the folder by name, ignoring case, with the time and size first;
+folders end in `/`, and `(vaults)` marks the ones that hold vaults. Enter opens a folder, Backspace
+goes up, F3 shows hidden files, F7 creates a folder.
 
 **Files** (F6 switches the list to encrypted files):
 
@@ -250,6 +300,7 @@ an entry, F2 shows or hides the password, F3 copies it, F6 copies the username, 
 PgUp / PgDn) page through older versions; the header says which fields changed.
 
 **Settings** (F9):
+- *Vault*: the open vault's name, and the Trezors known to open it.
 - *Privacy mode* (on by default): passwords are masked, typed twice in the entry form and shown
   only after pressing Show. Turn it off to type a password once in plain sight and see it as soon as
   it's revealed.
@@ -268,9 +319,12 @@ tpm2 [--dir FOLDER] [--vault ID] [<command>]
 
   tui                    full-screen interface (the default without a command)
 
-  device                 show the connected Trezor (no confirmation needed)
-  init [--another]       create a new, empty vault (--another: one more next to the existing one)
-  vaults                 list the vaults and the Trezor that opened each (no Trezor needed)
+  device                 show the connected Trezors (no confirmation needed)
+  init [--another] [--label NAME] [--trezor ID]
+                         create a new, empty vault (--another: one more next to the existing one;
+                         --trezor: which Trezor, if several are connected)
+  vaults                 list the folder's vaults and the Trezors that open them (no Trezor needed)
+  label [NAME]           show or change the vault's name
   list  [QUERY...]       unlock the vault and list entries, optionally only matching ones
   show  <entry> [--history]
                          reveal an entry's password and note (confirm on device);
@@ -333,10 +387,11 @@ Fields: `title`, `username` (or `user`), `url`, `note` (the public note).
 
 `<entry>` is a prefix of an entry's ID (as printed by `list`) or its exact title (case-insensitive).
 
-Default data folder: `$XDG_DATA_HOME/tpm2` on Linux, `~/Library/Application Support/tpm2` on
-macOS, `%APPDATA%\tpm2` on Windows. You can override it with `--dir` or the `TPM2_DIR` environment
-variable. With several Trezors connected, tpm2 uses the one that opened the vault last (by device ID,
-which is also its USB serial number).
+Data folder: the one used last, at first `$XDG_DATA_HOME/tpm2` on Linux,
+`~/Library/Application Support/tpm2` on macOS, `%APPDATA%\tpm2` on Windows. Override it with `--dir`
+or the `TPM2_DIR` environment variable. With several Trezors connected, tpm2 uses one known to open
+the vault (by device ID, which is also its USB serial number, so no need to open it to tell), or else
+the first whose seed ID matches.
 
 PIN entry: on the Trezor Model T and the Safe family you enter the PIN on the device. On the
 Trezor One, the CLI shows the layout and you type the positions of the digits shown scrambled on the
@@ -370,8 +425,8 @@ trezor/   Trezor communication (KMP)
   jvmMain      USB link via java-does-usb
 vault/    Vault format and operations (KMP)
   commonMain   model, two-layer sealing, VaultSession (list / reveal / add / edit / remove),
-               settings, password generator
-  jvmMain      AES-GCM and random numbers (JCA), file storage, data folder layout
+               configuration and settings, password generator
+  jvmMain      AES-GCM and random numbers (JCA), file storage, data folder layout, config file
 cli/      Command-line application (JVM), builds the runnable JAR
   tui/         full-screen interface (Lanterna)
 ```

@@ -4,6 +4,7 @@ import com.satoshilabs.trezor.lib.protobuf.ButtonRequest
 import com.satoshilabs.trezor.lib.protobuf.PinMatrixRequest
 import tpm2.cli.hint
 import tpm2.trezor.*
+import tpm2.vault.DeviceHint
 
 /**
  * The Trezor as seen by the TUI: connects on first use, keeps the session (and so the passphrase)
@@ -14,11 +15,30 @@ internal class TuiDevice(private val worker: Worker) : SessionDevice, TrezorUi {
     private var client: TrezorClient? = null
     @Volatile private var preferred: Collection<String> = emptyList()
 
+    /** Switches to a connected Trezor with an ID in [ids] (from the next call on) if the one in use isn't one. */
     override fun prefer(ids: Collection<String>) {
         preferred = ids
+        val current = client?.features?.device_id
+        if (current != null && ids.isNotEmpty() && current !in ids) disconnect()
     }
 
     override fun deviceHint() = (client ?: connect()).features.hint()
+
+    override fun current(): DeviceHint? = client?.features?.hint()
+
+    override fun connectedIds(): List<String> = runCatching { UsbLink.connectedIds() }.getOrDefault(emptyList())
+
+    /**
+     * The connected Trezors with their labels. Reading a label needs no PIN; the Trezor in use keeps
+     * its session, the others are opened briefly.
+     */
+    override fun connectedDevices(): List<DeviceHint> = connectedIds().map { id ->
+        client?.features?.takeIf { it.device_id == id }?.hint()
+            ?: runCatching {
+                TrezorClient(UsbLink.open(listOf(id)), this).use { it.initialize().hint() }
+            }.getOrNull()
+            ?: DeviceHint(id)
+    }
 
     override fun cipherKeyValue(
         path: String, label: String, value: ByteArray,

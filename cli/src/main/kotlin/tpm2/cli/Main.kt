@@ -8,7 +8,11 @@ import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.path
 import tpm2.cli.tui.runTui
 import tpm2.trezor.TrezorException
+import com.github.ajalt.clikt.parameters.arguments.optional
+import tpm2.trezor.UsbLink
+import tpm2.vault.AppDirs
 import tpm2.vault.AppFolder
+import tpm2.vault.VaultLocation
 import tpm2.vault.Entry
 import tpm2.vault.EntryQuery
 import tpm2.vault.PasswordGenerator
@@ -32,11 +36,11 @@ import kotlin.system.exitProcess
 class Tpm2 : CliktCommand(name = "tpm2") {
     private val dir by option(
         "--dir", "-d", envvar = "TPM2_DIR",
-        help = "Folder with the settings and the vaults; created when needed",
-    ).path(canBeFile = false).default(defaultDir(), defaultForHelp = "platform data directory")
+        help = "Folder with the vaults; created when needed. Default: the one used last, else ${AppDirs.data()}",
+    ).path(canBeFile = false)
     private val vault by option(
         "--vault", "-V", envvar = "TPM2_VAULT",
-        help = "Which vault to use, by the start of its ID (see: tpm2 vaults); needed only if there are several",
+        help = "Which vault to use, by its label or the start of its ID (see: tpm2 vaults). Default: the one opened last, or the only one",
     )
 
     override val invokeWithoutSubcommand = true
@@ -45,16 +49,17 @@ class Tpm2 : CliktCommand(name = "tpm2") {
         "Password manager secured by a Trezor. Without a command, opens the full-screen interface."
 
     override fun run() {
-        val target = Target(AppFolder(dir), vault)
+        val workspace = Workspace()
+        val target = Target(workspace.folder(dir), vault, workspace)
         currentContext.obj = target
-        if (currentContext.invokedSubcommand == null) runTui(target.folder, target.vault)
+        if (currentContext.invokedSubcommand == null) runTui(target)
     }
 }
 
 private class TuiCommand : VaultCommand("tui") {
     override fun help(context: Context) = "Open the full-screen interface (the default without a command)."
 
-    override fun run() = runTui(folder, target.vault)
+    override fun run() = runTui(target)
 }
 
 private abstract class VaultCommand(name: String) : CliktCommand(name) {
@@ -62,11 +67,8 @@ private abstract class VaultCommand(name: String) : CliktCommand(name) {
     protected val folder: AppFolder get() = target.folder
 
     protected val settings: Settings by lazy {
-        try {
-            folder.loadSettings()
-        } catch (e: SettingsException) {
-            throw CliktError("${folder.settingsFile}: ${e.message}")
-        }
+        target.workspace.error?.let { throw CliktError(it) }
+        target.workspace.settings
     }
 
     /**
@@ -78,7 +80,7 @@ private abstract class VaultCommand(name: String) : CliktCommand(name) {
             val password = try {
                 PasswordGenerator.generate(settings.generator)
             } catch (e: IllegalArgumentException) {
-                throw CliktError("Password generator: ${e.message} Fix it in ${folder.settingsFile} or in the full-screen interface (F9).")
+                throw CliktError("Password generator: ${e.message} Fix it in the full-screen interface (F9).")
             }
             if (settings.privacyMode) {
                 echo("Generated a ${password.length}-character password (reveal it with: tpm2 show).")
@@ -98,9 +100,18 @@ private abstract class VaultCommand(name: String) : CliktCommand(name) {
 }
 
 private class DeviceCommand : CliktCommand("device") {
-    override fun help(context: Context) = "Show the connected Trezor."
+    override fun help(context: Context) = "Show the connected Trezors."
 
-    override fun run() = withTrezor { client ->
+    override fun run() {
+        val ids = UsbLink.connectedIds()
+        if (ids.size <= 1) return withTrezor { show(it) }
+        ids.forEachIndexed { i, id ->
+            if (i > 0) echo()
+            withTrezor(listOf(id)) { show(it) }
+        }
+    }
+
+    private fun show(client: tpm2.trezor.TrezorClient) {
         val f = client.features
         echo("Model:       ${f.model ?: "1"}${f.internal_model?.let { " ($it)" } ?: ""}")
         echo("Label:       ${f.label ?: "-"}")
@@ -114,6 +125,8 @@ private class DeviceCommand : CliktCommand("device") {
 
 private class InitCommand : VaultCommand("init") {
     private val another by option("--another", help = "Create one more vault next to the existing one(s)").flag()
+    private val label by option("--label", "-l", help = "A name for the vault, shown when choosing between vaults").default("")
+    private val trezor by option("--trezor", "-T", help = "With several Trezors connected, the device ID of the one to use (see: tpm2 device)")
 
     override fun help(context: Context) = "Create a new, empty vault."
 
@@ -122,30 +135,64 @@ private class InitCommand : VaultCommand("init") {
         if ((existing.isNotEmpty() || folder.legacyVaultFile.exists()) && !another) {
             throw UsageError("$folder already has a vault. To create one more, use: tpm2 init --another")
         }
-        val id = withTrezor { client -> folder.createVault(TrezorDeviceCipher(client)).use { it.id } }
-        echo("Created vault ${folder.vault(id).path}")
-        if (existing.isNotEmpty()) echo("There are several vaults now; choose one with --vault ${id.take(ID_LENGTH)} (or set TPM2_VAULT).")
+        val connected = UsbLink.connectedIds()
+        val chosen = trezor?.let { wanted ->
+            connected.firstOrNull { it.equals(wanted, ignoreCase = true) } ?: throw UsageError("No connected Trezor has the device ID $wanted.")
+        }
+        if (chosen == null && connected.size > 1) {
+            throw UsageError("Several Trezors are connected; choose one with --trezor (device IDs: ${connected.joinToString(", ")}).")
+        }
+        val id = withTrezor(listOfNotNull(chosen)) { client -> folder.createVault(TrezorDeviceCipher(client), label).use { it.id } }
+        target.workspace.opened(folder, id)
+        echo("Created vault ${label.ifEmpty { id.take(ID_LENGTH) }} in ${folder.vault(id).path}")
+        if (existing.isNotEmpty()) echo("There are several vaults now; it's used until you choose another with --vault.")
+    }
+}
+
+private class LabelCommand : VaultCommand("label") {
+    private val label by argument("label", help = "The new name; without it, the current one is shown").optional()
+
+    override fun help(context: Context) = "Show or change the vault's name (changing it opens the vault)."
+
+    override fun run() {
+        val location = target.requireVault()
+        if (label == null) {
+            val info = (location as? VaultLocation.Found)?.folder?.info()
+            echo(info?.label?.ifEmpty { "(no name)" } ?: "(no name)")
+            return
+        }
+        target.withVault { vault ->
+            vault.rename(label!!)
+            echo("The vault is now called “${vault.label}”.")
+        }
     }
 }
 
 private class VaultsCommand : VaultCommand("vaults") {
-    override fun help(context: Context) = "List the vaults in the data folder (no Trezor needed)."
+    override fun help(context: Context) =
+        "List the vaults in the data folder and the Trezors that open them; * marks a connected one (no Trezor needed)."
 
     override fun run() {
         val vaults = folder.vaults()
-        if (folder.legacyVaultFile.exists()) echo("${folder.legacyVaultFile}: previous format, converted when opened")
+        echo("Vaults in $folder:")
+        if (folder.legacyVaultFile.exists()) echo("  ${folder.legacyVaultFile}: previous format, converted when opened")
         if (vaults.isEmpty()) {
-            if (!folder.legacyVaultFile.exists()) echo("No vault in $folder yet. Create one with: tpm2 init")
+            if (!folder.legacyVaultFile.exists()) echo("  none yet. Create one with: tpm2 init")
             return
         }
+        val connected = runCatching { UsbLink.connectedIds() }.getOrDefault(emptyList())
+        val current = target.vault?.let { sel -> runCatching { (folder.locate(sel) as? VaultLocation.Found)?.folder?.id }.getOrNull() }
         for (v in vaults) {
-            val devices = runCatching { v.info().devices }.getOrNull()
-            val opened = when {
-                devices == null -> "unreadable"
-                devices.isEmpty() -> ""
-                else -> "opened with " + devices.joinToString(", ") { d -> "Trezor “${d.label.ifEmpty { d.id }}”" }
+            val info = runCatching { v.info() }.getOrNull()
+            val devices = when {
+                info == null -> "unreadable"
+                info.devices.isEmpty() -> ""
+                else -> "opens with " + info.devices.joinToString(", ") { d ->
+                    "Trezor “${d.label.ifEmpty { d.id }}”" + if (d.id in connected) "*" else ""
+                }
             }
-            echo("${v.id}  $opened".trimEnd())
+            val marker = if (v.id == current) ">" else " "
+            echo("$marker ${v.id.take(ID_LENGTH)}  ${(info?.label ?: "").ifEmpty { "(no name)" }.padEnd(20)}  $devices".trimEnd())
         }
     }
 }
@@ -370,23 +417,12 @@ private fun formatTime(millis: Long): String =
 
 private fun String.oneLine() = lineSequence().joinToString(" ").let { if (it.length > 60) it.take(59) + "…" else it }
 
-private fun defaultDir(): Path {
-    val os = System.getProperty("os.name").lowercase()
-    val home = System.getProperty("user.home")
-    val dir = when {
-        os.contains("win") -> Path(System.getenv("APPDATA") ?: "$home\\AppData\\Roaming", "tpm2")
-        os.contains("mac") -> Path(home, "Library", "Application Support", "tpm2")
-        else -> Path(System.getenv("XDG_DATA_HOME")?.takeIf { it.isNotEmpty() } ?: "$home/.local/share", "tpm2")
-    }
-    return dir
-}
-
 // Held in a field: java.util.logging only keeps weak references to configured loggers.
 private val usbLogger = Logger.getLogger("net.codecrete.usb").apply { level = Level.WARNING }
 
 fun main(args: Array<String>) {
     val command = Tpm2().subcommands(
-        TuiCommand(), DeviceCommand(), InitCommand(), VaultsCommand(), ListCommand(), ShowCommand(), AddCommand(), EditCommand(), RemoveCommand(),
+        TuiCommand(), DeviceCommand(), InitCommand(), VaultsCommand(), LabelCommand(), ListCommand(), ShowCommand(), AddCommand(), EditCommand(), RemoveCommand(),
         ImportCommand(),
     )
     try {

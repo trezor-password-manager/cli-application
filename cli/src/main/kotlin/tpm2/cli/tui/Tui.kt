@@ -15,6 +15,8 @@ import com.googlecode.lanterna.screen.Screen
 import com.googlecode.lanterna.terminal.DefaultTerminalFactory
 import com.googlecode.lanterna.terminal.ansi.UnixLikeTerminal
 import tpm2.cli.NEWEST_FIRST
+import tpm2.cli.Target
+import tpm2.cli.Workspace
 import tpm2.vault.*
 import tpm2.vault.importer.BitwardenImport
 import java.nio.file.Path
@@ -28,22 +30,31 @@ internal interface SessionDevice : DeviceCipher, AutoCloseable {
     /** Ends the device session; the next call reconnects. */
     fun disconnect()
 
-    /** With several Trezors connected, connect to one with an ID from [ids]. */
+    /** With several Trezors connected, use one with an ID from [ids] (switching if needed). */
     fun prefer(ids: Collection<String>) {}
+
+    /** The Trezor in use, if connected. */
+    fun current(): DeviceHint? = null
+
+    /** The IDs of the connected Trezors, without opening them. */
+    fun connectedIds(): List<String> = emptyList()
+
+    /** The connected Trezors with their labels. */
+    fun connectedDevices(): List<DeviceHint> = connectedIds().map { DeviceHint(it) }
 }
 
-/** Runs the full-screen interface until the user quits; [vault] picks one of several vaults by ID prefix. */
-fun runTui(folder: AppFolder, vault: String? = null) = runTui(folder, vault, ::TuiDevice)
+/** Runs the full-screen interface until the user quits, starting with [target]'s folder and vault. */
+fun runTui(target: Target) = runTui(target, ::TuiDevice)
 
-internal fun runTui(folder: AppFolder, vault: String?, newDevice: (Worker) -> SessionDevice) = runTui(
+internal fun runTui(target: Target, newDevice: (Worker) -> SessionDevice) = runTui(
     DefaultTerminalFactory()
         .setUnixTerminalCtrlCBehaviour(UnixLikeTerminal.CtrlCBehaviour.TRAP)
         .setTerminalEmulatorTitle("tpm2")
         .createScreen(),
-    folder, vault, newDevice,
+    target, newDevice,
 )
 
-internal fun runTui(screen: Screen, folder: AppFolder, vault: String?, newDevice: (Worker) -> SessionDevice) {
+internal fun runTui(screen: Screen, target: Target, newDevice: (Worker) -> SessionDevice) {
     screen.startScreen()
     try {
         val gui = MultiWindowTextGUI(screen, TextColor.ANSI.DEFAULT)
@@ -57,7 +68,7 @@ internal fun runTui(screen: Screen, folder: AppFolder, vault: String?, newDevice
             // Without this the dialogs' shadow is drawn in the base colors and just blanks what's below.
             addOverride(WindowShadowRenderer::class.java, TextColor.ANSI.BLACK_BRIGHT, TextColor.ANSI.BLACK)
         }
-        TuiApp(gui, folder, vault, newDevice).use { it.run() }
+        TuiApp(gui, target.workspace, target.folder, target.vault, newDevice).use { it.run() }
     } finally {
         screen.stopScreen()
     }
@@ -68,7 +79,9 @@ private enum class Mode { PASSWORDS, FILES }
 
 private class TuiApp(
     private val gui: WindowBasedTextGUI,
-    private val folder: AppFolder,
+    private val workspace: Workspace,
+    /** The data folder shown; its vaults are listed at the top. */
+    private var folder: AppFolder,
     private val selector: String?,
     newDevice: (Worker) -> SessionDevice,
 ) : AutoCloseable {
@@ -84,6 +97,10 @@ private class TuiApp(
     private var lastDir: Path = downloadsOrHome()
 
     private val window = BasicWindow()
+    private val folderBox = Dropdown()
+    private val vaultBox = Dropdown()
+    /** The Trezor in use; shown only while a vault is open. */
+    private val trezorLabel = Label("").setForegroundColor(Colors.date)
     private val search = TextBox(TerminalSize(30, 1))
     private val count = Label("")
     private var shown: List<Entry> = emptyList()
@@ -185,13 +202,24 @@ private class TuiApp(
         }
         detailsHolder.addComponent(entryDetails, FILL)
 
+        // Fresh lists every time one opens: Trezors may have been plugged in or out.
+        folderBox.onOpen = ::updateChoosers
+        vaultBox.onOpen = ::updateChoosers
+        val chooserRow = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
+            addComponent(Label("Folder:").setForegroundColor(Colors.heading).addStyle(SGR.BOLD))
+            addComponent(folderBox)
+            addComponent(Label(" Vault:").setForegroundColor(Colors.heading).addStyle(SGR.BOLD))
+            addComponent(vaultBox)
+            addComponent(trezorLabel)
+        }
         val searchRow = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
             addComponent(Label("Search:").setForegroundColor(Colors.heading).addStyle(SGR.BOLD))
             addComponent(search, LinearLayout.createLayoutData(LinearLayout.Alignment.Fill, LinearLayout.GrowPolicy.CanGrow))
             addComponent(count)
         }
         // One frame around search, list and details; neighbouring sections share a single line.
-        frame = FramePanel(listOf(frameTitle(), null, "Entry"))
+        frame = FramePanel(listOf(frameTitle(), null, null, "Entry"))
+            .section(chooserRow)
             .section(searchRow)
             .section(table, grow = true)
             .section(detailsHolder)
@@ -205,16 +233,20 @@ private class TuiApp(
                 if (handleKey(keyStroke)) deliverEvent.set(false)
             }
 
-            override fun onResized(window: Window, oldSize: TerminalSize?, newSize: TerminalSize?) = refresh()
+            override fun onResized(window: Window, oldSize: TerminalSize?, newSize: TerminalSize?) {
+                updateChoosers()
+                refresh()
+            }
         })
     }
 
     fun run() {
         gui.addWindow(window)
-        loadSettings()
-        if (!unlock()) return
-        refresh()
+        workspace.error?.let { showError(gui, Exception("$it\n\nUsing the default settings; changes aren't saved until the file is fixed.")) }
+        settings = workspace.settings
         table.takeFocus()
+        openFolder(folder, selector, startup = true)
+        refresh()
         gui.waitForWindowToClose(window)
     }
 
@@ -224,56 +256,76 @@ private class TuiApp(
         clipboard.close()
     }
 
-    /** Reads the settings; if they are broken, says so and runs with the defaults (the file stays as it is). */
-    private fun loadSettings() {
-        settings = try {
-            folder.loadSettings()
-        } catch (e: Exception) {
-            showError(gui, Exception("${folder.settingsFile}: ${e.message}\n\nUsing the default settings."))
-            Settings()
-        }
-    }
-
+    /** F9: the settings, and the open vault's name. */
     private fun editSettings() {
-        val changed = SettingsDialog(settings).showDialog(gui) ?: return
-        if (attempt { folder.saveSettings(changed) } == null) return
-        settings = changed
+        val vault = vault
+        val result = SettingsDialog(settings, vault?.label, vault?.devices.orEmpty()).showDialog(gui) ?: return
+        if (attempt { workspace.saveSettings(result.settings) } == null) return
+        settings = result.settings
+        if (vault != null && result.vaultLabel != null && result.vaultLabel != vault.label) {
+            attempt { vault.rename(result.vaultLabel) } ?: return
+            updateChoosers()
+        }
         message("Settings saved")
     }
 
-    /** Opens (or offers to create) the vault. Returns false if the user gave up. */
-    private fun unlock(): Boolean {
+    /**
+     * Shows [newFolder] and opens a vault in it: the one [selector] names, else (at [startup] only)
+     * the one opened there last, else the only one. With several, the vault list opens to choose;
+     * with none, it offers to create one. The vault open so far is locked.
+     */
+    private fun openFolder(newFolder: AppFolder, selector: String?, startup: Boolean = false) {
+        if (!startup) lock()
+        folder = newFolder
+        workspace.opened(newFolder, null)
+        updateChoosers()
+        val location = try {
+            newFolder.locate(selector ?: if (startup) workspace.lastVault(newFolder) else null)
+        } catch (e: VaultException) {
+            if (selector != null) showError(gui, e)
+            message("Choose a vault")
+            openChooser(vaultBox)
+            return
+        }
+        when (location) {
+            VaultLocation.None -> {
+                if (confirm(gui, "No vault", "There is no vault in\n${newFolder.path}\n\nCreate one?")) createVault()
+            }
+            VaultLocation.Legacy -> {
+                val text = "The vault in\n${newFolder.path}\nuses the previous format.\n\n" +
+                    "Convert it? Everything is kept; the old file stays as vault.tpm2.format2."
+                if (!confirm(gui, "Convert the vault", text)) return
+                val opened = attempt { worker.run("Converting the vault…") { newFolder.open(location, device) to device.current() } } ?: return
+                install(newFolder.vault(opened.first.id), opened.first, opened.second)
+            }
+            is VaultLocation.Found -> unlock(location.folder)
+        }
+    }
+
+    /**
+     * Opens the vault in [target] (one confirmation on the Trezor), replacing the open one. If
+     * opening fails, the open one stays open. Returns whether it opened.
+     */
+    private fun unlock(target: VaultFolder): Boolean {
+        val info = runCatching { target.info() }.getOrNull()
+        val name = info?.label?.takeIf { it.isNotEmpty() }?.let { "“$it”" } ?: "the vault"
         while (true) {
             try {
-                val location = folder.locate(selector)
-                val opened = when (location) {
-                    VaultLocation.None -> {
-                        if (!confirm(gui, "No vault", "There is no vault in\n${folder.path}\n\nCreate a new one?")) return false
-                        worker.run("Creating the vault…") { folder.createVault(device) }
-                    }
-                    VaultLocation.Legacy -> {
-                        val text = "The vault in\n${folder.path}\nuses the previous format.\n\n" +
-                            "Convert it? Everything is kept; the old file stays as vault.tpm2.format2."
-                        if (!confirm(gui, "Convert the vault", text)) return false
-                        worker.run("Converting the vault…") { folder.open(location, device) }
-                    }
-                    is VaultLocation.Found -> {
-                        // The Trezor that opened it last, if several are connected.
-                        device.prefer(runCatching { location.folder.info().devices.map { it.id } }.getOrDefault(emptyList()))
-                        worker.run("Unlocking the vault…") { folder.open(location, device) }
-                    }
+                val (opened, trezor) = worker.run("Unlocking $name…") {
+                    chooseDevice(info)
+                    folder.open(VaultLocation.Found(target), device) to device.current()
                 }
-                vault = opened
-                vaultFolder = (location as? VaultLocation.Found)?.folder ?: folder.vault(opened.id)
+                install(target, opened, trezor)
                 return true
             } catch (e: VaultException) {
                 if (e !is VaultCryptoException) {
-                    showError(gui, e) // e.g. several vaults, or a damaged file: retrying won't help
+                    showError(gui, e) // e.g. a damaged file: retrying won't help
                     return false
                 }
-                device.disconnect()
+                device.disconnect() // so a retry can use another Trezor, and asks for the passphrase again
                 showError(gui, e)
-                if (!confirm(gui, "Vault locked", "Try again?")) return false
+                val retry = if (e is WrongDeviceException) "Connect the right Trezor (or use the right passphrase).\n\nTry again?" else "Try again?"
+                if (!confirm(gui, "Vault locked", retry)) return false
             } catch (e: Exception) {
                 device.disconnect() // so a retry asks for the passphrase again
                 showError(gui, e)
@@ -282,10 +334,119 @@ private class TuiApp(
         }
     }
 
+    /**
+     * Makes the session use a Trezor that opens the vault described by [info]: one known to open it
+     * if connected; else, with several connected, the first whose seed matches (each may ask for its
+     * PIN and passphrase). Runs on the worker thread.
+     */
+    private fun chooseDevice(info: VaultInfo?) {
+        val known = info?.devices?.map { it.id }.orEmpty()
+        val connected = device.connectedIds()
+        if (info == null || info.seeds.isEmpty() || connected.size <= 1 || connected.any { it in known }) {
+            device.prefer(known)
+            return
+        }
+        for (id in connected) {
+            device.prefer(listOf(id))
+            worker.status("Checking which Trezor opens the vault: ${device.deviceHint()?.let(Vault::describe) ?: id}")
+            if (Vault.seedId(device) in info.seeds) return
+        }
+        throw WrongDeviceException("None of the connected Trezors opens this vault (a different seed or passphrase).", info.devices)
+    }
+
+    /** Asks for a name and the Trezor to use, and creates a vault in the current folder. */
+    private fun createVault() {
+        val trezors = attempt { worker.run("Looking for Trezors…") { device.connectedDevices() } } ?: return
+        val form = NewVaultDialog(folder.path, trezors).showDialog(gui) ?: return
+        val target = folder
+        val (created, trezor) = attempt {
+            worker.run("Creating the vault…") {
+                form.trezor?.let { device.prefer(listOf(it)) }
+                target.createVault(device, form.label) to device.current()
+            }
+        } ?: return
+        install(target.vault(created.id), created, trezor)
+        message("Created the vault${created.label.takeIf { it.isNotEmpty() }?.let { " “$it”" } ?: ""}")
+    }
+
+    /** Makes [opened] the open vault, locking the previous one. */
+    private fun install(target: VaultFolder, opened: Vault, trezor: DeviceHint?) {
+        lock()
+        vault = opened
+        vaultFolder = target
+        attempt { workspace.opened(folder, opened.id) }
+        trezorLabel.text = trezor?.let { "   ${Vault.describe(it)}" } ?: ""
+        search.text = ""
+        updateChoosers()
+        refresh()
+        table.takeFocus()
+    }
+
+    /** Closes the open vault, wiping its keys. */
+    private fun lock() {
+        vault?.close()
+        vault = null
+        vaultFolder = null
+        trezorLabel.text = ""
+        refresh()
+    }
+
+    /**
+     * Fills the folder and vault lists at the top. Vaults a connected Trezor is known to open come
+     * first, in green; the others follow in red.
+     */
+    private fun updateChoosers() {
+        val width = gui.screen.terminalSize.columns
+        folderBox.width = (width * 40 / 100).coerceIn(20, 60)
+        vaultBox.width = (width * 30 / 100).coerceIn(16, 40)
+
+        val current = folder.path.toAbsolutePath().normalize()
+        val folders = (listOf(current) + workspace.recentFolders.map { it.toAbsolutePath().normalize() }).distinct()
+        folderBox.text = shortPath(current, folderBox.width - 2)
+        folderBox.items = folders.map { path -> DropdownItem(shortPath(path, folderBox.width), action = { folderChosen(path) }) } +
+            DropdownItem("Open another folder…", Colors.hint) { folderChosen(null) }
+        folderBox.selected = 0
+
+        val connected = device.connectedIds()
+        val vaults = runCatching { folder.vaults() }.getOrDefault(emptyList())
+            .map { it to runCatching { it.info() }.getOrNull() }
+            .map { (vault, info) -> Triple(vault, info?.label?.takeIf { it.isNotEmpty() } ?: "Unnamed ${vault.id.take(8)}", info?.devices?.any { it.id in connected } == true) }
+            .sortedWith(compareByDescending<Triple<VaultFolder, String, Boolean>> { it.third }.thenBy { it.second.lowercase() })
+        val open = vaultFolder?.id
+        vaultBox.text = vaults.firstOrNull { it.first.id == open }?.second
+            ?: if (vaults.isEmpty()) "(no vault)" else "(choose a vault)"
+        // ● also marks them, for terminals without colors.
+        vaultBox.items = vaults.map { (vault, name, available) ->
+            DropdownItem(
+                (if (available) "● " else "  ") + name,
+                if (available) Colors.available else Colors.unavailable,
+            ) { if (vault.id != vaultFolder?.id) unlock(vault) }
+        } + DropdownItem("  New vault…", Colors.hint) { createVault() }
+        vaultBox.selected = vaults.indexOfFirst { it.first.id == open }.coerceAtLeast(0)
+    }
+
+    /** Opens a list at the top, e.g. with Alt+V. */
+    private fun openChooser(box: Dropdown) {
+        box.takeFocus()
+        box.open()
+    }
+
+    /** A folder from the list, or `null` for "Open another folder…". */
+    private fun folderChosen(path: java.nio.file.Path?) {
+        val chosen = path
+            ?: FolderChooserDialog("Open a folder with vaults", folder.path.parent ?: folder.path).showDialog(gui)
+        if (chosen != null && chosen.toAbsolutePath().normalize() != folder.path.toAbsolutePath().normalize()) {
+            openFolder(AppFolder(chosen), null)
+        }
+        updateChoosers()
+    }
+
     private fun handleKey(key: KeyStroke): Boolean {
         val tableFocused = table.isFocused
         when {
             keyBar.handle(key) -> {}
+            key.isAltDown && key.character?.lowercaseChar() == 'f' -> openChooser(folderBox)
+            key.isAltDown && key.character?.lowercaseChar() == 'v' -> openChooser(vaultBox)
             tableFocused && key.keyType == KeyType.Insert -> if (mode == Mode.PASSWORDS) add() else addFile()
             tableFocused && key.keyType == KeyType.Delete -> if (mode == Mode.PASSWORDS) delete() else deleteFile()
             key.isCtrlDown && key.character?.lowercaseChar() in setOf('q', 'c') -> window.close()
@@ -313,14 +474,13 @@ private class TuiApp(
         detailsHolder.removeAllComponents()
         detailsHolder.addComponent(if (mode == Mode.PASSWORDS) entryDetails else fileDetails, FILL)
         frame.setTitle(0, frameTitle())
-        frame.setTitle(2, if (mode == Mode.PASSWORDS) "Entry" else "File")
+        frame.setTitle(3, if (mode == Mode.PASSWORDS) "Entry" else "File")
         search.text = ""
         refresh()
         table.takeFocus()
     }
 
-    private fun frameTitle() =
-        "tpm2 — ${if (mode == Mode.PASSWORDS) "passwords" else "files"} — ${shortPath(folder.path, MAX_PATH)}"
+    private fun frameTitle() = "tpm2 — ${if (mode == Mode.PASSWORDS) "passwords" else "files"}"
 
     private fun columnColors() =
         if (mode == Mode.PASSWORDS) listOf(Colors.date, Colors.title, Colors.username, Colors.url, Colors.note)
@@ -331,7 +491,20 @@ private class TuiApp(
     private fun selectedFile(): FileEntry? = if (mode == Mode.FILES) shownFiles.getOrNull(table.selectedRow) else null
 
     private fun refresh() {
-        val vault = vault ?: return
+        val vault = vault
+        if (vault == null) {
+            shown = emptyList()
+            shownFiles = emptyList()
+            val width = gui.screen.terminalSize.columns
+            table.tableModel = if (mode == Mode.PASSWORDS) {
+                passwordWidths(width).let { w -> TableModel(*PASSWORD_COLUMNS.mapIndexed { i, name -> fit(name, w[i]) }.toTypedArray()) }
+            } else {
+                fileWidths(width).let { w -> TableModel(*FILE_COLUMNS.mapIndexed { i, name -> fit(name, w[i]) }.toTypedArray()) }
+            }
+            count.text = ""
+            showDetails()
+            return
+        }
         val query = try {
             EntryQuery.parse(search.text)
         } catch (e: IllegalArgumentException) {
@@ -382,7 +555,11 @@ private class TuiApp(
     private fun showDetails() {
         if (mode == Mode.PASSWORDS) {
             val e = selected()
-            detailTitle.text = e?.title ?: if (vault?.entries?.isEmpty() == true) "The vault is empty. Press F7 to add an entry." else "No entry selected."
+            detailTitle.text = e?.title ?: when {
+                vault == null -> "No vault open. Choose one in the Vault list above (Alt+V)."
+                vault?.entries?.isEmpty() == true -> "The vault is empty. Press F7 to add an entry."
+                else -> "No entry selected."
+            }
             detailUsername.text = e?.username ?: ""
             detailUrl.text = e?.url ?: ""
             detailNote.text = e?.publicNote?.lines()?.joinToString(" ") ?: ""
@@ -390,7 +567,11 @@ private class TuiApp(
             detailVersions.text = e?.let { if (it.versions == 1) "1" else "${it.versions} (F2 shows them)" } ?: ""
         } else {
             val f = selectedFile()
-            fileName.text = f?.name ?: if (vault?.files?.isEmpty() == true) "No encrypted files yet. Press F7 to add one." else "No file selected."
+            fileName.text = f?.name ?: when {
+                vault == null -> "No vault open. Choose one in the Vault list above (Alt+V)."
+                vault?.files?.isEmpty() == true -> "No encrypted files yet. Press F7 to add one."
+                else -> "No file selected."
+            }
             fileSize.text = f?.let { "${formatSize(it.size)} (${"%,d".format(it.size)} bytes)" } ?: ""
             fileNote.text = f?.publicNote?.lines()?.joinToString(" ") ?: ""
             fileAdded.text = f?.let { formatTime(it.added) } ?: ""
@@ -572,7 +753,6 @@ private class TuiApp(
         }
 
     private companion object {
-        const val MAX_PATH = 40
         val PASSWORD_COLUMNS = arrayOf("Modified", "Title", "Username", "URL", "Note")
         val FILE_COLUMNS = arrayOf("Added", "Name", "Size", "Note")
         const val TITLE_COLUMN = 1

@@ -8,6 +8,7 @@ import com.googlecode.lanterna.gui2.dialogs.DialogWindow
 import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
 import com.satoshilabs.trezor.lib.protobuf.PinMatrixRequest
+import tpm2.vault.DeviceHint
 import tpm2.vault.Entry
 import tpm2.vault.FileEntry
 import tpm2.vault.GeneratorSettings
@@ -17,6 +18,7 @@ import tpm2.vault.PasswordGenerator
 import tpm2.vault.Revealed
 import tpm2.vault.Secret
 import tpm2.vault.Settings
+import tpm2.vault.Vault
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -515,10 +517,19 @@ internal class ImportPlanDialog(plan: ImportPlan, skipped: List<String>) : Resul
     }
 }
 
-internal class SettingsDialog(current: Settings) : ResultDialog<Settings>("Settings") {
+/** What F9 returns: the settings, and the open vault's new name (`null` if no vault is open). */
+internal data class SettingsResult(val settings: Settings, val vaultLabel: String?)
+
+/**
+ * The settings of this computer and, if a vault is open ([vaultLabel] not `null`), its name and the
+ * Trezors known to open it.
+ */
+internal class SettingsDialog(current: Settings, vaultLabel: String?, devices: List<DeviceHint>) :
+    ResultDialog<SettingsResult>("Settings") {
     override val widthPercent = 60
 
     init {
+        val label = vaultLabel?.let { field(it) }
         val g = current.generator
         val privacy = CheckBox("Privacy mode").setChecked(current.privacyMode)
         val length = TextBox(TerminalSize(5, 1), g.length.toString()).setValidationPattern(Regex("[0-9]{0,3}").toPattern())
@@ -541,13 +552,23 @@ internal class SettingsDialog(current: Settings) : ResultDialog<Settings>("Setti
             )
             try {
                 generator.validate()
-                finish(Settings(privacyMode = privacy.isChecked, generator = generator))
+                finish(SettingsResult(Settings(privacyMode = privacy.isChecked, generator = generator), label?.text?.trim()))
             } catch (e: IllegalArgumentException) {
                 error.text = e.message ?: "Invalid settings"
             }
         }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
+                if (label != null) {
+                    addComponent(heading("Vault"))
+                    addComponent(Form().apply {
+                        row("Name", Colors.title, label)
+                        note(hint("Shown in the vault list; not secret."))
+                        row("Trezors", null, Label(devices.joinToString("\n") { Vault.describe(it) }.ifEmpty { "-" }))
+                        note(hint("Every Trezor with the same seed (and passphrase) opens it."))
+                    }, FILL)
+                    addComponent(EmptySpace())
+                }
                 addComponent(heading("Privacy"))
                 addComponent(privacy)
                 addComponent(hint("On: passwords are masked, typed twice and shown only on request.\nOff: typed once and shown right away."))
@@ -564,6 +585,70 @@ internal class SettingsDialog(current: Settings) : ResultDialog<Settings>("Setti
             Key(KeyType.F2, "Save", save),
             cancelKey(),
         )
+    }
+}
+
+/** What [NewVaultDialog] returns: the name and the ID of the Trezor to use (`null`: the only or current one). */
+internal data class NewVaultForm(val label: String, val trezor: String?)
+
+/** Asks for a new vault's name and, with several Trezors connected, which one it belongs to. */
+internal class NewVaultDialog(folder: java.nio.file.Path, trezors: List<DeviceHint>) : ResultDialog<NewVaultForm>("New vault") {
+    init {
+        val label = field()
+        val choice = RadioBoxList<String>().apply {
+            trezors.forEach { addItem(Vault.describe(it) + if (it.label.isNotEmpty()) "  ${it.id}" else "") }
+            if (trezors.isNotEmpty()) setCheckedItemIndex(0)
+        }
+        val error = ErrorLabel()
+        val create = {
+            if (label.text.isBlank()) error.text = "Give the vault a name." else
+                finish(NewVaultForm(label.text.trim(), trezors.getOrNull(choice.checkedItemIndex)?.id))
+        }
+        layout(
+            Panel(LinearLayout(Direction.VERTICAL)).apply {
+                addComponent(Form().apply {
+                    row("Name", Colors.title, label)
+                    note(hint("e.g. Personal, Work, Family; shown in the vault list."))
+                    if (trezors.size > 1) {
+                        note(EmptySpace())
+                        row("Trezor", null, choice)
+                        note(hint("Only Trezors with this one's seed (and passphrase) open the vault."))
+                    } else if (trezors.size == 1) {
+                        row("Trezor", null, Label(Vault.describe(trezors.single())))
+                    }
+                    note(EmptySpace())
+                    note(hint("In ${shortPath(folder, 50)}"))
+                }, FILL)
+                addComponent(error)
+            },
+            Key(KeyType.F2, "Create", create),
+            cancelKey(),
+        )
+        defaultAction = create
+    }
+}
+
+/** Asks for one line of text, e.g. a name; returns it trimmed, never empty. */
+internal class TextInputDialog(title: String, label: String, initial: String = "", hintText: String = "") :
+    ResultDialog<String>(title) {
+    override val widthPercent = 0
+
+    init {
+        val text = field(initial)
+        val error = ErrorLabel()
+        val ok = { if (text.text.isBlank()) error.text = "Type a name." else finish(text.text.trim()) }
+        layout(
+            Panel(LinearLayout(Direction.VERTICAL)).apply {
+                addComponent(Form().apply {
+                    row(label, Colors.title, text)
+                    if (hintText.isNotEmpty()) note(hint(hintText))
+                }, FILL)
+                addComponent(error)
+            },
+            Key(KeyType.F2, "OK", ok),
+            cancelKey(),
+        )
+        defaultAction = ok
     }
 }
 
@@ -623,10 +708,13 @@ internal fun showHelp(gui: WindowBasedTextGUI, files: Boolean) {
         addComponent(heading(if (files) "Encrypted files" else "Passwords"))
         addComponent(keys(
             *own,
-            "F9" to "settings: privacy mode, password generator",
+            "F9" to "settings: vault name, privacy mode, password generator",
             "F10, ^Q" to "quit",
             "/, Esc" to "search (or just type in the list); clear it",
+            "Alt+F" to "choose the folder (recent ones or another)",
+            "Alt+V" to "choose a vault in the folder, or create one",
         ))
+        addComponent(hint("Vault list: green ● a connected Trezor opens it, red: its Trezor isn't connected."))
         addComponent(EmptySpace())
         addComponent(heading("Search"))
         addComponent(Label(

@@ -12,7 +12,7 @@ import kotlin.io.path.readText
 /**
  * The folder that holds everything tpm2 stores:
  * ```
- * settings.json            this computer's settings
+ * settings.json            settings of earlier versions (now in [AppConfigFile])
  * vaults/<vault id>/       one folder per vault
  *     vault.tpm2
  *     files/<file id>.tpm2f
@@ -40,8 +40,8 @@ class AppFolder(val path: Path) {
     }
 
     /**
-     * Finds the vault to open: the one whose ID starts with [selector], or without one the only
-     * vault there is.
+     * Finds the vault to open: the one whose ID starts with [selector] or whose label is [selector]
+     * (ignoring case), or without one the only vault there is.
      *
      * @throws VaultException if [selector] matches no vault or several, or if there are several
      *   vaults and no [selector]
@@ -49,11 +49,13 @@ class AppFolder(val path: Path) {
     fun locate(selector: String? = null): VaultLocation {
         val all = vaults()
         if (selector != null) {
-            val matches = all.filter { it.id.startsWith(selector.lowercase()) }
+            val matches = all.filter { it.id.startsWith(selector.lowercase()) }.ifEmpty {
+                all.filter { runCatching { it.info().label }.getOrNull()?.equals(selector.trim(), ignoreCase = true) == true }
+            }
             return when (matches.size) {
                 1 -> VaultLocation.Found(matches.single())
-                0 -> throw VaultException("No vault ID starts with “$selector”${list(all)}")
-                else -> throw VaultException("Several vault IDs start with “$selector”${list(matches)}")
+                0 -> throw VaultException("No vault is called “$selector” or has an ID starting with it${list(all)}")
+                else -> throw VaultException("Several vaults match “$selector”${list(matches)}")
             }
         }
         return when {
@@ -65,7 +67,7 @@ class AppFolder(val path: Path) {
     }
 
     /** Creates a vault in a new folder named by its ID. Needs no confirmation on the device. */
-    fun createVault(device: DeviceCipher): Vault = Vault.create(device) { id -> vault(id).storage() }
+    fun createVault(device: DeviceCipher, label: String = ""): Vault = Vault.create(device, label) { id -> vault(id).storage() }
 
     /** Opens what [locate] found; a format 2 vault is converted first (one confirmation either way). */
     fun open(location: VaultLocation, device: DeviceCipher): Vault = when (location) {
@@ -87,18 +89,18 @@ class AppFolder(val path: Path) {
     }
 
     /**
-     * The saved settings, or the defaults if there are none yet.
+     * The settings this folder kept before they moved to [AppConfigFile], or `null` if it has none.
      *
      * @throws SettingsException if the settings file can't be read
      */
-    fun loadSettings(): Settings = if (settingsFile.exists()) Settings.decode(settingsFile.readText()) else Settings()
-
-    fun saveSettings(settings: Settings) = writeAtomically(settingsFile, settings.encode().encodeToByteArray())
+    fun legacySettings(): Settings? = if (settingsFile.exists()) Settings.decode(settingsFile.readText()) else null
 
     override fun toString() = path.toString()
 
     private fun list(vaults: List<VaultFolder>) =
-        if (vaults.isEmpty()) "." else ":\n" + vaults.joinToString("\n") { "  ${it.id}" }
+        if (vaults.isEmpty()) "." else ":\n" + vaults.joinToString("\n") { v ->
+            "  ${v.id}" + (runCatching { v.info().label }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { "  $it" } ?: "")
+        }
 
     companion object {
         const val SETTINGS_FILE = "settings.json"

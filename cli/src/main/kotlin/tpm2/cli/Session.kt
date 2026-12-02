@@ -10,12 +10,20 @@ import tpm2.vault.DeviceCipher
 import tpm2.vault.DeviceHint
 import tpm2.vault.Vault
 import tpm2.vault.VaultException
+import tpm2.vault.VaultFolder
+import tpm2.vault.VaultInfo
 import tpm2.vault.VaultLocation
+import tpm2.vault.WrongDeviceException
 
 private const val CONNECT_TIMEOUT_MS = 30_000L
 
-/** The data folder, and which of its vaults to use (an ID prefix; `null` if there's only one). */
-class Target(val folder: AppFolder, val vault: String?)
+/**
+ * The data folder, and which of its vaults to use: an ID prefix or label, or `null` for the one
+ * opened last there (or the only one).
+ */
+class Target(val folder: AppFolder, vault: String?, val workspace: Workspace) {
+    val vault: String? = vault ?: workspace.lastVault(folder)
+}
 
 /**
  * Connects to the Trezor, waiting a while for it to be plugged in. With several connected, one
@@ -64,20 +72,46 @@ fun Target.requireVault(): VaultLocation {
     return location
 }
 
-/** Opens the vault (one confirmation on the Trezor); a format 2 vault is converted first. */
+/**
+ * Opens the vault (one confirmation on the Trezor); a format 2 vault is converted first. With several
+ * Trezors connected, uses one known to open the vault, or else finds one by its seed.
+ */
 fun <T> Target.withVault(block: (Vault) -> T): T {
     val location = requireVault()
-    // The Trezor that opened the vault last, if several are connected.
-    val preferred = (location as? VaultLocation.Found)
-        ?.let { runCatching { it.folder.info().devices.map { d -> d.id } }.getOrNull() }
-        .orEmpty()
-    return withTrezor(preferred) { client ->
+    val info = (location as? VaultLocation.Found)?.let { runCatching { it.folder.info() }.getOrNull() }
+    return withVaultTrezor(info) { client ->
         when (location) {
-            is VaultLocation.Found -> println("Unlocking vault ${location.folder.path.toAbsolutePath()}")
+            is VaultLocation.Found -> println("Unlocking vault ${describe(location.folder, info)}")
             else -> println("Converting the vault in ${folder.path.toAbsolutePath()} to the new format (the old file is kept as vault.tpm2.format2)")
         }
-        folder.open(location, TrezorDeviceCipher(client)).use(block)
+        folder.open(location, TrezorDeviceCipher(client)).use { vault ->
+            workspace.opened(folder, vault.id)
+            block(vault)
+        }
     }
+}
+
+private fun describe(folder: VaultFolder, info: VaultInfo?) =
+    info?.label?.takeIf { it.isNotEmpty() }?.let { "“$it” (${folder.path.toAbsolutePath()})" } ?: folder.path.toAbsolutePath().toString()
+
+/**
+ * Connects to the Trezor for the vault described by [info]: one known to open it if connected; else,
+ * with several connected, the first whose seed opens it (each may ask for its PIN and passphrase).
+ */
+private fun <T> withVaultTrezor(info: VaultInfo?, block: (TrezorClient) -> T): T {
+    val known = info?.devices?.map { it.id }.orEmpty()
+    val connected = UsbLink.connectedIds()
+    if (info == null || info.seeds.isEmpty() || connected.size <= 1 || connected.any { it in known }) {
+        return withTrezor(known, block)
+    }
+    for (id in connected) {
+        println("Checking whether Trezor $id opens the vault…")
+        val result = withTrezor(listOf(id)) { client ->
+            if (Vault.seedId(TrezorDeviceCipher(client)) in info.seeds) Result.success(block(client)) else null
+        }
+        if (result != null) return result.getOrThrow()
+    }
+    throw WrongDeviceException("None of the connected Trezors opens this vault (a different seed or passphrase).", info.devices)
 }
 
 /** The default order of entries: most recently modified first, then by title. */
