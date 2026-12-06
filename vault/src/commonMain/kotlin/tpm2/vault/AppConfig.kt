@@ -75,9 +75,11 @@ data class SyncTarget(
     val type: String,
     /** What to show, e.g. "Google Drive (pavel@example.com)". */
     val name: String = "",
+    /** [GOOGLE_DRIVE]: the account signed in, e.g. its email address. */
+    val account: String? = null,
     /** [FOLDER]: the folder. */
     val path: String? = null,
-    /** [GOOGLE_DRIVE]: the OAuth client to sign in with (see the README). */
+    /** [GOOGLE_DRIVE]: an OAuth client of one's own to sign in with; by default tpm2's own. */
     val clientId: String? = null,
     val clientSecret: String? = null,
     /** The IDs of the vaults synced here. */

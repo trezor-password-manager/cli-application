@@ -1,0 +1,169 @@
+package tpm2.cli.tui
+
+import com.googlecode.lanterna.TerminalPosition
+import com.googlecode.lanterna.TerminalSize
+import com.googlecode.lanterna.input.KeyStroke
+import com.googlecode.lanterna.input.KeyType
+import com.googlecode.lanterna.input.MouseAction
+import com.googlecode.lanterna.input.MouseActionType
+import com.googlecode.lanterna.screen.TerminalScreen
+import com.googlecode.lanterna.terminal.virtual.DefaultVirtualTerminal
+import com.sun.net.httpserver.HttpServer
+import tpm2.sync.GoogleAuth
+import tpm2.sync.GoogleEndpoints
+import tpm2.vault.Settings
+import tpm2.vault.SyncTarget
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.URLDecoder
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.concurrent.thread
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SettingsDialogTest {
+    private val dir: Path = Files.createTempDirectory("tpm2-settings")
+    /** Google's token endpoint, as far as signing in needs it. */
+    private val google = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        createContext("/token") { ex ->
+            val body = """{"access_token":"a","expires_in":3600,"refresh_token":"r"}""".toByteArray()
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        start()
+    }
+    private val endpoints = GoogleEndpoints(auth = "http://127.0.0.1:1/auth", token = "http://127.0.0.1:${google.address.port}/token")
+    private val forgotten = mutableListOf<String>()
+
+    @AfterTest
+    fun cleanUp() {
+        google.stop(0)
+        dir.toFile().deleteRecursively()
+    }
+
+    private fun setup(vaultId: String? = "v1", targets: List<SyncTarget> = emptyList()) = SyncSetup(
+        vaultId,
+        targets,
+        auth = { GoogleAuth("client", null, dir.resolve("${it.id}.json"), endpoints) },
+        account = { "a@example.com" },
+        hasGoogleClient = { true },
+        openBrowser = { url -> browse(url); true },
+        settle = { t, account, _ -> t.copy(name = "Google Drive ($account)", account = account) },
+        forget = { forgotten += it.id },
+        chooseFolder = { dir },
+    )
+
+    /** Stands in for the browser: Google sends it back to tpm2 with a code. */
+    private fun browse(url: String) {
+        val query = URI(url).rawQuery.split('&').associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8) }
+        val back = query.getValue("redirect_uri") + "/?code=c&state=" + query.getValue("state")
+        thread { HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI(back)).build(), HttpResponse.BodyHandlers.discarding()) }
+    }
+
+    private fun show(sync: SyncSetup): Pair<DefaultVirtualTerminal, () -> SettingsResult?> {
+        val terminal = DefaultVirtualTerminal(TerminalSize(110, 34))
+        val screen = TerminalScreen(terminal).also { it.startScreen() }
+        var result: SettingsResult? = null
+        val ui = thread {
+            // The GUI belongs to the thread that runs it.
+            val gui = com.googlecode.lanterna.gui2.MultiWindowTextGUI(screen)
+            gui.theme = tuiTheme()
+            EditField.clipboard = null
+            result = SettingsDialog(Settings(), "Personal", emptyList(), sync).showDialog(gui)
+        }
+        return terminal to { ui.join(10_000); screen.stopScreen(); result }
+    }
+
+    @Test
+    fun tabsSwitchWithAltNumbersAndClicks() {
+        val (terminal, result) = show(setup())
+        val general = waitFor(terminal) { "Privacy mode" in it }
+        assertTrue("General" in general && "Generator" in general && "Sync" in general, general)
+        assertTrue("Lowercase" !in general, "one tab at a time")
+        terminal.addInput(KeyStroke('2', false, true))
+        waitFor(terminal) { "Lowercase" in it && "Privacy mode" !in it }
+        // A click on "Sync".
+        val screen = waitFor(terminal) { true }
+        val row = screen.lines().indexOfFirst { "General" in it && "Sync" in it }
+        terminal.addInput(MouseAction(MouseActionType.CLICK_DOWN, 1, TerminalPosition(screen.lines()[row].indexOf("Sync"), row)))
+        terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 0, TerminalPosition(screen.lines()[row].indexOf("Sync"), row)))
+        val sync = waitFor(terminal) { "Where vaults are synced" in it }
+        assertTrue("F5 Add Google Drive" in sync.replace(Regex(" +"), " "), sync)
+        terminal.addInput(KeyStroke(KeyType.Escape)) // nothing changed: closes
+        assertNull(result())
+    }
+
+    @Test
+    fun addsGoogleAccountsAndFoldersAndChoosesWhatTheVaultSyncsTo() {
+        val existing = SyncTarget("gdrive", SyncTarget.GOOGLE_DRIVE, "Google Drive (shared@example.com)", account = "shared@example.com", vaults = listOf("v2"))
+        val (terminal, result) = show(setup(targets = listOf(existing)))
+        waitFor(terminal) { "Privacy mode" in it }
+        terminal.addInput(KeyStroke('3', false, true))
+        waitFor(terminal) { "shared@example.com" in it && "+1 vault" in it }
+        terminal.addInput(KeyStroke(KeyType.F5))
+        val added = waitFor(terminal) { "a@example.com" in it }
+        assertTrue(added.lines().any { "[x]" in it && "a@example.com" in it }, "the open vault syncs to the new account: $added")
+        terminal.addInput(KeyStroke(KeyType.F6))
+        waitFor(terminal) { "Folder ${dir.toString().take(20)}" in it }
+        // The shared account too, for this vault.
+        val rows = waitFor(terminal) { true }.lines()
+        val shared = rows.indexOfFirst { "shared@example.com" in it }
+        val at = TerminalPosition(rows[shared].indexOf("Google"), shared)
+        repeat(2) { // a double click
+            terminal.addInput(MouseAction(MouseActionType.CLICK_DOWN, 1, at))
+            terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 0, at))
+        }
+        waitFor(terminal) { it.lines().any { l -> "[x]" in l && "shared@example.com" in l } }
+        // The keyboard too: Space toggles the selected row.
+        terminal.addInput(KeyStroke(' ', false, false))
+        waitFor(terminal) { it.lines().any { l -> "[ ]" in l && "shared@example.com" in l } }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        waitFor(terminal) { it.lines().any { l -> "[x]" in l && "shared@example.com" in l } }
+        terminal.addInput(KeyStroke(KeyType.F2))
+        val saved = assertNotNull(result())
+        val targets = assertNotNull(saved.sync)
+        assertEquals(listOf("gdrive", "gdrive2", "folder"), targets.map { it.id })
+        assertTrue(targets.all { "v1" in it.vaults }, targets.toString())
+        assertEquals(listOf("v2", "v1"), targets[0].vaults)
+        assertEquals("a@example.com", targets[1].account)
+        assertEquals(setOf("gdrive2", "folder"), saved.addedTargets)
+        assertTrue(Files.exists(dir.resolve("gdrive2.json")), "signed in")
+        assertTrue(forgotten.isEmpty())
+    }
+
+    @Test
+    fun cancellingAfterSigningInAsksAndSignsOut() {
+        val (terminal, result) = show(setup())
+        waitFor(terminal) { "Privacy mode" in it }
+        terminal.addInput(KeyStroke('3', false, true))
+        waitFor(terminal) { "Where vaults are synced" in it }
+        terminal.addInput(KeyStroke(KeyType.F5))
+        waitFor(terminal) { "a@example.com" in it }
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Discard changes?" in it }
+        terminal.addInput(KeyStroke(KeyType.F2)) // yes
+        assertNull(result())
+        assertEquals(listOf("gdrive"), forgotten)
+    }
+
+    private fun waitFor(terminal: DefaultVirtualTerminal, condition: (String) -> Boolean): String {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (true) {
+            val size = terminal.terminalSize
+            val text = (0 until size.rows).joinToString("\n") { row ->
+                (0 until size.columns).joinToString("") { col -> terminal.getBufferCharacter(TerminalPosition(col, row)).characterString }.trimEnd()
+            }
+            if (runCatching { condition(text) }.getOrDefault(false)) return text
+            if (System.currentTimeMillis() > deadline) throw AssertionError("Timed out; the screen:\n$text\n" + Thread.getAllStackTraces().filter { it.key.name.startsWith("Thread-") }.map { (t, st) -> t.name + "\n" + st.take(25).joinToString("\n") }.joinToString("\n\n"))
+            Thread.sleep(100)
+        }
+    }
+}

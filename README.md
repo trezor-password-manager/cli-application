@@ -286,17 +286,32 @@ written.
   deletion is followed only after the snapshot that replaces the records is copied. If a place is
   emptied, everything is copied there again.
 
+**Setting it up** in the full-screen interface: F9 Settings → *Sync* tab (or Alt+3). F5 adds a
+Google Drive account, F6 a folder; Enter or Space on a row chooses whether the open vault syncs
+there; F7 signs in again, F8 removes a place. F2 saves. Places added there that already hold vaults
+this computer doesn't have (a **second computer**) offer to copy them, and they open with the same
+Trezor (or one with the same seed and passphrase).
+
+Several places of the same kind are fine, e.g. a personal Google account for one vault and a Google
+account shared with the family for another. Each vault chooses its places.
+
+Or with commands:
+
 ```sh
-tpm2 sync add gdrive        # sign in to Google in the browser; the vault syncs to Google Drive from now on
+tpm2 sync add gdrive        # sign in to Google; the vault syncs to Google Drive from now on
+tpm2 sync add gdrive        # again: another Google account (the same one is recognized)
 tpm2 sync add folder ~/Dropbox/tpm2
 tpm2 sync                   # sync now
 tpm2 sync list              # where vaults are synced
 tpm2 sync remove gdrive     # stop syncing this vault there (what's there is kept)
+tpm2 sync clone gdrive      # copy the vaults there that aren't here yet (a second computer)
 ```
 
-On a **second computer**: run `tpm2 sync add gdrive` (or `folder …`), which only signs in when
-there's no vault yet, then `tpm2 sync clone gdrive` to copy the vaults that are there. They open
-with the same Trezor (or one with the same seed and passphrase).
+**Signing in to Google** opens the browser and also puts the address in the clipboard (and shows
+it), for when no browser opens. If the browser runs on another computer (e.g. tpm2 over SSH), the
+last page after signing in won't load, since it's an address on the computer where tpm2 runs; copy
+that page's address from the browser and paste it into tpm2 (into the dialog, or into the terminal
+for `sync add`).
 
 **Google Drive.** tpm2 keeps the vaults in a folder `tpm2` in My Drive and asks only for the
 `drive.file` permission: it sees the files it made, nothing else in your Drive. Signing in uses
@@ -304,28 +319,24 @@ OAuth 2.0 for installed apps (the browser, a redirect to a local port, PKCE). Th
 `tokens/<place>.json` in the config folder, readable only by you; they give access to tpm2's
 encrypted files, not to the vault.
 
-tpm2 doesn't come with a Google OAuth client yet, so you need your own (free, once):
+Because of `drive.file`, a `tpm2` folder that another Google account *shares* with you isn't
+visible to tpm2 (it didn't make those files). To share vaults, sign in to the same account, e.g. one
+made for the family, as an extra place.
 
-1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable
-   the **Google Drive API**.
-2. Under *Google Auth Platform*, set up the consent screen (External, add yourself as a test user)
-   and add the scope `.../auth/drive.file`.
-3. Create a client: *Clients → Create client → Desktop app*. Note the client ID and secret (for
-   desktop apps Google doesn't treat the secret as secret).
-4. `tpm2 sync add gdrive --client-id <ID> --client-secret <SECRET>`, or set `TPM2_GOOGLE_CLIENT_ID`
-   and `TPM2_GOOGLE_CLIENT_SECRET`. Use the same client on every computer: `drive.file` only shows a
-   client the files that client made.
-
-While the consent screen is in *Testing*, Google ends the sign-in after 7 days and tpm2 asks you to
-sign in again (`tpm2 sync add gdrive`); publishing the app (no review needed for `drive.file`) avoids
-that.
+tpm2 signs in with its own Google OAuth client, built in (see [docs/google-oauth.md](docs/google-oauth.md)
+for how it's registered). A build without one, or anyone who prefers their own client, can give one:
+`tpm2 sync add gdrive --client-id <ID> --client-secret <SECRET>`, or `TPM2_GOOGLE_CLIENT_ID` and
+`TPM2_GOOGLE_CLIENT_SECRET`. Every computer must use the same client: `drive.file` only shows a
+client the files that client made.
 
 Places are kept in `config.json`:
 
 ```json
 "sync": [
-  { "id": "gdrive", "type": "gdrive", "name": "Google Drive (you@gmail.com)",
-    "clientId": "….apps.googleusercontent.com", "clientSecret": "…", "vaults": [ "<vault id>" ] },
+  { "id": "gdrive", "type": "gdrive", "name": "Google Drive (you@gmail.com)", "account": "you@gmail.com",
+    "vaults": [ "<vault id>" ] },
+  { "id": "gdrive2", "type": "gdrive", "name": "Google Drive (family@gmail.com)", "account": "family@gmail.com",
+    "vaults": [ "<another vault id>" ] },
   { "id": "folder", "type": "folder", "name": "Folder /home/you/Dropbox/tpm2", "path": "/home/you/Dropbox/tpm2",
     "vaults": [ "<vault id>" ] }
 ]
@@ -391,7 +402,7 @@ password can't be copied; a shown password or secret note is cleared from the cl
 | F5 | import from Bitwarden (see [Importing](#importing)) |
 | F6 | switch to encrypted files (and back) |
 | `/` or just start typing | search (same syntax as `list`, below); Esc clears it |
-| F9 | settings: the vault's name, privacy mode and password generator |
+| F9 | settings, in tabs (Alt+1…3, ←/→ on the tabs, or a click): General (the vault's name, privacy mode), Generator, Sync (where vaults are synced) |
 | Alt+F | choose the folder: a recent one, or another one (see below) |
 | Alt+V | choose a vault in the folder, or create one |
 | F1 | help |

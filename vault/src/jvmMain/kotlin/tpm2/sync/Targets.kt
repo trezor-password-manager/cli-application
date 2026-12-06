@@ -1,9 +1,13 @@
 package tpm2.sync
 
 import tpm2.vault.AppDirs
+import tpm2.vault.AppFolder
 import tpm2.vault.SyncTarget
 import tpm2.vault.VaultFolder
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import kotlin.io.path.exists
 import kotlin.io.path.Path
 
 /** Makes the [SyncProvider] for a configured [SyncTarget]. */
@@ -11,10 +15,42 @@ object SyncTargets {
     /** Where a target's sign-in tokens are kept: `tokens/<target>.json` in the config folder. */
     fun tokenFile(target: SyncTarget, configDir: Path = AppDirs.config()): Path = configDir.resolve("tokens").resolve("${target.id}.json")
 
+    /** The Google OAuth client built into tpm2 (`google-client.properties`); `null` if this build has none. */
+    val builtInGoogleClient: Pair<String, String?>? by lazy {
+        val props = java.util.Properties()
+        SyncTargets::class.java.getResourceAsStream("google-client.properties")?.use(props::load)
+        props.getProperty("clientId")?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { it to props.getProperty("clientSecret")?.trim()?.takeIf(String::isNotEmpty) }
+    }
+
+    /** Whether there's a Google client to sign in with: the target's own, the environment's or the built-in one. */
+    fun hasGoogleClient(target: SyncTarget? = null): Boolean =
+        target?.clientId != null || env("TPM2_GOOGLE_CLIENT_ID") != null || builtInGoogleClient != null
+
+    /** Signs in to Google for [target]: with its own client if it has one, else TPM2_GOOGLE_CLIENT_ID, else the built-in one. */
     fun googleAuth(target: SyncTarget, configDir: Path = AppDirs.config()): GoogleAuth {
-        val clientId = target.clientId ?: env("TPM2_GOOGLE_CLIENT_ID")
-            ?: throw SyncException("No Google OAuth client: give --client-id (see the README), or set TPM2_GOOGLE_CLIENT_ID")
-        return GoogleAuth(clientId, target.clientSecret ?: env("TPM2_GOOGLE_CLIENT_SECRET"), tokenFile(target, configDir))
+        val (clientId, clientSecret) = target.clientId?.let { it to target.clientSecret }
+            ?: env("TPM2_GOOGLE_CLIENT_ID")?.let { it to env("TPM2_GOOGLE_CLIENT_SECRET") }
+            ?: builtInGoogleClient
+            ?: throw SyncException("This build of tpm2 has no Google client: give one with --client-id or TPM2_GOOGLE_CLIENT_ID (see docs/google-oauth.md)")
+        return GoogleAuth(clientId, clientSecret, tokenFile(target, configDir))
+    }
+
+    /** A new, unused target ID for [type]: gdrive, gdrive2, … */
+    fun newId(type: String, taken: Collection<String>): String =
+        generateSequence(1) { it + 1 }.map { if (it == 1) type else "$type$it" }.first { it !in taken }
+
+    /**
+     * After signing in to a new Google target [signedIn] (as [account]): the target already set up for
+     * that account, if any, takes over the new sign-in (so the same account isn't there twice); else
+     * the new target, named after the account.
+     */
+    fun settleGoogleTarget(signedIn: SyncTarget, account: String?, existing: List<SyncTarget>, configDir: Path = AppDirs.config()): SyncTarget {
+        val same = existing.firstOrNull { it.type == SyncTarget.GOOGLE_DRIVE && it.id != signedIn.id && account != null && it.account == account }
+        if (same == null) return signedIn.copy(name = "Google Drive" + (account?.let { " ($it)" } ?: ""), account = account)
+        val from = tokenFile(signedIn, configDir)
+        if (from.exists()) Files.move(from, tokenFile(same, configDir), StandardCopyOption.REPLACE_EXISTING)
+        return same
     }
 
     fun provider(target: SyncTarget, configDir: Path = AppDirs.config()): SyncProvider = when (target.type) {
@@ -24,6 +60,20 @@ object SyncTargets {
     }
 
     private fun env(name: String) = System.getenv(name)?.takeIf { it.isNotBlank() }
+}
+
+/**
+ * Copies the vaults [provider] holds that [folder] doesn't have yet (e.g. on a second computer).
+ * Returns the IDs of the vaults there, copied or not.
+ */
+fun cloneVaults(folder: AppFolder, targetId: String, provider: SyncProvider, onCopied: (VaultFolder, SyncResult) -> Unit = { _, _ -> }): List<String> {
+    val local = folder.vaults().map { it.id }.toSet()
+    val remote = provider.vaults()
+    for (vaultId in remote - local) {
+        val vault = folder.vault(vaultId)
+        onCopied(vault, VaultSync(vault, targetId, provider.store(vaultId)).run())
+    }
+    return remote
 }
 
 /** The outcome of syncing with one target. */

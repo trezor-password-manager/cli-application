@@ -52,6 +52,48 @@ class GoogleDriveTest {
     }
 
     @Test
+    fun signsInWithTheAddressPastedFromABrowserElsewhere() {
+        auth.startSignIn().use { session ->
+            val query = parseQuery(URI(session.url).rawQuery)
+            drive.challenge = query.getValue("code_challenge")
+            assertTrue("select_account" in query.getValue("prompt"), "lets the user pick the account")
+            // The browser ran elsewhere: its last page didn't load, but its address is pasted.
+            val wrong = assertFailsWith<SyncException> { session.complete("http://127.0.0.1:1/?code=x&state=other") }
+            assertTrue("address" in wrong.message!!)
+            session.complete(query.getValue("redirect_uri") + "/?state=" + query.getValue("state") + "&code=the-code&scope=x")
+            session.await()
+        }
+        assertEquals("access-1", auth.accessToken())
+    }
+
+    @Test
+    fun cancellingStopsWaiting() {
+        auth.startSignIn().use { session ->
+            Thread { Thread.sleep(100); session.cancel() }.start()
+            assertFailsWith<SyncCancelledException> { session.await() }
+        }
+        assertFalse(auth.signedIn)
+    }
+
+    @Test
+    fun theSameAccountIsNotSetUpTwice() {
+        val first = tpm2.vault.SyncTarget("gdrive", tpm2.vault.SyncTarget.GOOGLE_DRIVE, "Google Drive (a@example.com)", account = "a@example.com", vaults = listOf("v1"))
+        val fresh = tpm2.vault.SyncTarget("gdrive2", tpm2.vault.SyncTarget.GOOGLE_DRIVE)
+        val config = dir.resolve("config")
+        SyncTargets.tokenFile(fresh, config).apply { parent.toFile().mkdirs(); toFile().writeText("new tokens") }
+        // Another account: a target of its own.
+        val other = SyncTargets.settleGoogleTarget(fresh, "b@example.com", listOf(first), config)
+        assertEquals("gdrive2", other.id)
+        assertEquals("Google Drive (b@example.com)", other.name)
+        // The same account: the existing target, with the new sign-in.
+        val same = SyncTargets.settleGoogleTarget(fresh, "a@example.com", listOf(first), config)
+        assertEquals(first, same)
+        assertEquals("new tokens", SyncTargets.tokenFile(first, config).toFile().readText())
+        assertFalse(SyncTargets.tokenFile(fresh, config).toFile().exists())
+        assertEquals("gdrive3", SyncTargets.newId("gdrive", listOf("gdrive", "gdrive2")))
+    }
+
+    @Test
     fun syncsAVaultThroughDrive() {
         signIn()
         val provider = GoogleDriveProvider(auth, endpoints)

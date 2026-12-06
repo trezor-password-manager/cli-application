@@ -8,7 +8,13 @@ import com.googlecode.lanterna.gui2.dialogs.DialogWindow
 import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
 import com.satoshilabs.trezor.lib.protobuf.PinMatrixRequest
+import tpm2.cli.openBrowser
+import tpm2.sync.GoogleAuth
+import tpm2.sync.GoogleDriveProvider
+import tpm2.sync.SyncTargets
 import tpm2.vault.DeviceHint
+import tpm2.vault.SyncTarget
+import kotlin.io.path.deleteIfExists
 import tpm2.vault.Entry
 import tpm2.vault.FileEntry
 import tpm2.vault.GeneratorSettings
@@ -46,6 +52,9 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
     init {
         setHints(listOf(Window.Hint.MODAL, Window.Hint.CENTERED))
     }
+
+    /** Whether [finish] gave a result. */
+    protected val hasResult: Boolean get() = result != null
 
     protected fun finish(value: T) {
         result = value
@@ -103,8 +112,17 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
         for (f in fields) baseline[f] = valueOf(f)
     }
 
-    private fun changed(): Boolean = fields(component).any { it in baseline && baseline[it] != valueOf(it) } ||
-        fields(component).any { it !in baseline && valueOf(it).let { v -> v != "" && v != null } }
+    /** The parts holding the fields, for [confirmDiscard]: the content, and e.g. tabs not shown. */
+    protected open fun formParts(): List<Component> = listOf(component)
+
+    /** Changes besides the fields', for [confirmDiscard]. */
+    protected open fun otherChanges(): Boolean = false
+
+    private fun allFields() = formParts().flatMap(::fields).distinct()
+
+    private fun changed(): Boolean = otherChanges() ||
+        allFields().any { it in baseline && baseline[it] != valueOf(it) } ||
+        allFields().any { it !in baseline && valueOf(it).let { v -> v != "" && v != null } }
 
     private fun fields(c: Component?): List<Component> = when (c) {
         is TextBox, is CheckBox, is RadioBoxList<*> -> listOf(c)
@@ -136,7 +154,7 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
         theme = textGUI.theme // needed to measure the content before the window is shown
         fit(textGUI.screen.terminalSize)
         baseline.clear()
-        fields(component).forEach { baseline[it] = valueOf(it) }
+        allFields().forEach { baseline[it] = valueOf(it) }
         super.showDialog(textGUI)
         return result
     }
@@ -562,17 +580,72 @@ internal class ImportPlanDialog(plan: ImportPlan, skipped: List<String>) : Resul
 }
 
 /** What F9 returns: the settings, and the open vault's new name (`null` if no vault is open). */
-internal data class SettingsResult(val settings: Settings, val vaultLabel: String?)
+internal data class SettingsResult(
+    val settings: Settings,
+    val vaultLabel: String?,
+    /** All the sync targets, if they were changed. */
+    val sync: List<SyncTarget>? = null,
+    /** The targets set up in this dialog (to look there for vaults not here yet). */
+    val addedTargets: Set<String> = emptySet(),
+    /** The targets removed (to sign out of). */
+    val removedTargets: List<SyncTarget> = emptyList(),
+)
+
+/** What the Sync tab works with; the defaults are the real thing, tests replace them. */
+internal class SyncSetup(
+    /** The open vault, if any: the one to sync or not. */
+    val vaultId: String?,
+    val targets: List<SyncTarget>,
+    val auth: (SyncTarget) -> GoogleAuth = { SyncTargets.googleAuth(it) },
+    val account: (GoogleAuth) -> String? = { GoogleDriveProvider(it).account() },
+    val hasGoogleClient: () -> Boolean = { SyncTargets.hasGoogleClient() },
+    val openBrowser: (String) -> Boolean = ::openBrowser,
+    val settle: (SyncTarget, String?, List<SyncTarget>) -> SyncTarget = { t, a, e -> SyncTargets.settleGoogleTarget(t, a, e) },
+    val forget: (SyncTarget) -> Unit = { runCatching { SyncTargets.tokenFile(it).deleteIfExists() } },
+    val chooseFolder: (WindowBasedTextGUI) -> java.nio.file.Path? = { FolderChooserDialog("Folder to sync to", downloadsOrHome().parent ?: downloadsOrHome()).showDialog(it) },
+) {
+    fun signedIn(target: SyncTarget): Boolean = runCatching { auth(target).signedIn }.getOrDefault(false)
+}
+
+/** What [NewVaultDialog] returns: the name and the ID of the Trezor to use (`null`: the only or current one). */
+internal data class NewVaultForm(val label: String, val trezor: String?)
 
 /**
- * The settings of this computer and, if a vault is open ([vaultLabel] not `null`), its name and the
- * Trezors known to open it.
+ * The settings, in tabs: General (the open vault's name and Trezors, privacy), Generator, and Sync
+ * (where vaults are synced: Google Drive accounts and folders, and whether the open vault is synced
+ * to each).
  */
-internal class SettingsDialog(current: Settings, vaultLabel: String?, devices: List<DeviceHint>) :
-    ResultDialog<SettingsResult>("Settings") {
+internal class SettingsDialog(
+    current: Settings,
+    vaultLabel: String?,
+    devices: List<DeviceHint>,
+    private val sync: SyncSetup = SyncSetup(null, emptyList()),
+) : ResultDialog<SettingsResult>("Settings") {
     override val confirmDiscard = true
 
-    override val widthPercent = 60
+    override val widthPercent = 70
+
+    private val targets = sync.targets.toMutableList()
+    private val added = mutableSetOf<String>()
+    private val removed = mutableListOf<SyncTarget>()
+    private var syncWidth = 0
+    private val syncTable = object : ClickableTable("", "Place", "Status") {
+        // The columns fit the width the dialog gives (known once drawn).
+        override fun onBeforeDrawing() {
+            super.onBeforeDrawing()
+            if (size.columns > 0 && size.columns != syncWidth) showSync()
+        }
+    }.apply {
+        setVisibleRows(SYNC_ROWS)
+        preferredSize = TerminalSize(60, SYNC_ROWS + 1)
+    }
+    private val syncHint = hint("")
+    private val pageList: List<Component>
+    private val pages: TabPages
+    private val tabs: TabBar
+    private val error = ErrorLabel()
+    private val saveKey: Key
+    private val syncKeys: List<Key>
 
     init {
         val label = vaultLabel?.let { field(it) }
@@ -585,7 +658,44 @@ internal class SettingsDialog(current: Settings, vaultLabel: String?, devices: L
         val symbols = CheckBox("Symbols            ${GeneratorSettings.SYMBOLS}").setChecked(g.symbols)
         val avoidAmbiguous = CheckBox("Avoid look-alikes  ${GeneratorSettings.AMBIGUOUS.toList().joinToString(" ")}")
             .setChecked(g.avoidAmbiguous)
-        val error = ErrorLabel()
+
+        val general = Panel(LinearLayout(Direction.VERTICAL)).apply {
+            if (label != null) {
+                addComponent(heading("Vault"))
+                addComponent(Form().apply {
+                    row("Name", Colors.title, label)
+                    note(hint("Shown in the vault list; not secret."))
+                    row("Trezors", null, Label(devices.joinToString("\n") { Vault.describe(it) }.ifEmpty { "-" }))
+                    note(hint("Every Trezor with the same seed (and passphrase) opens it."))
+                }, FILL)
+                addComponent(EmptySpace())
+            }
+            addComponent(heading("Privacy"))
+            addComponent(privacy)
+            addComponent(hint("On: passwords are masked, typed twice and shown only on request.\nOff: typed once and shown right away."))
+        }
+        val generatorPage = Panel(LinearLayout(Direction.VERTICAL)).apply {
+            addComponent(heading("Password generator"))
+            addComponent(Panel(LinearLayout(Direction.HORIZONTAL)).apply {
+                addComponent(Label("Length"))
+                addComponent(length)
+                addComponent(hint("${GeneratorSettings.MIN_LENGTH}–${GeneratorSettings.MAX_LENGTH}"))
+            })
+            listOf(lowercase, uppercase, digits, symbols, avoidAmbiguous).forEach(::addComponent)
+        }
+        syncTable.setSelectAction { toggleVault() }
+        val syncPage = Panel(LinearLayout(Direction.VERTICAL)).apply {
+            addComponent(heading("Where vaults are synced"))
+            addComponent(syncTable, FILL)
+            addComponent(syncHint)
+            addComponent(hint(
+                "Changes are synced right after they're saved, and every minute; copies merge\n" +
+                    "without conflicts. Several Google accounts are fine, e.g. one shared with family.",
+            ))
+        }
+        pageList = listOf(general, generatorPage, syncPage)
+        pages = TabPages(pageList)
+        tabs = TabBar(listOf("General", "Generator", "Sync")) { showTab(it) }
 
         val save = {
             val generator = GeneratorSettings(
@@ -598,46 +708,210 @@ internal class SettingsDialog(current: Settings, vaultLabel: String?, devices: L
             )
             try {
                 generator.validate()
-                finish(SettingsResult(Settings(privacyMode = privacy.isChecked, generator = generator), label?.text?.trim()))
+                finish(
+                    SettingsResult(
+                        Settings(privacyMode = privacy.isChecked, generator = generator),
+                        label?.text?.trim(),
+                        sync = targets.toList().takeIf { otherChanges() },
+                        addedTargets = added.toSet(),
+                        removedTargets = removed.toList(),
+                    ),
+                )
             } catch (e: IllegalArgumentException) {
+                tabs.select(1)
                 error.text = e.message ?: "Invalid settings"
             }
         }
+        saveKey = Key(KeyType.F2, "Save", save)
+        syncKeys = listOf(
+            Key(KeyType.F5, "Add Google Drive") { addGoogle() },
+            Key(KeyType.F6, "Add folder") { addFolder() },
+            Key(KeyType.F7, "Sign in") { signInAgain() },
+            Key(KeyType.F8, "Remove") { remove() },
+        )
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
-                if (label != null) {
-                    addComponent(heading("Vault"))
-                    addComponent(Form().apply {
-                        row("Name", Colors.title, label)
-                        note(hint("Shown in the vault list; not secret."))
-                        row("Trezors", null, Label(devices.joinToString("\n") { Vault.describe(it) }.ifEmpty { "-" }))
-                        note(hint("Every Trezor with the same seed (and passphrase) opens it."))
-                    }, FILL)
-                    addComponent(EmptySpace())
-                }
-                addComponent(heading("Privacy"))
-                addComponent(privacy)
-                addComponent(hint("On: passwords are masked, typed twice and shown only on request.\nOff: typed once and shown right away."))
+                addComponent(tabs)
                 addComponent(EmptySpace())
-                addComponent(heading("Password generator"))
-                addComponent(Panel(LinearLayout(Direction.HORIZONTAL)).apply {
-                    addComponent(Label("Length"))
-                    addComponent(length)
-                    addComponent(hint("${GeneratorSettings.MIN_LENGTH}–${GeneratorSettings.MAX_LENGTH}"))
-                })
-                listOf(lowercase, uppercase, digits, symbols, avoidAmbiguous).forEach(::addComponent)
+                addComponent(pages, FILL_GROW)
                 addComponent(error)
             },
-            Key(KeyType.F2, "Save", save),
+            saveKey,
             cancelKey(),
         )
+        showSync()
     }
+
+    override fun formParts(): List<Component> = listOf(component) + pageList
+
+    override fun otherChanges(): Boolean = targets != sync.targets
+
+    override fun handleInput(key: KeyStroke): Boolean {
+        // Alt+1…3: a tab.
+        val c = key.character
+        if (key.isAltDown && c != null && c in '1'..'3') {
+            tabs.select(c - '1')
+            return true
+        }
+        return super.handleInput(key)
+    }
+
+    override fun close() {
+        // Cancelled (or closed) without saving: sign out of what was signed in to here.
+        if (!hasResult) added.mapNotNull { id -> targets.find { it.id == id } }.forEach(sync.forget)
+        super.close()
+    }
+
+    private fun showTab(index: Int) {
+        pages.show(index)
+        error.text = ""
+        if (index == 2) setKeys(saveKey, *syncKeys.toTypedArray(), cancelKey()) else setKeys(saveKey, cancelKey())
+    }
+
+    /** Fills the table: whether the open vault is synced there, the place, and its state. */
+    private fun showSync(select: String? = null) {
+        val previous = select ?: targets.getOrNull(syncTable.selectedRow)?.id
+        syncWidth = syncTable.size.columns.takeIf { it > 0 } ?: syncTable.preferredSize.columns
+        // Every cell padded to its column's width; room for the gaps and a scroll bar.
+        val vaultWidth = if (sync.vaultId != null) 5 else 0
+        val rest = (syncWidth - vaultWidth - 3).coerceAtLeast(30)
+        val placeWidth = rest * 55 / 100
+        val widths = listOf(vaultWidth, placeWidth, rest - placeWidth)
+        fun fit(text: String, width: Int) = if (text.length <= width) text.padEnd(width) else text.take(width - 1) + "…"
+        val model = com.googlecode.lanterna.gui2.table.TableModel<String>(
+            fit(if (sync.vaultId != null) "Vault" else "", widths[0]), fit("Place", widths[1]), fit("Status", widths[2]),
+        )
+        fun row(vault: String, place: String, status: String) = model.addRow(fit(vault, widths[0]), fit(place, widths[1]), fit(status, widths[2]))
+        for (t in targets) {
+            val synced = sync.vaultId != null && sync.vaultId in t.vaults
+            val state = when (t.type) {
+                SyncTarget.GOOGLE_DRIVE -> if (sync.signedIn(t)) "signed in" else "sign in needed"
+                SyncTarget.FOLDER -> if (t.path != null && java.nio.file.Files.isDirectory(java.nio.file.Path.of(t.path))) "ok" else "folder missing"
+                else -> "unknown kind: update tpm2"
+            }
+            row(if (sync.vaultId == null) "" else if (synced) "[x]" else "[ ]", t.title, state + otherVaults(t))
+        }
+        if (targets.isEmpty()) row("", "Nothing yet: F5 adds Google Drive, F6 a folder.", "")
+        syncTable.tableModel = model
+        syncTable.selectedRow = targets.indexOfFirst { it.id == previous }.coerceAtLeast(0)
+        syncHint.text = when {
+            sync.vaultId == null -> "Open a vault to choose where it's synced. Vaults already in a place\nare copied here when it's added."
+            targets.isEmpty() -> ""
+            else -> "Enter or Space (or a double click): sync the open vault there, or not.\n\"+N vaults\": other vaults synced there. \"Sign in needed\": F7."
+        }
+    }
+
+    /** The number of other vaults synced there, if any: ", +2 vaults". */
+    private fun otherVaults(t: SyncTarget): String {
+        val others = t.vaults.count { it != sync.vaultId }
+        return if (others == 0) "" else ", +$others vault${if (others == 1) "" else "s"}"
+    }
+
+    private fun selectedTarget(): SyncTarget? = targets.getOrNull(syncTable.selectedRow)
+
+    private fun replace(target: SyncTarget) {
+        val i = targets.indexOfFirst { it.id == target.id }
+        if (i >= 0) targets[i] = target else targets += target
+    }
+
+    private fun toggleVault() {
+        val vault = sync.vaultId ?: return
+        val t = selectedTarget() ?: return
+        replace(t.copy(vaults = if (vault in t.vaults) t.vaults - vault else t.vaults + vault))
+        showSync()
+    }
+
+    private fun gui() = textGUI as WindowBasedTextGUI
+
+    private fun addGoogle() {
+        error.text = ""
+        if (!sync.hasGoogleClient()) {
+            error.text = "This build of tpm2 has no Google client (see docs/google-oauth.md)."
+            return
+        }
+        val fresh = SyncTarget(id = SyncTargets.newId(SyncTarget.GOOGLE_DRIVE, (targets + removed + sync.targets).map { it.id }), type = SyncTarget.GOOGLE_DRIVE)
+        val auth = try {
+            sync.auth(fresh)
+        } catch (e: Exception) {
+            showError(gui(), e)
+            return
+        }
+        val account = SignInDialog(auth, sync.openBrowser) { Optional(sync.account(auth)) }.showDialog(gui()) ?: return
+        val settled = sync.settle(fresh, account.value, targets)
+        val withVault = sync.vaultId?.let { v -> settled.copy(vaults = (settled.vaults + v).distinct()) } ?: settled
+        if (settled.id == fresh.id) added += fresh.id
+        replace(withVault)
+        showSync(select = withVault.id)
+        syncTable.takeFocus()
+        if (settled.id != fresh.id) error.text = "${settled.title} was set up already; signed in to it again."
+    }
+
+    private fun addFolder() {
+        error.text = ""
+        val dir = sync.chooseFolder(gui())?.toAbsolutePath()?.normalize()?.toString() ?: return
+        targets.find { it.type == SyncTarget.FOLDER && it.path == dir }?.let { t ->
+            sync.vaultId?.let { v -> replace(t.copy(vaults = (t.vaults + v).distinct())) }
+            showSync(select = t.id)
+            return
+        }
+        val t = SyncTarget(
+            id = SyncTargets.newId(SyncTarget.FOLDER, (targets + removed + sync.targets).map { it.id }),
+            type = SyncTarget.FOLDER,
+            name = "Folder $dir",
+            path = dir,
+            vaults = listOfNotNull(sync.vaultId),
+        )
+        added += t.id
+        replace(t)
+        showSync(select = t.id)
+        syncTable.takeFocus()
+    }
+
+    private fun signInAgain() {
+        error.text = ""
+        val t = selectedTarget() ?: return
+        if (t.type != SyncTarget.GOOGLE_DRIVE) {
+            error.text = "Only Google Drive needs signing in."
+            return
+        }
+        val auth = try {
+            sync.auth(t)
+        } catch (e: Exception) {
+            showError(gui(), e)
+            return
+        }
+        val account = SignInDialog(auth, sync.openBrowser) { Optional(sync.account(auth)) }.showDialog(gui()) ?: return
+        if (account.value != null && t.account != null && account.value != t.account) {
+            error.text = "Signed in as ${account.value}, not ${t.account}: add it with F5 instead."
+        }
+        showSync()
+    }
+
+    private fun remove() {
+        error.text = ""
+        val t = selectedTarget() ?: return
+        val others = t.vaults.count { it != sync.vaultId }
+        val text = "Stop syncing with ${t.title}" + (if (others > 0) " (also the $others other vault${if (others == 1) "" else "s"} synced there)" else "") +
+            "?\nWhat's there is kept."
+        if (!confirm(gui(), "Remove", text)) return
+        targets.remove(t)
+        if (t.id in added) {
+            added -= t.id
+            sync.forget(t)
+        } else {
+            removed += t
+        }
+        showSync()
+    }
+
+    private companion object {
+        const val SYNC_ROWS = 6
+    }
+
+    /** A value that may be `null`, as a dialog's result (which must not be). */
+    class Optional<T>(val value: T?)
 }
 
-/** What [NewVaultDialog] returns: the name and the ID of the Trezor to use (`null`: the only or current one). */
-internal data class NewVaultForm(val label: String, val trezor: String?)
-
-/** Asks for a new vault's name and, with several Trezors connected, which one it belongs to. */
 internal class NewVaultDialog(folder: java.nio.file.Path, trezors: List<DeviceHint>) : ResultDialog<NewVaultForm>("New vault") {
     init {
         val label = field()

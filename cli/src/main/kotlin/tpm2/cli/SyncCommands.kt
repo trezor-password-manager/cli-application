@@ -44,7 +44,7 @@ internal class SyncAddCommand : CliktCommand("add") {
         .choice(*SyncTarget.TYPES.toTypedArray())
     private val path by argument("path", help = "For folder: the folder").optional()
     private val id by option("--id", help = "A short name for this place, used in commands (default: the kind)")
-    private val clientId by option("--client-id", envvar = "TPM2_GOOGLE_CLIENT_ID", help = "For gdrive: your Google OAuth client ID (see the README)")
+    private val clientId by option("--client-id", envvar = "TPM2_GOOGLE_CLIENT_ID", help = "For gdrive: an OAuth client of your own instead of tpm2's (see docs/google-oauth.md)")
     private val clientSecret by option("--client-secret", envvar = "TPM2_GOOGLE_CLIENT_SECRET", help = "For gdrive: its client secret")
 
     override fun help(context: Context) =
@@ -56,36 +56,31 @@ internal class SyncAddCommand : CliktCommand("add") {
         val folder = if (target.folder.vaults().isEmpty() && !target.folder.legacyVaultFile.toFile().exists()) null else target.vaultFolder()
         val workspace = target.workspace
         val config = workspace.config
-        val existing = config.sync.firstOrNull { t ->
-            t.type == kind && (id == null || t.id == id) && when (kind) {
-                SyncTarget.FOLDER -> t.path == path?.let { Path(it).absolute().normalize().toString() }
-                else -> clientId == null || t.clientId == clientId
+        var place = when (kind) {
+            SyncTarget.FOLDER -> {
+                val dir = Path(path ?: throw UsageError("Give the folder: tpm2 sync add folder PATH")).absolute().normalize().toString()
+                config.sync.firstOrNull { it.type == kind && it.path == dir }
+                    ?: SyncTarget(id = id ?: SyncTargets.newId(kind, config.sync.map { it.id }), type = kind, name = "Folder $dir", path = dir)
             }
-        }
-        var place = existing ?: SyncTarget(
-            id = id ?: uniqueId(kind, config.sync.map { it.id }),
-            type = kind,
-            path = if (kind == SyncTarget.FOLDER) Path(path ?: throw UsageError("Give the folder: tpm2 sync add folder PATH")).absolute().normalize().toString() else null,
-            clientId = clientId,
-            clientSecret = clientSecret,
-        )
-        if (kind == SyncTarget.GOOGLE_DRIVE) {
-            val auth = try {
-                SyncTargets.googleAuth(place)
-            } catch (e: SyncException) {
-                throw CliktError(e.message)
+            else -> {
+                // Every time a sign-in: it may be another account (several are fine); the same one is merged afterwards.
+                val existing = id?.let { config.syncTarget(it) }
+                val fresh = existing ?: SyncTarget(
+                    id = id ?: SyncTargets.newId(kind, config.sync.map { it.id }),
+                    type = kind,
+                    clientId = clientId,
+                    clientSecret = clientSecret,
+                )
+                val auth = try {
+                    SyncTargets.googleAuth(fresh)
+                } catch (e: SyncException) {
+                    throw CliktError(e.message)
+                }
+                if (existing == null || !auth.signedIn) signIn(auth)
+                val account = GoogleDriveProvider(auth).account()
+                if (existing != null) existing.copy(account = account ?: existing.account)
+                else SyncTargets.settleGoogleTarget(fresh, account, config.sync)
             }
-            if (!auth.signedIn) {
-                echo("Sign in to Google in the browser; tpm2 only gets access to the files it makes.")
-                auth.signIn({ url ->
-                    echo("If no browser opens, open this address:\n$url")
-                    openBrowser(url)
-                })
-            }
-            val account = GoogleDriveProvider(auth).account()
-            place = place.copy(name = "Google Drive" + (account?.let { " ($it)" } ?: ""))
-        } else {
-            place = place.copy(name = "Folder ${place.path}")
         }
         if (folder == null) {
             workspace.saveSyncTarget(place)
@@ -96,6 +91,39 @@ internal class SyncAddCommand : CliktCommand("add") {
         workspace.saveSyncTarget(place)
         echo("The vault is synced with ${place.title} (as “${place.id}”) from now on.")
         report(syncVault(folder, listOf(place)), quiet = false)
+    }
+
+    /** Signs in in the browser; the address can also be copied, and the answer pasted (a browser elsewhere). */
+    private fun signIn(auth: tpm2.sync.GoogleAuth) {
+        auth.startSignIn().use { session ->
+            val copied = tpm2.cli.tui.Clipboard().copy(session.url) == "Copied."
+            val opened = openBrowser(session.url)
+            echo("Sign in to Google in the browser; tpm2 only gets access to the files it makes in your Drive.")
+            echo(if (opened) "If no browser opened, open this address" + (if (copied) " (it's in the clipboard too):" else ":") else "Open this address in a browser" + (if (copied) " (it's in the clipboard):" else ":"))
+            echo(session.url)
+            echo()
+            echo("If the browser runs on another computer, the last page won't load: paste its address here and press Enter.")
+            // The pasted address, if any, in the background: the browser may answer first.
+            val reader = Thread({
+                while (true) {
+                    val line = readlnOrNull() ?: break
+                    if (line.isBlank()) continue
+                    try {
+                        session.complete(line)
+                        break
+                    } catch (e: SyncException) {
+                        echo(e.message, err = true)
+                    }
+                }
+            }, "tpm2-paste").apply { isDaemon = true }
+            reader.start()
+            try {
+                session.await(java.time.Duration.ofMinutes(10))
+            } catch (e: SyncException) {
+                throw CliktError(e.message)
+            }
+            echo("Signed in.")
+        }
     }
 }
 
@@ -155,43 +183,19 @@ internal class SyncCloneCommand : CliktCommand("clone") {
         val workspace = target.workspace
         var place = workspace.config.syncTarget(id) ?: throw CliktError("No place is called “$id” (see: tpm2 sync list)")
         val provider = SyncTargets.provider(place)
-        val local = target.folder.vaults().map { it.id }.toSet()
-        val remote = provider.vaults()
-        val missing = remote - local
-        if (missing.isEmpty()) echo("Every vault in ${place.title} is here already.")
-        for (vaultId in missing) {
-            val folder = target.folder.vault(vaultId)
-            val result = VaultSync(folder, place.id, provider.store(vaultId)).run()
-            echo("Copied vault ${runCatching { folder.info().label }.getOrNull()?.ifEmpty { null } ?: vaultId.take(8)}: $result")
+        var copied = 0
+        val remote = tpm2.sync.cloneVaults(target.folder, place.id, provider) { folder, result ->
+            copied++
+            echo("Copied vault ${runCatching { folder.info().label }.getOrNull()?.ifEmpty { null } ?: folder.id.take(8)}: $result")
         }
+        if (copied == 0) echo("Every vault in ${place.title} is here already.")
         place = place.copy(vaults = (place.vaults + remote).distinct())
         workspace.saveSyncTarget(place)
     }
 }
 
-/** `--id` for a new place: [kind], or kind2, kind3… if taken. */
-private fun uniqueId(kind: String, taken: List<String>): String =
-    generateSequence(1) { it + 1 }.map { if (it == 1) kind else "$kind$it" }.first { it !in taken }
-
 /** The folder of the vault the commands work on. */
 internal fun Target.vaultFolder(): VaultFolder = when (val location = requireVault()) {
     is VaultLocation.Found -> location.folder
     else -> throw CliktError("Open the vault once to convert it to the current format first (e.g. tpm2 list).")
-}
-
-/** Opens [url] in the browser, if there's a way; never fails. */
-private fun openBrowser(url: String) {
-    runCatching {
-        if (java.awt.Desktop.isDesktopSupported() && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.BROWSE)) {
-            java.awt.Desktop.getDesktop().browse(java.net.URI(url))
-            return
-        }
-    }
-    val os = System.getProperty("os.name").lowercase()
-    val command = when {
-        "win" in os -> listOf("rundll32", "url.dll,FileProtocolHandler", url)
-        "mac" in os -> listOf("open", url)
-        else -> listOf("xdg-open", url)
-    }
-    runCatching { ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }
 }

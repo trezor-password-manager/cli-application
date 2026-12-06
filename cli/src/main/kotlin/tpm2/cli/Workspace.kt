@@ -59,6 +59,9 @@ class Workspace(private val file: AppConfigFile = AppConfigFile()) {
 
     fun removeSyncTarget(id: String) = update(config.withoutSyncTarget(id))
 
+    /** Replaces all the sync targets. */
+    fun saveSyncTargets(targets: List<SyncTarget>) = update(config.copy(sync = targets))
+
     private fun update(updated: AppConfig) {
         config = updated
         if (error == null) file.save(updated)

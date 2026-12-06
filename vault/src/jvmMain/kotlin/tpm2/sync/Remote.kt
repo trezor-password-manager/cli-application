@@ -34,3 +34,6 @@ open class SyncException(message: String, cause: Throwable? = null) : Exception(
 
 /** Signing in is needed (again) before syncing with this target. */
 class SignInRequiredException(message: String) : SyncException(message)
+
+/** The user stopped signing in. */
+class SyncCancelledException : SyncException("Cancelled")

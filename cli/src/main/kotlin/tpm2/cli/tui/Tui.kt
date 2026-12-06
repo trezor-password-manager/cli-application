@@ -1,5 +1,9 @@
 package tpm2.cli.tui
 
+import kotlin.io.path.deleteIfExists
+import tpm2.vault.SyncTarget
+import tpm2.sync.cloneVaults
+import tpm2.sync.SyncTargets
 import com.googlecode.lanterna.SGR
 import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.TextColor
@@ -269,14 +273,47 @@ private class TuiApp(
     /** F9: the settings, and the open vault's name. */
     private fun editSettings() {
         val vault = vault
-        val result = SettingsDialog(settings, vault?.label, vault?.devices.orEmpty()).showDialog(gui) ?: return
+        val setup = SyncSetup(vault?.id, workspace.config.sync, chooseFolder = { FolderChooserDialog("Folder to sync to", folder.path).showDialog(it) })
+        val result = SettingsDialog(settings, vault?.label, vault?.devices.orEmpty(), setup).showDialog(gui) ?: return
         if (attempt { workspace.saveSettings(result.settings) } == null) return
         settings = result.settings
         if (vault != null && result.vaultLabel != null && result.vaultLabel != vault.label) {
             attempt { vault.rename(result.vaultLabel) } ?: return
             updateChoosers()
         }
+        result.sync?.let { targets ->
+            if (attempt { workspace.saveSyncTargets(targets) } == null) return
+            result.removedTargets.forEach { runCatching { SyncTargets.tokenFile(it).deleteIfExists() } }
+            // Sync where the open vault is synced now.
+            val target = vaultFolder
+            if (vault != null && target != null) {
+                stopSync()
+                startSync(target, vault)
+            }
+            fetchVaults(targets.filter { it.id in result.addedTargets })
+        }
         message("Settings saved")
+    }
+
+    /** Offers to copy the vaults in newly added places that this folder doesn't have yet. */
+    private fun fetchVaults(places: List<SyncTarget>) {
+        for (place in places) {
+            val local = folder.vaults().map { it.id }.toSet()
+            val remote = attempt { worker.run("Looking for vaults in ${place.title}…") { SyncTargets.provider(place).vaults() } } ?: continue
+            val missing = remote - local
+            if (missing.isEmpty()) continue
+            val text = "${place.title} has ${missing.size} vault${if (missing.size == 1) "" else "s"} that aren't in\n${folder.path}\n\nCopy ${if (missing.size == 1) "it" else "them"} here?"
+            if (!confirm(gui, "Vaults found", text)) continue
+            val copied = attempt {
+                worker.run("Copying vaults from ${place.title}…") {
+                    cloneVaults(folder, place.id, SyncTargets.provider(place))
+                }
+            } ?: continue
+            // They're synced with this place from now on.
+            workspace.config.syncTarget(place.id)?.let { workspace.saveSyncTarget(it.copy(vaults = (it.vaults + copied).distinct())) }
+            updateChoosers()
+            if (vault == null) openFolder(folder, null)
+        }
     }
 
     /**

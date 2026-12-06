@@ -49,58 +49,96 @@ class GoogleAuth(
     val signedIn: Boolean get() = load()?.refreshToken != null
 
     /**
-     * Signs in: [openBrowser] gets the address to open; Google redirects back to a local port once
-     * the user agrees. Waits up to [timeout].
+     * Starts signing in: open [SignIn.url] in a browser. Google then sends the browser back to a
+     * local port, which completes [SignIn.await]; if the browser runs on another computer, that page
+     * doesn't load, and the address it shows can be given to [SignIn.complete] instead.
      */
+    fun startSignIn(): SignIn = SignIn()
+
+    /** Signs in, waiting up to [timeout]: [openBrowser] gets the address to open. */
     fun signIn(openBrowser: (String) -> Unit, timeout: Duration = Duration.ofMinutes(5)) {
-        val verifier = randomUrlSafe(32)
-        val challenge = base64Url(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()))
-        val state = randomUrlSafe(16)
-        val result = CompletableFuture<Map<String, String>>()
-        val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
-        server.createContext("/") { exchange ->
-            val query = parseQuery(exchange.requestURI.rawQuery ?: "")
-            val ok = query["state"] == state && query["code"] != null
-            val page = if (ok) "Signed in. You can close this tab and go back to tpm2."
-            else "Not signed in: ${query["error"] ?: "unexpected answer"}. Go back to tpm2."
-            val bytes = "<!DOCTYPE html><html><body style=\"font-family:sans-serif\"><p>$page</p></body></html>".toByteArray()
-            exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
-            exchange.sendResponseHeaders(200, bytes.size.toLong())
-            exchange.responseBody.use { it.write(bytes) }
-            if (query["state"] == state) result.complete(query)
+        startSignIn().use { session ->
+            openBrowser(session.url)
+            session.await(timeout)
         }
-        server.start()
-        try {
-            val redirect = "http://127.0.0.1:${server.address.port}"
-            openBrowser(
-                endpoints.auth + "?" + form(
-                    "client_id" to clientId,
-                    "redirect_uri" to redirect,
-                    "response_type" to "code",
-                    "scope" to SCOPE,
-                    "code_challenge" to challenge,
-                    "code_challenge_method" to "S256",
-                    "state" to state,
-                    "access_type" to "offline",
-                    "prompt" to "consent",
-                ),
-            )
+    }
+
+    /** One attempt to sign in; see [startSignIn]. Close it when done (it stops the local server). */
+    inner class SignIn internal constructor() : AutoCloseable {
+        private val verifier = randomUrlSafe(32)
+        private val state = randomUrlSafe(16)
+        private val answer = CompletableFuture<Map<String, String>>()
+        private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        private val redirect: String
+
+        init {
+            server.createContext("/") { exchange ->
+                val query = parseQuery(exchange.requestURI.rawQuery ?: "")
+                val ok = query["state"] == state && query["code"] != null
+                val page = if (ok) "Signed in. You can close this tab and go back to tpm2."
+                else "Not signed in: ${query["error"] ?: "unexpected answer"}. Go back to tpm2."
+                val bytes = "<!DOCTYPE html><html><body style=\"font-family:sans-serif\"><p>$page</p></body></html>".toByteArray()
+                exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+                if (query["state"] == state) answer.complete(query)
+            }
+            server.start()
+            redirect = "http://127.0.0.1:${server.address.port}"
+        }
+
+        /** The address to open in a browser. */
+        val url: String = endpoints.auth + "?" + form(
+            "client_id" to clientId,
+            "redirect_uri" to redirect,
+            "response_type" to "code",
+            "scope" to SCOPE,
+            "code_challenge" to base64Url(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray())),
+            "code_challenge_method" to "S256",
+            "state" to state,
+            "access_type" to "offline",
+            // Every time: the account to use (there may be several targets with different ones), and a refresh token.
+            "prompt" to "select_account consent",
+        )
+
+        /**
+         * Completes the sign-in with the address the browser ended on (`http://127.0.0.1:…/?state=…&code=…`),
+         * pasted by the user. Fails if it isn't one from this attempt.
+         */
+        fun complete(pasted: String) {
+            val query = parseQuery(pasted.trim().substringAfter('?', "").substringBefore('#'))
+            if (query["state"] != state || (query["code"] == null && query["error"] == null)) {
+                throw SyncException("That's not the address the browser ended on after signing in (it starts with $redirect)")
+            }
+            answer.complete(query)
+        }
+
+        /** Stops waiting: [await] fails. */
+        fun cancel() {
+            answer.completeExceptionally(SyncCancelledException())
+        }
+
+        /** Waits for the answer (from the browser or [complete]), then gets and keeps the tokens. */
+        fun await(timeout: Duration = Duration.ofMinutes(5)) {
             val answer = try {
-                result.get(timeout.toMillis(), TimeUnit.MILLISECONDS)
+                answer.get(timeout.toMillis(), TimeUnit.MILLISECONDS)
             } catch (e: TimeoutException) {
                 throw SyncException("Signing in to Google took too long")
+            } catch (e: java.util.concurrent.ExecutionException) {
+                throw e.cause ?: e
             }
             val code = answer["code"] ?: throw SyncException("Google didn't sign in: ${answer["error"] ?: "no code"}")
-            val response = tokenRequest(
-                "grant_type" to "authorization_code",
-                "code" to code,
-                "redirect_uri" to redirect,
-                "code_verifier" to verifier,
+            save(
+                tokenRequest(
+                    "grant_type" to "authorization_code",
+                    "code" to code,
+                    "redirect_uri" to redirect,
+                    "code_verifier" to verifier,
+                ),
             )
-            save(response)
-        } finally {
-            server.stop(0)
         }
+
+        override fun close() = server.stop(0)
     }
 
     /** A valid access token, refreshed if needed. */
