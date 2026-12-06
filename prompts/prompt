@@ -1,0 +1,40 @@
+please add number of password versions to main table
+for menus use same background for F1 and the text, dont stretch the menu item, put f10 all the way to the right so there is a gap
+use different (unique) color for editable fields (also checkbox in settings) and another for focused field, and another for menus
+cancel on edit with changes should ask for confirmation, also in settings, rename F9 setup to settings
+reveal should have f10 close, esc should work too, when canceled skip canceled dialog, also in initial open
+when importing large file, it should be possible to cancel
+add new line in edit file dialog after name
+rename f3 copy to "copy password"
+use light blue color of focused field, the one from list and dropdown
+when focus lost in main table, white bars are left between columns which looks little ugly
+blue background in settings is one char longer after [X]_
+f3 incorrectly says revealing password change to will copy...
+
+
+
+
+
+when closing dialog with unsaved edits, we should show confirmation (i think we already do jus not sure if everywhere
+
+when showing dialog with revealed secrets, we should use red border
+
+when deleting password, use red text in dialog and F2 menu
+
+add show time checkbox in setting, when on, we show time in main table
+
+add clear clipboard timeout to settings
+
+change tpm2 header to Trezor Password Manager and move - passwords | files below search
+
+
+
+
+
+
+change F6 to submenus, Record {Passwords| Files| Seeds | Cards}
+
+
+
+
+

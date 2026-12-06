@@ -1,0 +1,20 @@
+Setup google sync in settings
+
+we need more space in settings, adding tabs should solve it
+
+add tab "Sync". First we add google. There should be more targets in future.
+it should be possible to set multiple targets even with same provider (like 2 google accounts for shared passwords)
+protocol should be already supporting incremental merge
+we dont have real data yet, so we dont need upgrade
+we will have webpage http://trezor-password-manager.com/ dedicated to this so we try to register production app in google
+it should be user friendly (open browser if possible) abut also work in cli (copy the link with clipboard)
+
+
+
+
+
+
+
+
+
+

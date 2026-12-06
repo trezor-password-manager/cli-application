@@ -8,12 +8,13 @@ import com.googlecode.lanterna.gui2.TextGUIGraphics
 import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
 import com.googlecode.lanterna.input.MouseAction
+import com.googlecode.lanterna.input.MouseActionType
 import java.util.regex.Pattern
 
 /**
  * A text field with a selection and the clipboard: Shift+arrows (and Shift+Home/End) select,
  * Ctrl+A selects everything, Ctrl+C copies, Ctrl+X cuts and Ctrl+V pastes. Typing, Backspace or
- * Delete replace the selection.
+ * Delete replace the selection. With the mouse: press and drag to select, double-click for a word.
  *
  * A masked field (a hidden password) can't be copied from. A [secret] field copies like the
  * passwords do: the clipboard is cleared after a while.
@@ -29,6 +30,8 @@ internal open class EditField(
     /** Where the selection started; the caret is its other end. `null`: nothing selected. */
     private var anchor: TerminalPosition? = null
     private var pattern: Pattern? = null
+    private var lastClick = 0L
+    private var lastClickAt: TerminalPosition? = null
 
     init {
         setRenderer(SelectionRenderer())
@@ -51,10 +54,7 @@ internal open class EditField(
     }
 
     override fun handleKeyStroke(key: KeyStroke): Interactable.Result {
-        if (key is MouseAction) {
-            anchor = null
-            return super.handleKeyStroke(key)
-        }
+        if (key is MouseAction) return mouse(key)
         val ctrl = key.isCtrlDown && !key.isAltDown && key.keyType == KeyType.Character
         if (ctrl) {
             when (key.character.lowercaseChar()) {
@@ -83,6 +83,54 @@ internal open class EditField(
     override fun afterLeaveFocus(direction: Interactable.FocusChangeDirection?, nextInFocus: Interactable?) {
         anchor = null
         super.afterLeaveFocus(direction, nextInFocus)
+    }
+
+    /** A press puts the caret there, a drag selects up to the mouse, a double-click selects a word. */
+    private fun mouse(action: MouseAction): Interactable.Result {
+        when (action.actionType) {
+            MouseActionType.CLICK_DOWN -> {
+                val at = positionAt(action.position)
+                val now = System.currentTimeMillis()
+                val double = at == lastClickAt && now - lastClick < DOUBLE_CLICK_MS
+                lastClick = if (double) 0 else now
+                lastClickAt = at
+                setCaretPosition(at.row, at.column)
+                anchor = at
+                if (double) selectWord(at)
+            }
+            MouseActionType.DRAG -> {
+                val at = positionAt(action.position)
+                if (anchor == null) anchor = caretPosition
+                setCaretPosition(at.row, at.column)
+            }
+            MouseActionType.CLICK_RELEASE -> if (anchor == caretPosition) anchor = null
+            else -> return super.handleKeyStroke(action) // the wheel scrolls
+        }
+        invalidate()
+        return Interactable.Result.HANDLED
+    }
+
+    /** The text position under a screen position, clamped to the text (a drag may leave the field). */
+    private fun positionAt(screen: TerminalPosition): TerminalPosition {
+        val view = renderer.viewTopLeft
+        val row = (screen.row - globalPosition.row + view.row).coerceIn(0, lineCount - 1)
+        val column = (screen.column - globalPosition.column + view.column).coerceIn(0, getLine(row).length)
+        return TerminalPosition(column, row)
+    }
+
+    /** Selects the word (letters and digits, or else a run of other non-space characters) at [at]. */
+    private fun selectWord(at: TerminalPosition) {
+        val line = getLine(at.row)
+        if (line.isEmpty()) return
+        val index = at.column.coerceAtMost(line.length - 1)
+        val kind = { c: Char -> if (c.isLetterOrDigit() || c == '_') 0 else if (c.isWhitespace()) 1 else 2 }
+        val k = kind(line[index])
+        var start = index
+        while (start > 0 && kind(line[start - 1]) == k) start--
+        var end = index + 1
+        while (end < line.length && kind(line[end]) == k) end++
+        anchor = TerminalPosition(start, at.row)
+        setCaretPosition(at.row, end)
     }
 
     /** Shift + a move: the caret moves, the selection follows. */
@@ -178,6 +226,8 @@ internal open class EditField(
     companion object {
         /** The app's clipboard; set when the TUI starts. */
         @Volatile var clipboard: TextClipboard? = null
+
+        private const val DOUBLE_CLICK_MS = 400L
 
         private val MOVES = setOf(
             KeyType.ArrowLeft, KeyType.ArrowRight, KeyType.ArrowUp, KeyType.ArrowDown, KeyType.Home, KeyType.End,

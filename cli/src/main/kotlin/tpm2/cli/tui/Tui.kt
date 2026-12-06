@@ -55,7 +55,7 @@ internal fun runTui(target: Target, newDevice: (Worker) -> SessionDevice) {
     val terminal = DefaultTerminalFactory()
         .setUnixTerminalCtrlCBehaviour(UnixLikeTerminal.CtrlCBehaviour.TRAP)
         .setTerminalEmulatorTitle("tpm2")
-        .setMouseCaptureMode(MouseCaptureMode.CLICK_RELEASE)
+        .setMouseCaptureMode(MouseCaptureMode.CLICK_RELEASE_DRAG)
         .createTerminal()
     val sgr = enableSgrMouse(terminal)
     try {

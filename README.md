@@ -378,7 +378,8 @@ reveal), the Folder and Vault fields to open their lists, fields and buttons in 
 scrolls lists. While tpm2 has the mouse, most terminals select text with **Shift** held down.
 
 In text fields, **Shift+arrows** (and Shift+Home/End) select, **Ctrl+A** selects everything,
-**Ctrl+C** copies, **Ctrl+X** cuts and **Ctrl+V** pastes; typing replaces the selection. A hidden
+**Ctrl+C** copies, **Ctrl+X** cuts and **Ctrl+V** pastes; typing replaces the selection. With
+the mouse, drag to select and double-click to select a word. A hidden
 password can't be copied; a shown password or secret note is cleared from the clipboard after
 30 s, like F3's copy.
 

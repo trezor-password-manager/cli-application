@@ -138,4 +138,62 @@ class EditFieldTest {
         assertEquals(List(6) { Colors.focusedBackground } + List(5) { Colors.textSelectionBackground }, backgrounds)
         screen.stopScreen()
     }
+
+    /** [f] in a window at the screen's top left corner, so screen and field positions are the same. */
+    private fun shown(f: EditField): com.googlecode.lanterna.screen.TerminalScreen {
+        val terminal = com.googlecode.lanterna.terminal.virtual.DefaultVirtualTerminal(TerminalSize(40, 6))
+        val screen = com.googlecode.lanterna.screen.TerminalScreen(terminal).also { it.startScreen() }
+        val gui = com.googlecode.lanterna.gui2.MultiWindowTextGUI(screen)
+        gui.addWindow(com.googlecode.lanterna.gui2.BasicWindow().apply {
+            setHints(listOf(com.googlecode.lanterna.gui2.Window.Hint.NO_DECORATIONS, com.googlecode.lanterna.gui2.Window.Hint.FIXED_POSITION))
+            position = com.googlecode.lanterna.TerminalPosition.TOP_LEFT_CORNER
+            component = f
+        })
+        gui.updateScreen()
+        return screen
+    }
+
+    private fun EditField.mouse(type: com.googlecode.lanterna.input.MouseActionType, column: Int, row: Int = 0) =
+        handleKeyStroke(com.googlecode.lanterna.input.MouseAction(type, 1, com.googlecode.lanterna.TerminalPosition(column, row)))
+
+    @Test
+    fun dragSelectsAndDoubleClickSelectsAWord() {
+        val f = field("hello big world")
+        val screen = shown(f)
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.CLICK_DOWN, 2)
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.DRAG, 5)
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.DRAG, 8)
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.CLICK_RELEASE, 8)
+        assertEquals("llo bi", f.selectedText)
+        // Dragging past the end selects to the end.
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.CLICK_DOWN, 6)
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.DRAG, 39, 3)
+        assertEquals("big world", f.selectedText)
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.CLICK_RELEASE, 39, 3)
+        // A click without a drag only moves the caret.
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.CLICK_DOWN, 1)
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.CLICK_RELEASE, 1)
+        assertEquals("", f.selectedText)
+        assertEquals(1, f.caretPosition.column)
+        // Double-click: the word.
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.CLICK_DOWN, 7)
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.CLICK_RELEASE, 7)
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.CLICK_DOWN, 7)
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.CLICK_RELEASE, 7)
+        assertEquals("big", f.selectedText)
+        f.ctrl('c')
+        assertEquals("big", clipboard.text)
+        screen.stopScreen()
+    }
+
+    @Test
+    fun dragAcrossLines() {
+        val f = EditField(TerminalSize(30, 3), "first\nsecond\nthird", TextBox.Style.MULTI_LINE)
+        val screen = shown(f)
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.CLICK_DOWN, 3, 0)
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.DRAG, 2, 2)
+        f.mouse(com.googlecode.lanterna.input.MouseActionType.CLICK_RELEASE, 2, 2)
+        assertEquals("st\nsecond\nth", f.selectedText)
+        screen.stopScreen()
+    }
 }
