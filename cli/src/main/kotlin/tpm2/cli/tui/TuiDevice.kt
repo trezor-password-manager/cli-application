@@ -91,7 +91,8 @@ internal class TuiDevice(private val worker: Worker) : SessionDevice, TrezorUi {
 
     override fun close() = disconnect()
 
-    override fun onButtonRequest(code: ButtonRequest.ButtonRequestType?) = worker.status("Confirm on your Trezor…")
+    override fun onButtonRequest(code: ButtonRequest.ButtonRequestType?) =
+        worker.status("Confirm on your Trezor…", cancellable = true) { client?.cancel() }
 
     override fun requestPin(type: PinMatrixRequest.PinMatrixRequestType?): String =
         worker.ask { PinDialog(type).showDialog(worker.gui) } ?: throw TrezorCancelledException()

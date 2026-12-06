@@ -91,9 +91,21 @@ class TrezorClient(private val link: TrezorLink, private val ui: TrezorUi) : Aut
             throw e
         }
 
-    private fun exchange(request: Message<*, *>): Message<*, *> {
+    /**
+     * Asks the device to stop waiting (for a confirmation on its screen): the call waiting for it
+     * then fails with [TrezorCancelledException]. Callable from another thread.
+     */
+    fun cancel() = send(Cancel())
+
+    private val writeLock = Any()
+
+    private fun send(request: Message<*, *>) {
         val (type, payload) = Messages.encode(request)
-        codec.write(type, payload)
+        synchronized(writeLock) { codec.write(type, payload) }
+    }
+
+    private fun exchange(request: Message<*, *>): Message<*, *> {
+        send(request)
         val (responseType, responsePayload) = codec.read()
         return Messages.decode(responseType, responsePayload)
     }

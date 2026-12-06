@@ -37,6 +37,12 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
     /** Width as a share of the screen; 0 for "as small as the content allows". */
     protected open val widthPercent = 70
 
+    /** Whether cancelling asks before discarding what was changed in the fields. */
+    protected open val confirmDiscard = false
+
+    /** The fields' values when the dialog opened (or when [rebase] set them). */
+    private val baseline = mutableMapOf<Component, Any?>()
+
     init {
         setHints(listOf(Window.Hint.MODAL, Window.Hint.CENTERED))
     }
@@ -81,13 +87,43 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
         setFixedSize(TerminalSize(width, preferred.rows.coerceAtMost(screen.rows - 2)))
     }
 
-    protected fun cancelKey(label: String = "Cancel") = Key(KeyType.F10, label) { close() }
+    protected fun cancelKey(label: String = "Cancel") = Key(KeyType.F10, label) { cancel() }
+
+    /** F10 or Esc: closes without a result; with [confirmDiscard], asks first if a field was changed. */
+    protected fun cancel() {
+        val gui = textGUI as? WindowBasedTextGUI
+        if (confirmDiscard && gui != null && changed() &&
+            !confirm(gui, "Discard changes?", "Close without saving what you changed?")
+        ) return
+        close()
+    }
+
+    /** Takes [fields]' current values as their unchanged ones, e.g. after the dialog itself filled them in. */
+    protected fun rebase(vararg fields: Component) {
+        for (f in fields) baseline[f] = valueOf(f)
+    }
+
+    private fun changed(): Boolean = fields(component).any { it in baseline && baseline[it] != valueOf(it) } ||
+        fields(component).any { it !in baseline && valueOf(it).let { v -> v != "" && v != null } }
+
+    private fun fields(c: Component?): List<Component> = when (c) {
+        is TextBox, is CheckBox, is RadioBoxList<*> -> listOf(c)
+        is Container -> c.children.flatMap(::fields)
+        else -> emptyList()
+    }
+
+    private fun valueOf(c: Component): Any? = when (c) {
+        is TextBox -> c.text
+        is CheckBox -> c.isChecked
+        is RadioBoxList<*> -> c.checkedItemIndex
+        else -> null
+    }
 
     override fun handleInput(key: KeyStroke): Boolean {
         val action = defaultAction
         val focusedMultiLine = (focusedInteractable as? TextBox)?.let { it.size.rows > 1 } == true
         when {
-            key.keyType == KeyType.Escape -> close()
+            key.keyType == KeyType.Escape -> cancel()
             keyBar.handle(key) -> {}
             key.keyType == KeyType.Enter && action != null && !focusedMultiLine -> action()
             else -> return super.handleInput(key)
@@ -99,6 +135,8 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
         result = null
         theme = textGUI.theme // needed to measure the content before the window is shown
         fit(textGUI.screen.terminalSize)
+        baseline.clear()
+        fields(component).forEach { baseline[it] = valueOf(it) }
         super.showDialog(textGUI)
         return result
     }
@@ -198,6 +236,8 @@ internal class EntryDialog(
     reveal: (() -> Revealed?)? = null,
     hasNote: Boolean = false,
 ) : ResultDialog<EntryForm>(if (existing == null) "New entry" else "Edit entry") {
+    override val confirmDiscard = true
+
     private var revealed: Secret? = null
 
     init {
@@ -325,6 +365,7 @@ internal class EntryDialog(
                         password.text = secret.password
                         repeat.text = secret.password
                         secretNote.text = secret.note
+                        rebase(password, repeat, secretNote) // revealed, not changed
                         setMasked(false)
                         generated.text = "Current password and secret note revealed."
                         noteHint.text = ""
@@ -463,6 +504,8 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
 
 /** Renames an encrypted file or changes its note; returns the new name and note. */
 internal class FileDialog(file: FileEntry) : ResultDialog<Pair<String, String>>("Edit file") {
+    override val confirmDiscard = true
+
     init {
         val name = field(file.name)
         val note = field(file.publicNote, rows = 3)
@@ -526,6 +569,8 @@ internal data class SettingsResult(val settings: Settings, val vaultLabel: Strin
  */
 internal class SettingsDialog(current: Settings, vaultLabel: String?, devices: List<DeviceHint>) :
     ResultDialog<SettingsResult>("Settings") {
+    override val confirmDiscard = true
+
     override val widthPercent = 60
 
     init {
@@ -735,9 +780,13 @@ internal fun showHelp(gui: WindowBasedTextGUI, files: Boolean) {
 internal fun confirm(gui: WindowBasedTextGUI, title: String, text: String): Boolean =
     ConfirmDialog(title, text).showDialog(gui) == true
 
+/** The user stopped a long operation (F10 / Esc while it ran). */
+internal class OperationCancelledException : Exception("Cancelled")
+
+/** Shows [e] in a dialog; not when the user cancelled (they know). */
 internal fun showError(gui: WindowBasedTextGUI, e: Throwable) {
+    if (e is tpm2.trezor.TrezorCancelledException || e is OperationCancelledException) return
     val text = when (e) {
-        is tpm2.trezor.TrezorCancelledException -> "Cancelled."
         is tpm2.trezor.TrezorException, is tpm2.vault.VaultException, is IllegalArgumentException ->
             e.message ?: e.toString()
         else -> e.message ?: e.toString()

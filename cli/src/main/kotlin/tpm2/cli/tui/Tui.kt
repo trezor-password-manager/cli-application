@@ -136,7 +136,7 @@ private class TuiApp(
         Key(KeyType.F6, "Files") { switchMode() },
         Key(KeyType.F7, "New") { add() },
         Key(KeyType.F8, "Delete") { delete() },
-        Key(KeyType.F9, "Setup") { editSettings() },
+        Key(KeyType.F9, "Settings") { editSettings() },
         Key(KeyType.F10, "Quit") { quit() },
     )
     private val fileKeys = listOf(
@@ -146,7 +146,7 @@ private class TuiApp(
         Key(KeyType.F6, "Passwords") { switchMode() },
         Key(KeyType.F7, "Add") { addFile() },
         Key(KeyType.F8, "Delete") { deleteFile() },
-        Key(KeyType.F9, "Setup") { editSettings() },
+        Key(KeyType.F9, "Settings") { editSettings() },
         Key(KeyType.F10, "Quit") { quit() },
     )
     private val keyBar = KeyBar(passwordKeys, hidden = { gui.windows.size > 1 }) // a dialog shows its own keys
@@ -327,6 +327,9 @@ private class TuiApp(
                 }
                 install(target, opened, trezor)
                 return true
+            } catch (e: tpm2.trezor.TrezorCancelledException) {
+                device.disconnect()
+                return false // cancelled on purpose: no error, no "try again?"
             } catch (e: VaultException) {
                 if (e !is VaultCryptoException) {
                     showError(gui, e) // e.g. a damaged file: retrying won't help
@@ -745,10 +748,11 @@ private class TuiApp(
     private fun progress(total: Long): (Long) -> Unit {
         var shownPercent = -1
         return { done ->
+            if (worker.isCancelled) throw OperationCancelledException()
             val percent = if (total <= 0) 100 else (done * 100 / total).toInt()
             if (percent != shownPercent) {
                 shownPercent = percent
-                worker.status("$percent %  (${formatSize(done)} of ${formatSize(total)})")
+                worker.status("$percent %  (${formatSize(done)} of ${formatSize(total)})", cancellable = true)
             }
         }
     }

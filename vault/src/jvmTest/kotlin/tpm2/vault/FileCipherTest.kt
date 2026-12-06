@@ -95,4 +95,22 @@ class FileCipherTest {
             dir.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun aCancelledImportLeavesNothingBehind() {
+        val dir = Files.createTempDirectory("tpm2-test")
+        try {
+            val source = dir.resolve("big.bin").apply { writeBytes(ByteArray(1_000_000)) }
+            AppFolder(dir).createVault(FakeDevice()).use { vault ->
+                val folder = AppFolder(dir).vault(vault.id)
+                assertFailsWith<IllegalStateException> {
+                    vault.importFile(folder, source) { done -> if (done > 200_000) error("cancelled") }
+                }
+                assertTrue(vault.files.isEmpty())
+                assertEquals(emptyList(), folder.filesDir.listDirectoryEntries().map { it.name })
+            }
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
 }

@@ -74,7 +74,7 @@ class TuiTest {
         // The key bar: compact keys in the menu colors, F10 at the right edge after a gap.
         val bar = main.lines().first()
         assertTrue(bar.trimEnd().endsWith("F10 Quit"), bar)
-        assertTrue("  F9 Setup" !in bar || bar.indexOf("F10") - bar.indexOf("F9 Setup") > 12, "a gap before F10: $bar")
+        assertTrue("  F9 Setup" !in bar || bar.indexOf("F10") - bar.indexOf("F9 Settings") > 12, "a gap before F10: $bar")
         assertEquals(Colors.menuBackground, cellAt(terminal, main, "F1").backgroundColor)
         assertEquals(Colors.menuBackground, cellAt(terminal, main, "Help").backgroundColor, "the same background for key and label")
         // The number of versions.
@@ -231,6 +231,62 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.Escape))
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
+    }
+
+    /** Opens the TUI on a vault with one entry ("GitHub"); returns the terminal and the UI thread. */
+    private fun start(trezor: SessionDevice = FakeTrezor(1, DeviceHint("dev1", "Black belt"))): Pair<DefaultVirtualTerminal, Thread> {
+        val folder = AppFolder(dir.resolve("data"))
+        val id = folder.createVault(FakeTrezor(1, DeviceHint("dev1", "Black belt")), "One").use { it.add("GitHub", "pavel", "", Secret("pw")); it.id }
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
+        val terminal = DefaultVirtualTerminal(TerminalSize(100, 24))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
+        return terminal to ui
+    }
+
+    @Test
+    fun cancellingAnEditWithChangesAsksFirst() {
+        val (terminal, ui) = start()
+        waitFor(terminal) { "GitHub" in it && "Black belt" in it }
+        terminal.addInput(KeyStroke(KeyType.F4))
+        waitFor(terminal) { "Edit entry" in it }
+        terminal.addInput(KeyStroke(KeyType.Escape)) // nothing changed: just closes
+        assertTrue("Discard" !in waitFor(terminal) { "Edit entry" !in it })
+
+        terminal.addInput(KeyStroke(KeyType.F4))
+        waitFor(terminal) { "Edit entry" in it }
+        terminal.addInput(KeyStroke('X', false, false))
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Discard changes?" in it }
+        terminal.addInput(KeyStroke(KeyType.Escape)) // no: back to editing
+        val still = waitFor(terminal) { "Discard changes?" !in it }
+        assertTrue("Edit entry" in still, still)
+        terminal.addInput(KeyStroke(KeyType.F10)) // cancel again
+        waitFor(terminal) { "Discard changes?" in it }
+        terminal.addInput(KeyStroke(KeyType.F2)) // yes, discard
+        val main = waitFor(terminal) { "Edit entry" !in it && "Discard" !in it }
+        assertTrue("GitHubX" !in main && "XGitHub" !in main, main)
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
+    fun cancellingTheUnlockShowsNoError() {
+        val real = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val cancelling = object : SessionDevice by real {
+            override fun cipherKeyValue(path: String, label: String, value: ByteArray, encrypt: Boolean, askOnEncrypt: Boolean, askOnDecrypt: Boolean): ByteArray {
+                if (!encrypt && askOnDecrypt) throw tpm2.trezor.TrezorCancelledException()
+                return real.cipherKeyValue(path, label, value, encrypt, askOnEncrypt, askOnDecrypt)
+            }
+        }
+        val (terminal, ui) = start(cancelling)
+        val screen = waitFor(terminal) { "No vault open" in it }
+        Thread.sleep(300)
+        val after = waitFor(terminal) { true }
+        assertTrue("Error" !in after && "Cancelled" !in after && "Try again" !in after, after)
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+        assertTrue("No vault open" in screen)
     }
 
     private fun waitFor(terminal: DefaultVirtualTerminal, condition: (String) -> Boolean): String {

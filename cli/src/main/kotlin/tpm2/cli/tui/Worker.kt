@@ -13,7 +13,9 @@ import kotlin.concurrent.thread
  */
 internal class Worker(val gui: WindowBasedTextGUI) {
     private val label = Label("")
-    private val keyBar = KeyBar(listOf(Key(KeyType.F10, "Cancel") { cancelled.set(true) }))
+    private val keyBar = KeyBar(listOf(Key(KeyType.F10, "Cancel") { cancel() }))
+    /** What cancelling does besides setting [isCancelled], e.g. telling the Trezor to stop waiting. */
+    @Volatile private var onCancel: (() -> Unit)? = null
     private var message = ""
     private val cancelled = AtomicBoolean(false)
 
@@ -26,6 +28,7 @@ internal class Worker(val gui: WindowBasedTextGUI) {
         label.text = message
         keyBar.setVisible(false)
         cancelled.set(false)
+        onCancel = null
         val window = BasicWindow().apply {
             setHints(listOf(Window.Hint.CENTERED, Window.Hint.MODAL))
             component = Panel(LinearLayout(Direction.VERTICAL).setSpacing(0)).apply {
@@ -39,7 +42,8 @@ internal class Worker(val gui: WindowBasedTextGUI) {
             }
             addWindowListener(object : WindowListenerAdapter() {
                 override fun onInput(basePane: Window, keyStroke: com.googlecode.lanterna.input.KeyStroke, deliverEvent: AtomicBoolean) {
-                    if (keyStroke.keyType == KeyType.Escape || keyStroke.keyType == KeyType.F10) cancelled.set(true)
+                    if (keyStroke.keyType == KeyType.Escape || keyStroke.keyType == KeyType.F10) cancel()
+                    else keyBar.handle(keyStroke) // a click on Cancel
                     deliverEvent.set(false)
                 }
             })
@@ -58,9 +62,17 @@ internal class Worker(val gui: WindowBasedTextGUI) {
     }
 
     /** Replaces the status text under the operation's message. Callable from the worker thread. */
-    fun status(text: String, cancellable: Boolean = false) = gui.guiThread.invokeLater {
-        label.text = if (text.isEmpty()) message else "$message\n\n$text"
-        keyBar.setVisible(cancellable)
+    fun status(text: String, cancellable: Boolean = false, onCancel: (() -> Unit)? = null) {
+        this.onCancel = onCancel
+        gui.guiThread.invokeLater {
+            label.text = if (text.isEmpty()) message else "$message\n\n$text"
+            keyBar.setVisible(cancellable)
+        }
+    }
+
+    private fun cancel() {
+        if (cancelled.getAndSet(true)) return
+        onCancel?.let { action -> thread(isDaemon = true, name = "tpm2-cancel") { runCatching(action) } }
     }
 
     /** Runs [block] (usually a dialog) on the GUI thread and waits for its result. */

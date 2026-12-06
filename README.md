@@ -353,7 +353,7 @@ open: browsing and searching need nothing more, and each reveal is one confirmat
 there's no vault yet, it offers to create one.
 
 ```
-F1 Help F2 Reveal F3 Copy F4 Edit F5 Import F6 Files F7 New F8 Delete F9 Setup  F10 Quit
+F1 Help F2 Reveal F3 Copy F4 Edit F5 Import F6 Files F7 New F8 Delete F9 Settings  F10 Quit
 ┌tpm2 — passwords──────────────────────────────────────────────────────────────┐
 │Folder: ~/.local/share/tpm2         ▼  Vault: Personal          ▼  Trezor “Black│
 ├──────────────────────────────────────────────────────────────────────────────┤
