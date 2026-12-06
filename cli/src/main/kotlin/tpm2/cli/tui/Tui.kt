@@ -69,16 +69,7 @@ internal fun runTui(screen: Screen, target: Target, newDevice: (Worker) -> Sessi
     screen.startScreen()
     try {
         val gui = TuiGui(screen, TextColor.ANSI.DEFAULT)
-        gui.theme = SimpleTheme.makeTheme(
-            true,
-            TextColor.ANSI.DEFAULT, TextColor.ANSI.DEFAULT, // base: the terminal's own colors
-            TextColor.ANSI.BLACK, TextColor.ANSI.CYAN, // editable
-            TextColor.ANSI.BLACK, TextColor.ANSI.CYAN, // selected
-            TextColor.ANSI.DEFAULT, // GUI background
-        ).apply {
-            // Without this the dialogs' shadow is drawn in the base colors and just blanks what's below.
-            addOverride(WindowShadowRenderer::class.java, TextColor.ANSI.BLACK_BRIGHT, TextColor.ANSI.BLACK)
-        }
+        gui.theme = tuiTheme()
         TuiApp(gui, target.workspace, target.folder, target.vault, newDevice).use { it.run() }
     } finally {
         screen.stopScreen()
@@ -504,7 +495,7 @@ private class TuiApp(
     private fun frameTitle() = "tpm2 — ${if (mode == Mode.PASSWORDS) "passwords" else "files"}"
 
     private fun columnColors() =
-        if (mode == Mode.PASSWORDS) listOf(Colors.date, Colors.title, Colors.username, Colors.url, Colors.note)
+        if (mode == Mode.PASSWORDS) listOf(Colors.date, Colors.title, Colors.date, Colors.username, Colors.url, Colors.note)
         else listOf(Colors.date, Colors.title, Colors.username, Colors.note)
 
     private fun selected(): Entry? = if (mode == Mode.PASSWORDS) shown.getOrNull(table.selectedRow) else null
@@ -545,7 +536,10 @@ private class TuiApp(
             val widths = passwordWidths(width)
             model = TableModel(*PASSWORD_COLUMNS.mapIndexed { i, name -> fit(name, widths[i]) }.toTypedArray())
             for (e in shown) {
-                model.addRow(listOf(formatDate(e.modified), e.title, e.username, e.url, e.publicNote).mapIndexed { i, cell -> fit(cell, widths[i]) })
+                model.addRow(
+                    listOf(formatDate(e.modified), e.title, e.versions.toString().padStart(VERSIONS_WIDTH), e.username, e.url, e.publicNote)
+                        .mapIndexed { i, cell -> fit(cell, widths[i]) },
+                )
             }
             previousRow = shown.indexOfFirst { it.id == previous }
         } else {
@@ -601,11 +595,11 @@ private class TuiApp(
 
     /** Splits the width between the columns (the frame takes 2, the gaps 1 each); cells are cut with "…". */
     private fun passwordWidths(width: Int): List<Int> {
-        val available = (width - 2 - (PASSWORD_COLUMNS.size - 1) - DATE_WIDTH).coerceAtLeast(40)
+        val available = (width - 2 - (PASSWORD_COLUMNS.size - 1) - DATE_WIDTH - VERSIONS_WIDTH).coerceAtLeast(40)
         val title = available * 24 / 100
         val user = available * 22 / 100
         val url = available * 26 / 100
-        return listOf(DATE_WIDTH, title, user, url, available - title - user - url)
+        return listOf(DATE_WIDTH, title, VERSIONS_WIDTH, user, url, available - title - user - url)
     }
 
     private fun fileWidths(width: Int): List<Int> {
@@ -829,10 +823,12 @@ private class TuiApp(
         }
 
     private companion object {
-        val PASSWORD_COLUMNS = arrayOf("Modified", "Title", "Username", "URL", "Note")
+        val PASSWORD_COLUMNS = arrayOf("Modified", "Title", "Ver", "Username", "URL", "Note")
         val FILE_COLUMNS = arrayOf("Added", "Name", "Size", "Note")
         const val TITLE_COLUMN = 1
         const val DATE_WIDTH = 10 // yyyy-MM-dd
+        /** The number of versions, right-aligned under "Ver". */
+        const val VERSIONS_WIDTH = 3
         const val SIZE_WIDTH = 9
     }
 }

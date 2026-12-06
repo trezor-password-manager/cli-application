@@ -353,21 +353,24 @@ open: browsing and searching need nothing more, and each reveal is one confirmat
 there's no vault yet, it offers to create one.
 
 ```
-F1Help F2Reveal F3Copy F4Edit F5Import F6Files F7New F8Delete F9Setup F10Quit
+F1 Help F2 Reveal F3 Copy F4 Edit F5 Import F6 Files F7 New F8 Delete F9 Setup  F10 Quit
 ┌tpm2 — passwords──────────────────────────────────────────────────────────────┐
 │Folder: ~/.local/share/tpm2         ▼  Vault: Personal          ▼  Trezor “Black│
 ├──────────────────────────────────────────────────────────────────────────────┤
 │Search: github                                                        2 of 3 │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│Modified   Title        Username      URL                       Note          │
-│2026-12-01 GitHub       pavel         https://github.com/login  work account  │
-│2026-11-28 My Bank      p123          https://bank.example      savings and … │
+│Modified   Title       Ver Username   URL                       Note          │
+│2026-12-01 GitHub        2 pavel      https://github.com/login  work account  │
+│2026-11-28 My Bank       1 p123       https://bank.example      savings and … │
 ├Entry─────────────────────────────────────────────────────────────────────────┤
 │Title     GitHub                              Modified  2026-12-01 21:35      │
 │Username  pavel                               Versions  2 (F2 shows them)     │
 │URL       https://github.com/login                                            │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
+
+`Ver` is the number of versions (1 + the changes). Colors mean one thing each: blue fields take
+input, yellow is the field with the focus, cyan the selected row, gray the function keys.
 
 The **mouse** works too: click a key in the bar at the top, a row to select it (double-click to
 reveal), the Folder and Vault fields to open their lists, fields and buttons in dialogs; the wheel

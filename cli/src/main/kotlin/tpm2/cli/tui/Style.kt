@@ -4,6 +4,7 @@ import com.googlecode.lanterna.SGR
 import com.googlecode.lanterna.TerminalPosition
 import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.TextColor
+import com.googlecode.lanterna.graphics.SimpleTheme
 import com.googlecode.lanterna.gui2.*
 import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
@@ -27,15 +28,57 @@ internal object Colors {
     val available: TextColor = TextColor.ANSI.GREEN
     val unavailable: TextColor = TextColor.ANSI.RED
 
-    /** Fields that take input, like the theme's editable text fields. */
-    val field: TextColor = TextColor.ANSI.BLACK
-    val fieldBackground: TextColor = TextColor.ANSI.CYAN
-    val heading: TextColor = TextColor.ANSI.DEFAULT // headings are bold
+    // Backgrounds, each meaning one thing only:
+    /** Fields that take input (text, choices, check boxes), without the focus. */
+    val field: TextColor = TextColor.ANSI.WHITE_BRIGHT
+    val fieldBackground: TextColor = TextColor.ANSI.BLUE
+    /** The field (or button) that has the focus. */
+    val focused: TextColor = TextColor.ANSI.BLACK
+    val focusedBackground: TextColor = TextColor.ANSI.YELLOW
+    /** The selected row of a list. */
+    val selection: TextColor = TextColor.ANSI.BLACK
+    val selectionBackground: TextColor = TextColor.ANSI.CYAN
+    /** The function key bar. */
+    val menu: TextColor = TextColor.ANSI.BLACK
+    val menuBackground: TextColor = TextColor.ANSI.WHITE
 
-    val keyName: TextColor = TextColor.ANSI.WHITE_BRIGHT
-    val keyBackground: TextColor = TextColor.ANSI.BLACK
-    val keyLabel: TextColor = TextColor.ANSI.BLACK
-    val keyLabelBackground: TextColor = TextColor.ANSI.CYAN
+    val heading: TextColor = TextColor.ANSI.DEFAULT // headings are bold
+}
+
+/** Lanterna's theme in [Colors]: the terminal's own colors, and one background per meaning. */
+internal fun tuiTheme(): SimpleTheme {
+    val base = TextColor.ANSI.DEFAULT
+    return SimpleTheme.makeTheme(
+        true, base, base,
+        Colors.field, Colors.fieldBackground, // editable
+        Colors.selection, Colors.selectionBackground, // selected
+        base, // GUI background
+    ).apply {
+        // Without this the dialogs' shadow is drawn in the base colors and just blanks what's below.
+        addOverride(WindowShadowRenderer::class.java, TextColor.ANSI.BLACK_BRIGHT, TextColor.ANSI.BLACK)
+        addOverride(TextBox::class.java, Colors.field, Colors.fieldBackground)
+            .setActive(Colors.focused, Colors.focusedBackground)
+            .setSelected(Colors.focused, Colors.focusedBackground)
+        // A check box's [x] is a field; its label is plain text. (Focused: active for the label, pre-light for the box.)
+        addOverride(CheckBox::class.java, base, base)
+            .setActive(base, base, SGR.BOLD)
+            .setInsensitive(Colors.field, Colors.fieldBackground)
+            .setPreLight(Colors.focused, Colors.focusedBackground)
+        // Radio boxes: the chosen item like a field, the one under the cursor (when focused) like the focus.
+        addOverride(RadioBoxList::class.java, base, base)
+            .setActive(Colors.field, Colors.fieldBackground)
+            .setSelected(Colors.focused, Colors.focusedBackground)
+            .setInsensitive(base, base)
+        addOverride(Button::class.java, base, base)
+            .setActive(Colors.focused, Colors.focusedBackground, SGR.BOLD)
+            .setSelected(Colors.focused, Colors.focusedBackground, SGR.BOLD)
+        // Lists: the selected row; the list's own focus shows by that row's color.
+        addOverride(Table::class.java, base, base)
+            .setActive(Colors.selection, Colors.selectionBackground)
+            .setSelected(base, base, SGR.REVERSE)
+        addOverride(AbstractListBox::class.java, base, base)
+            .setSelected(Colors.selection, Colors.selectionBackground)
+    }
 }
 
 internal fun hint(text: String): Label = Label(text).setForegroundColor(Colors.hint)
@@ -100,9 +143,24 @@ internal class KeyBar(keys: List<Key> = emptyList(), private val hidden: () -> B
 
     override fun isInvalid(): Boolean = super.isInvalid() || hidden() != drawnHidden
 
+    /**
+     * Each key's text for a bar [width] wide: " F1 Help " if they all fit with a space between,
+     * else without the padding, else with the labels cut evenly.
+     */
+    private fun keyTexts(width: Int): List<String> {
+        val gaps = keys.size - 1
+        val padded = keys.map { " ${it.name} ${it.label} " }
+        if (padded.sumOf { it.length } + gaps <= width) return padded
+        val plain = keys.map { "${it.name} ${it.label}" }
+        if (plain.sumOf { it.length } + gaps <= width) return plain
+        var room = keys.maxOf { it.label.length }
+        while (room > 0 && keys.sumOf { it.name.length + minOf(it.label.length, room) } + gaps > width) room--
+        return keys.map { it.name + it.label.take(room) }
+    }
+
     override fun createDefaultRenderer() = object : ComponentRenderer<KeyBar> {
         override fun getPreferredSize(component: KeyBar) =
-            TerminalSize(keys.sumOf { it.name.length + it.label.length + 1 }, 1)
+            TerminalSize(keys.sumOf { it.name.length + it.label.length + 2 }, 1)
 
         override fun drawComponent(graphics: TextGUIGraphics, component: KeyBar) {
             drawnHidden = hidden()
@@ -112,26 +170,20 @@ internal class KeyBar(keys: List<Key> = emptyList(), private val hidden: () -> B
                 graphics.applyThemeStyle(component.themeDefinition.normal).fill(' ')
                 return
             }
+            graphics.applyThemeStyle(component.themeDefinition.normal).fill(' ')
             val drawn = mutableListOf<Pair<IntRange, Key>>()
-            graphics.setBackgroundColor(Colors.keyBackground).fill(' ')
-            // A space between key and label only if every key gets room for it, so the bar looks even.
-            val spaced = keys.sumOf { it.name.length + it.label.length + 2 } <= width
-            val cells = cellWidths(width, keys.map { it.name.length + it.label.length + if (spaced) 2 else 0 })
+            val texts = keyTexts(width)
+            // Each key as wide as its text, one space apart; the last one (F10) at the right edge.
             var x = 0
-            keys.forEachIndexed { i, key ->
-                val cell = cells[i]
-                graphics.setForegroundColor(Colors.keyName).setBackgroundColor(Colors.keyBackground)
-                    .enableModifiers(SGR.BOLD)
-                    .putString(x, 0, key.name.take(cell))
-                graphics.disableModifiers(SGR.BOLD)
-                val labelWidth = cell - key.name.length
-                if (labelWidth > 0) {
-                    val text = if (spaced) " ${key.label}" else key.label
-                    graphics.setForegroundColor(Colors.keyLabel).setBackgroundColor(Colors.keyLabelBackground)
-                        .putString(x + key.name.length, 0, text.padEnd(labelWidth).take(labelWidth))
-                }
-                drawn += (x until x + cell) to key
-                x += cell
+            texts.forEachIndexed { i, text ->
+                val key = keys[i]
+                val start = if (i == keys.lastIndex) (width - text.length).coerceAtLeast(x) else x
+                graphics.setForegroundColor(Colors.menu).setBackgroundColor(Colors.menuBackground)
+                graphics.putString(start, 0, text)
+                val nameAt = start + text.indexOf(key.name)
+                if (nameAt >= start) graphics.enableModifiers(SGR.BOLD).putString(nameAt, 0, key.name).disableModifiers(SGR.BOLD)
+                drawn += (start until start + text.length) to key
+                x = start + text.length + 1
             }
             drawnCells = drawn
         }
@@ -300,18 +352,6 @@ internal class FramePanel(titles: List<String?>) : Panel() {
             }
         }
     }
-}
-
-/**
- * Splits [width] between cells: evenly if every cell's [needs] fit that way (the classic look),
- * otherwise each cell gets what it needs plus an even share of what's left.
- */
-internal fun cellWidths(width: Int, needs: List<Int>): List<Int> {
-    val n = needs.size
-    val even = List(n) { i -> width / n + if (i < width % n) 1 else 0 }
-    if (needs.indices.all { needs[it] <= even[it] } || needs.sum() > width) return even
-    val spare = width - needs.sum()
-    return needs.mapIndexed { i, need -> need + spare / n + if (i < spare % n) 1 else 0 }
 }
 
 internal val FILL = LinearLayout.createLayoutData(LinearLayout.Alignment.Fill)

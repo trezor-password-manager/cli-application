@@ -71,6 +71,27 @@ class TuiTest {
         assertTrue("Personal" in main && "Black belt" in main, main)
         assertEquals(Colors.fieldBackground, cellAt(terminal, main, "Personal").backgroundColor, "the field looks editable")
         assertEquals(Colors.fieldBackground, cellAt(terminal, main, "▼").backgroundColor)
+        // The key bar: compact keys in the menu colors, F10 at the right edge after a gap.
+        val bar = main.lines().first()
+        assertTrue(bar.trimEnd().endsWith("F10 Quit"), bar)
+        assertTrue("  F9 Setup" !in bar || bar.indexOf("F10") - bar.indexOf("F9 Setup") > 12, "a gap before F10: $bar")
+        assertEquals(Colors.menuBackground, cellAt(terminal, main, "F1").backgroundColor)
+        assertEquals(Colors.menuBackground, cellAt(terminal, main, "Help").backgroundColor, "the same background for key and label")
+        // The number of versions.
+        val header = main.lines().first { "Modified" in it }
+        assertTrue("Ver" in header, header)
+        // Settings: the check box looks like a field.
+        terminal.addInput(KeyStroke(KeyType.F9))
+        val settings = waitFor(terminal) { "Privacy" in it || "privacy" in it }
+        println(settings)
+        val box = settings.lines().indexOfFirst { "[" in it && ("rivacy" in it) }
+        if (box >= 0) {
+            val col = settings.lines()[box].indexOf("[")
+            val bg = terminal.getBufferCharacter(TerminalPosition(col, box)).backgroundColor
+            assertTrue(bg == Colors.fieldBackground || bg == Colors.focusedBackground, "check box color $bg")
+        }
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "rivacy" !in it }
 
         terminal.addInput(KeyStroke('v', false, true)) // Alt+V
         val list = waitFor(terminal) { "New vault" in it }

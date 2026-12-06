@@ -105,8 +105,8 @@ internal class Dropdown : AbstractInteractableComponent<Dropdown>() {
 
         override fun drawComponent(graphics: TextGUIGraphics, component: Dropdown) {
             val columns = graphics.size.columns
-            graphics.setBackgroundColor(Colors.fieldBackground).setForegroundColor(Colors.field)
-            if (component.isFocused) graphics.enableModifiers(SGR.BOLD)
+            if (component.isFocused) graphics.setBackgroundColor(Colors.focusedBackground).setForegroundColor(Colors.focused)
+            else graphics.setBackgroundColor(Colors.fieldBackground).setForegroundColor(Colors.field)
             graphics.fill(' ')
             graphics.putString(0, 0, TerminalTextUtils.fitString(text, (columns - 2).coerceAtLeast(0)))
             graphics.disableModifiers(SGR.BOLD)
