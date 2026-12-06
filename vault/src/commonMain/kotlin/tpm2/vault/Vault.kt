@@ -28,6 +28,8 @@ class Vault private constructor(
     private val vaultKey: ByteArray,
 ) : AutoCloseable {
     private var content = VaultContent()
+    /** The merged content as it is now (for tests and the log). */
+    internal val currentContent: VaultContent get() = content
     private var fingerprintKey: ByteArray? = null
     private val author: String? by lazy { device.deviceHint()?.id }
 
@@ -71,6 +73,7 @@ class Vault private constructor(
     /** Decrypts all versions of an entry. The device asks the user to confirm, once. */
     fun reveal(id: String): Revealed {
         val entry = stored(id)
+        vaultLog.info { "vault ${this.id.take(8)}: revealing entry ${Changes.ref(id, entry.current.title)} (${entry.versions.size} versions; confirm on the Trezor)" }
         val privateKey = unwrap(entry)
         try {
             val publicKey = entry.publicKey.hexToByteArray()
@@ -179,7 +182,9 @@ class Vault private constructor(
 
     /** Calls [decrypt] with the file's content key. The device asks the user to confirm. */
     fun <T> openFile(id: String, decrypt: (key: ByteArray) -> T): T {
-        val key = unwrap(storedFile(id).key)
+        val file = storedFile(id)
+        vaultLog.info { "vault ${this.id.take(8)}: decrypting file ${Changes.ref(id, file.name)} (confirm on the Trezor)" }
+        val key = unwrap(file.key)
         try {
             return decrypt(key)
         } finally {
@@ -288,7 +293,9 @@ class Vault private constructor(
         val name = "$CHANGES/${recordId()}$CHANGE_SUFFIX"
         storage.write(name, seal(name, delta))
         loaded += name
+        val before = content
         content = content.merge(delta)
+        vaultLog.info { "vault ${id.take(8)}: wrote $name: ${Changes(before, content)}" }
         onCommit?.invoke()
     }
 
@@ -322,16 +329,29 @@ class Vault private constructor(
     fun refresh(): Boolean {
         val before = content
         val names = recordNames()
+        val gone = loaded - names.toSet()
+        if (gone.isNotEmpty()) vaultLog.info { "vault ${id.take(8)}: ${gone.size} records gone (squashed or deleted elsewhere): ${gone.joinToString()}" }
         loaded.retainAll(names.toSet())
         for (name in names) {
             if (name in loaded || name in damagedNames) continue
             val bytes = storage.read(name) ?: continue
-            unseal(name, bytes)?.let { content = content.merge(it) }
+            val record = unseal(name, bytes)
+            if (record == null) {
+                vaultLog.warn { "vault ${id.take(8)}: skipped $name: it can't be decrypted (damaged, or not of this vault)" }
+            } else {
+                val previous = content
+                content = content.merge(record)
+                vaultLog.info { "vault ${id.take(8)}: merged $name: ${Changes(previous, content)}" }
+            }
             loaded += name
         }
         clock = maxOf(clock, content.latest())
         storage.read(HEADER)?.let { bytes ->
-            runCatching { decodeHeader(bytes) }.getOrNull()?.takeIf { it.id == id }?.let { header = header.merge(it) }
+            runCatching { decodeHeader(bytes) }.getOrNull()?.takeIf { it.id == id }?.let { other ->
+                val merged = header.merge(other)
+                if (merged != header) vaultLog.info { "vault ${id.take(8)}: header updated (${merged.slots.size} key slots, ${merged.slots.sumOf { it.knownDevices.size }} known Trezors)" }
+                header = merged
+            }
         }
         return content != before
     }
@@ -355,6 +375,11 @@ class Vault private constructor(
         for (old in replaced) {
             storage.delete(old)
             loaded -= old
+        }
+        val changes = replaced.count { it.startsWith("$CHANGES/") }
+        vaultLog.info {
+            "vault ${id.take(8)}: squashed $changes changes and ${replaced.size - changes} snapshots into $name " +
+                "(${content.entries.count { it.visible }} entries, ${content.files.count { !it.removed }} files); deleted: ${replaced.joinToString()}"
         }
         return true
     }
@@ -569,6 +594,7 @@ class Vault private constructor(
             val header = decode(VaultHeader.serializer(), root)
             val (index, key) = unlock(device, header.id, header.slots) { key -> checkValue(key, header.id) == header.check }
             val vault = Vault(storage, device, header.id, header, header.slots[index].fingerprintKey, key)
+            vaultLog.info { "vault ${header.id.take(8)}: unlocked with key slot $index (${device.deviceHint()?.let(::describe) ?: "a Trezor"})" }
             vault.refresh()
             val content = vault.content
             val named = if (content.label != null && content.labelAt >= vault.header.labelAt) {
@@ -577,6 +603,11 @@ class Vault private constructor(
                 vault.header
             }
             vault.writeHeader(named.copy(slots = learned(device, vault.header.slots, index)))
+            vaultLog.info {
+                "vault ${vault.id.take(8)}: opened: ${vault.content.entries.count { it.visible }} entries, " +
+                    "${vault.content.files.count { !it.removed }} files, ${vault.loaded.size} records" +
+                    (if (vault.damagedNames.isEmpty()) "" else ", ${vault.damagedNames.size} damaged")
+            }
             if (vault.squashDue) vault.squash()
             return vault
         }
@@ -641,6 +672,7 @@ class Vault private constructor(
          */
         private fun migrateFormatThree(storage: VaultStorage, device: DeviceCipher, root: JsonObject): Vault {
             val file = decode(FormatThreeFile.serializer(), root)
+            vaultLog.info { "vault ${file.id.take(8)}: converting from format 3 to $VERSION" }
             var content: VaultContent? = null
             val (index, key) = unlock(device, file.id, file.slots) { key ->
                 try {
@@ -690,6 +722,7 @@ class Vault private constructor(
          * fingerprint. The device asks the user to confirm once.
          */
         fun migrate(legacy: VaultStorage, device: DeviceCipher, target: (id: String) -> VaultStorage): Vault {
+            vaultLog.info { "converting a format 2 vault" }
             val (version, root) = parseHeader(legacy)
             if (version != 2) throw VaultException("Not a format 2 vault")
             val file = decode(LegacyVaultFile.serializer(), root)
@@ -749,6 +782,7 @@ class Vault private constructor(
                 val name = label.trim()
                 val header = VaultHeader(FORMAT, VERSION, id, name, now, listOf(slot), checkValue(vaultKey, id))
                 val vault = Vault(storage ?: target!!(id), device, id, header, slot.fingerprintKey, vaultKey)
+                vaultLog.info { "vault ${id.take(8)}: created (${device.deviceHint()?.let(::describe) ?: "a Trezor"})" }
                 vault.fingerprintKey = fingerprintKey
                 vault.clock = maxOf(now, content.latest())
                 vault.commit(content.copy(label = name, labelAt = now))

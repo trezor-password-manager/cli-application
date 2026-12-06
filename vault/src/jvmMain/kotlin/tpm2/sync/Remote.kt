@@ -1,6 +1,11 @@
 package tpm2.sync
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+
 import java.nio.file.Path
+
+/** The sync log: what's copied and deleted where, sign-ins, failures. Never tokens. */
+internal val syncLog = KotlinLogging.logger("tpm2.sync")
 
 /**
  * One vault's folder somewhere else: a set of blobs by name (`vault.tpm2`, `changes/<id>.tpm2c`,

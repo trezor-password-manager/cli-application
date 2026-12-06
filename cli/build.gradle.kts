@@ -12,6 +12,9 @@ dependencies {
     implementation(project(":vault"))
     implementation(libs.clikt)
     implementation(libs.lanterna)
+    implementation(libs.kotlin.logging)
+    implementation(libs.logback)
+    implementation(libs.jul.to.slf4j)
     testImplementation(kotlin("test"))
 }
 

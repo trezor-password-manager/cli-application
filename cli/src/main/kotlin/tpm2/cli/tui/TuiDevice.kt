@@ -73,6 +73,7 @@ internal class TuiDevice(private val worker: Worker) : SessionDevice, TrezorUi {
                     throw e
                 }
                 this.client = client
+                tpm2.cli.appLog.info { "Trezor connected: ${(client.features.hint()?.let { tpm2.vault.Vault.describe(it) } ?: "Trezor")} (model ${client.features.model ?: "?"}, firmware ${client.features.major_version}.${client.features.minor_version}.${client.features.patch_version})" }
                 return client
             } catch (e: TrezorNotFoundException) {
                 if (worker.isCancelled) throw TrezorCancelledException()
@@ -85,24 +86,36 @@ internal class TuiDevice(private val worker: Worker) : SessionDevice, TrezorUi {
 
     /** Ends the session; the next call reconnects (and the device may ask for the passphrase again). */
     override fun disconnect() {
-        client?.let { runCatching { it.close() } }
+        client?.let {
+            tpm2.cli.appLog.info { "Trezor session ended" }
+            runCatching { it.close() }
+        }
         client = null
     }
 
     override fun close() = disconnect()
 
-    override fun onButtonRequest(code: ButtonRequest.ButtonRequestType?) =
-        worker.status("Confirm on your Trezor…", cancellable = true) { client?.cancel() }
+    override fun onButtonRequest(code: ButtonRequest.ButtonRequestType?) {
+        tpm2.cli.appLog.debug { "Trezor asks to confirm on its screen" }
+        worker.status("Confirm on your Trezor…", cancellable = true) {
+            tpm2.cli.appLog.info { "confirmation on the Trezor cancelled from tpm2" }
+            client?.cancel()
+        }
+    }
 
-    override fun requestPin(type: PinMatrixRequest.PinMatrixRequestType?): String =
-        worker.ask { PinDialog(type).showDialog(worker.gui) } ?: throw TrezorCancelledException()
+    override fun requestPin(type: PinMatrixRequest.PinMatrixRequestType?): String {
+        tpm2.cli.appLog.info { "Trezor asks for the PIN" }
+        return worker.ask { PinDialog(type).showDialog(worker.gui) } ?: throw TrezorCancelledException()
+    }
 
-    override fun requestPassphrase(): String? =
-        when (val answer = worker.ask { PassphraseDialog().showDialog(worker.gui) }) {
+    override fun requestPassphrase(): String? {
+        tpm2.cli.appLog.info { "Trezor asks for the passphrase" }
+        return when (val answer = worker.ask { PassphraseDialog().showDialog(worker.gui) }) {
             is PassphraseDialog.Answer.Typed -> answer.passphrase
             PassphraseDialog.Answer.OnDevice -> null
             null -> throw TrezorCancelledException()
         }
+    }
 
     private companion object {
         const val CONNECT_TIMEOUT_MS = 120_000L

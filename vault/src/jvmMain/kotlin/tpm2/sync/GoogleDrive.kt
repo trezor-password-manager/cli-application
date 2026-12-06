@@ -53,7 +53,7 @@ class GoogleAuth(
      * local port, which completes [SignIn.await]; if the browser runs on another computer, that page
      * doesn't load, and the address it shows can be given to [SignIn.complete] instead.
      */
-    fun startSignIn(): SignIn = SignIn()
+    fun startSignIn(): SignIn = SignIn().also { syncLog.info { "Google: signing in (waiting on ${it.redirectAddress})" } }
 
     /** Signs in, waiting up to [timeout]: [openBrowser] gets the address to open. */
     fun signIn(openBrowser: (String) -> Unit, timeout: Duration = Duration.ofMinutes(5)) {
@@ -70,6 +70,7 @@ class GoogleAuth(
         private val answer = CompletableFuture<Map<String, String>>()
         private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
         private val redirect: String
+        internal val redirectAddress: String get() = redirect
 
         init {
             server.createContext("/") { exchange ->
@@ -110,11 +111,13 @@ class GoogleAuth(
             if (query["state"] != state || (query["code"] == null && query["error"] == null)) {
                 throw SyncException("That's not the address the browser ended on after signing in (it starts with $redirect)")
             }
+            syncLog.info { "Google: the sign-in address was pasted" }
             answer.complete(query)
         }
 
         /** Stops waiting: [await] fails. */
         fun cancel() {
+            syncLog.info { "Google: signing in cancelled" }
             answer.completeExceptionally(SyncCancelledException())
         }
 
@@ -136,6 +139,7 @@ class GoogleAuth(
                     "code_verifier" to verifier,
                 ),
             )
+            syncLog.info { "Google: signed in" }
         }
 
         override fun close() = server.stop(0)
@@ -146,11 +150,13 @@ class GoogleAuth(
         val current = load() ?: throw SignInRequiredException("Not signed in to Google Drive")
         if (!forceRefresh && current.accessToken != null && current.expires > System.currentTimeMillis() + 60_000) return current.accessToken
         val refresh = current.refreshToken ?: throw SignInRequiredException("Sign in to Google Drive again")
+        syncLog.debug { "Google: refreshing the access token" }
         save(tokenRequest("grant_type" to "refresh_token", "refresh_token" to refresh), refresh)
         return load()!!.accessToken!!
     }
 
     fun signOut() {
+        syncLog.info { "Google: signed out" }
         tokens = null
         tokenFile.deleteIfExists()
     }
@@ -165,6 +171,7 @@ class GoogleAuth(
         val body = runCatching { Json.parseToJsonElement(response.body()).jsonObject }.getOrNull()
         if (response.statusCode() != 200 || body == null) {
             val error = body?.get("error")?.jsonPrimitive?.contentOrNull
+            syncLog.warn { "Google sign-in request failed: ${response.statusCode()} ${error ?: ""}" }
             if (error == "invalid_grant") throw SignInRequiredException("Google ended the sign-in; sign in to Google Drive again")
             throw SyncException("Google sign-in failed (${response.statusCode()}${error?.let { ": $it" } ?: ""})")
         }
@@ -390,6 +397,7 @@ class GoogleDriveProvider(
                 http.send(request, handler)
             } catch (e: java.io.IOException) {
                 if (++attempt > RETRIES) throw SyncException("Can't reach Google Drive: ${e.message ?: e.javaClass.simpleName}", e)
+                syncLog.info { "Google Drive unreachable (${e.message ?: e.javaClass.simpleName}); retry $attempt of $RETRIES" }
                 Thread.sleep(500L shl attempt)
                 continue
             }
@@ -402,6 +410,7 @@ class GoogleDriveProvider(
                 }
                 (status == 429 || status == 403 && isRateLimit(response) || status >= 500) && attempt < RETRIES -> {
                     attempt++
+                    syncLog.info { "Google Drive answered $status; retry $attempt of $RETRIES" }
                     Thread.sleep(500L shl attempt)
                 }
                 status == 401 -> throw SignInRequiredException("Google Drive refused the sign-in; sign in again")

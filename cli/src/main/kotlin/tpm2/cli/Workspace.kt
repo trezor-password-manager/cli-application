@@ -17,6 +17,9 @@ import kotlin.io.path.isDirectory
  * nothing is saved (so the file stays as it is to be fixed).
  */
 class Workspace(private val file: AppConfigFile = AppConfigFile()) {
+    /** Where the configuration (this computer's settings) is kept. */
+    val configPath: java.nio.file.Path get() = file.path
+
     var config: AppConfig
         private set
 

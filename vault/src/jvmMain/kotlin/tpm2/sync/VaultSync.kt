@@ -44,10 +44,16 @@ data class SyncResult(
 class VaultSync(private val folder: VaultFolder, private val targetId: String, private val remote: RemoteStore) {
     private val baseFile: Path = folder.path.resolve(SYNC_DIR).resolve("$targetId.json")
 
+    private val tag = "sync ${folder.id.take(8)} ⇄ $targetId"
+
     fun run(): SyncResult {
+        val started = System.currentTimeMillis()
         val remoteAll = remote.list()
         var base = loadBase()
-        if (Vault.HEADER !in remoteAll && base.isNotEmpty()) base = emptySet() // emptied or replaced there: start over
+        if (Vault.HEADER !in remoteAll && base.isNotEmpty()) {
+            syncLog.warn { "$tag: the vault is gone there (emptied or replaced): copying everything again" }
+            base = emptySet() // emptied or replaced there: start over
+        }
         syncHeader(Vault.HEADER in remoteAll)
 
         val local = localNames()
@@ -65,23 +71,29 @@ class VaultSync(private val folder: VaultFolder, private val targetId: String, p
                 tmp.deleteIfExists()
             }
             result += SyncResult(downloaded = 1)
+            syncLog.info { "$tag: downloaded $name" }
         }
         val toUpload = (local - there - base).sorted()
         for (name in toUpload) {
             remote.upload(name, folder.path.resolve(name))
             result += SyncResult(uploaded = 1)
+            syncLog.info { "$tag: uploaded $name" }
         }
         // Gone there since the last sync: delete here, and the other way round.
         for (name in (local intersect base) - there) {
             folder.path.resolve(name).deleteIfExists()
             result += SyncResult(deletedHere = 1)
+            syncLog.info { "$tag: deleted here $name (deleted there since the last sync: squashed or removed)" }
         }
         val deleteThere = (there intersect base) - local
         for (name in deleteThere) {
             remote.delete(name)
             result += SyncResult(deletedThere = 1)
+            syncLog.info { "$tag: deleted there $name (deleted here since the last sync: squashed or removed)" }
         }
         saveBase(localNames() intersect (there + toUpload - deleteThere))
+        val took = System.currentTimeMillis() - started
+        if (result.nothing) syncLog.debug { "$tag: up to date ($took ms)" } else syncLog.info { "$tag: $result ($took ms)" }
         return result
     }
 
@@ -90,6 +102,7 @@ class VaultSync(private val folder: VaultFolder, private val targetId: String, p
         val localFile = folder.path.resolve(Vault.HEADER)
         if (!localFile.exists()) { // a copy of the vault starts here
             if (!remoteHas) throw SyncException("The vault isn't there")
+            syncLog.info { "$tag: copying the vault from there (new here)" }
             val tmp = tmpFor(localFile)
             try {
                 remote.download(Vault.HEADER, tmp)
@@ -101,6 +114,7 @@ class VaultSync(private val folder: VaultFolder, private val targetId: String, p
         }
         val local = localFile.readBytes()
         if (!remoteHas) {
+            syncLog.info { "$tag: copying the vault there (new there)" }
             remote.upload(Vault.HEADER, localFile)
             return
         }
@@ -110,8 +124,12 @@ class VaultSync(private val folder: VaultFolder, private val targetId: String, p
             val theirs = tmp.readBytes()
             val merged = Vault.mergeHeaders(local, theirs)
                 ?: throw SyncException("The synced folder holds a different vault (or one this version can't read)")
-            if (!merged.contentEquals(local)) writeAtomically(localFile, merged)
+            if (!merged.contentEquals(local)) {
+                writeAtomically(localFile, merged)
+                syncLog.info { "$tag: header merged from there" }
+            }
             if (!merged.contentEquals(theirs)) {
+                syncLog.info { "$tag: header merged there" }
                 tmp.writeBytes(merged)
                 remote.upload(Vault.HEADER, tmp)
             }

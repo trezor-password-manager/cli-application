@@ -591,6 +591,9 @@ internal data class SettingsResult(
     val removedTargets: List<SyncTarget> = emptyList(),
 )
 
+/** Where things are kept, shown in the settings so they can be found (and copied). */
+internal data class SettingsPaths(val config: java.nio.file.Path, val log: java.nio.file.Path, val vaults: java.nio.file.Path?)
+
 /** What the Sync tab works with; the defaults are the real thing, tests replace them. */
 internal class SyncSetup(
     /** The open vault, if any: the one to sync or not. */
@@ -620,6 +623,7 @@ internal class SettingsDialog(
     vaultLabel: String?,
     devices: List<DeviceHint>,
     private val sync: SyncSetup = SyncSetup(null, emptyList()),
+    private val paths: SettingsPaths? = null,
 ) : ResultDialog<SettingsResult>("Settings") {
     override val confirmDiscard = true
 
@@ -661,7 +665,7 @@ internal class SettingsDialog(
 
         val general = Panel(LinearLayout(Direction.VERTICAL)).apply {
             if (label != null) {
-                addComponent(heading("Vault"))
+                addComponent(scopeHeading("Vault", "kept in the vault: the same on every computer"))
                 addComponent(Form().apply {
                     row("Name", Colors.title, label)
                     note(hint("Shown in the vault list; not secret."))
@@ -670,12 +674,22 @@ internal class SettingsDialog(
                 }, FILL)
                 addComponent(EmptySpace())
             }
-            addComponent(heading("Privacy"))
+            addComponent(scopeHeading("Privacy", "this computer"))
             addComponent(privacy)
             addComponent(hint("On: passwords are masked, typed twice and shown only on request.\nOff: typed once and shown right away."))
+            if (paths != null) {
+                addComponent(EmptySpace())
+                addComponent(scopeHeading("Files", "this computer"))
+                addComponent(Form().apply {
+                    paths.vaults?.let { row("Vaults", null, pathField(it)) }
+                    row("Settings", null, pathField(paths.config))
+                    row("Log", null, pathField(paths.log))
+                    note(hint("What tpm2 did: opening, changes, merges, syncs, reveals; never secrets.\nMore detail: start with TPM2_LOG=debug."))
+                }, FILL)
+            }
         }
         val generatorPage = Panel(LinearLayout(Direction.VERTICAL)).apply {
-            addComponent(heading("Password generator"))
+            addComponent(scopeHeading("Password generator", "this computer"))
             addComponent(Panel(LinearLayout(Direction.HORIZONTAL)).apply {
                 addComponent(Label("Length"))
                 addComponent(length)
@@ -685,7 +699,7 @@ internal class SettingsDialog(
         }
         syncTable.setSelectAction { toggleVault() }
         val syncPage = Panel(LinearLayout(Direction.VERTICAL)).apply {
-            addComponent(heading("Where vaults are synced"))
+            addComponent(scopeHeading("Where vaults are synced", "this computer; each vault chooses its places"))
             addComponent(syncTable, FILL)
             addComponent(syncHint)
             addComponent(hint(
@@ -743,6 +757,15 @@ internal class SettingsDialog(
     }
 
     override fun formParts(): List<Component> = listOf(component) + pageList
+
+    /** A section's heading, with what it applies to: the vault (everywhere) or this computer. */
+    private fun scopeHeading(title: String, scope: String) = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
+        addComponent(heading(title))
+        addComponent(hint("($scope)"))
+    }
+
+    /** A path as a read-only field: it can be selected (drag, or Ctrl+A) and copied (Ctrl+C). */
+    private fun pathField(path: java.nio.file.Path) = EditField(TerminalSize(30, 1), path.toString()).apply { isReadOnly = true }
 
     override fun otherChanges(): Boolean = targets != sync.targets
 
@@ -1060,7 +1083,11 @@ internal class OperationCancelledException : Exception("Cancelled")
 
 /** Shows [e] in a dialog; not when the user cancelled (they know). */
 internal fun showError(gui: WindowBasedTextGUI, e: Throwable) {
-    if (e is tpm2.trezor.TrezorCancelledException || e is OperationCancelledException) return
+    if (e is tpm2.trezor.TrezorCancelledException || e is OperationCancelledException) {
+        tpm2.cli.appLog.info { "cancelled by the user" }
+        return
+    }
+    tpm2.cli.appLog.warn(e) { "error shown: ${e.message ?: e.javaClass.simpleName}" }
     val text = when (e) {
         is tpm2.trezor.TrezorException, is tpm2.vault.VaultException, is IllegalArgumentException ->
             e.message ?: e.toString()

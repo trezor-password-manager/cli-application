@@ -10,12 +10,14 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(libs.wire.runtime)
+            implementation(libs.kotlin.logging)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
         }
         jvmMain.dependencies {
             implementation(libs.java.does.usb)
+            implementation(libs.slf4j.api)
         }
     }
 }

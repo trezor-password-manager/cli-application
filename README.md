@@ -249,6 +249,35 @@ with the vault opened last there. Nothing in it is secret:
 Earlier versions kept the settings in `settings.json` in the data folder. They're taken over the
 first time, and the old file can be deleted.
 
+Settings → *General* shows which settings belong to the vault (its name, kept in the vault and the
+same on every computer) and which to this computer (the rest, in `config.json`), and where the
+vaults, the settings and the log are.
+
+### Log
+
+tpm2 writes what it does to `logs/tpm2.log` in the config folder (only you can read the folder),
+rolled over at 5 MB, keeping the last five. Never on the terminal, never secrets (passwords,
+notes, keys, PINs, passphrases, sign-in tokens):
+
+- starts and ends, the Trezor connecting, PIN and passphrase requests (not what was typed),
+  confirmations cancelled;
+- vaults unlocked, opened, created, converted and locked;
+- every change written, and every record merged from elsewhere, with what it brought: entries added,
+  new versions, versions and entries marked removed, files added or removed, a rename. Squashes
+  (which records went into which snapshot, and which were deleted);
+- syncs: each file downloaded, uploaded, or deleted on one side because it was deleted on the other,
+  header merges, retries, sign-ins and failures;
+- reveals and copies of a password, files decrypted, imports, settings saved, errors shown.
+
+Entries and files are named by the start of their ID. Titles, file names and paths, encrypted in the
+vault, are only written at the debug level: `TPM2_LOG=debug tpm2` (also `trace`, `warn`, `error`).
+
+```
+2026-12-06 14:02:11.481 INFO  [tpm2-sync] tpm2.sync - sync 3f9a1c22 ⇄ gdrive: downloaded changes/0194f2a1c3b0-8e1f….tpm2c
+2026-12-06 14:02:11.503 INFO  [main] tpm2.vault - vault 3f9a1c22: merged changes/0194f2a1c3b0-8e1f….tpm2c: entry changed 7c41d0e2: +1 version [a90b33f1]
+2026-12-06 14:05:40.118 INFO  [main] tpm2.vault - vault 3f9a1c22: squashed 32 changes and 1 snapshots into snapshots/0194f2b9….tpm2s (120 entries, 3 files); deleted: …
+```
+
 ### Encrypted files
 
 Besides passwords, the vault keeps encrypted files (documents, scans, keys…). Each file gets its own

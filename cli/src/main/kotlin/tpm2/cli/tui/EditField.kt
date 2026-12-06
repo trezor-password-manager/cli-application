@@ -60,7 +60,7 @@ internal open class EditField(
             when (key.character.lowercaseChar()) {
                 'a' -> selectAll()
                 'c' -> copy()
-                'x' -> if (copy()) replaceSelection("")
+                'x' -> if (copy() && !isReadOnly) replaceSelection("")
                 'v' -> paste()
             }
             return Interactable.Result.HANDLED // other Ctrl+letters type nothing

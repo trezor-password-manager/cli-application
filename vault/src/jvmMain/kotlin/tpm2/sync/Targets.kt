@@ -47,6 +47,7 @@ object SyncTargets {
      */
     fun settleGoogleTarget(signedIn: SyncTarget, account: String?, existing: List<SyncTarget>, configDir: Path = AppDirs.config()): SyncTarget {
         val same = existing.firstOrNull { it.type == SyncTarget.GOOGLE_DRIVE && it.id != signedIn.id && account != null && it.account == account }
+        if (same != null) syncLog.info { "signed in to ${same.id} again (the same Google account as before)" }
         if (same == null) return signedIn.copy(name = "Google Drive" + (account?.let { " ($it)" } ?: ""), account = account)
         val from = tokenFile(signedIn, configDir)
         if (from.exists()) Files.move(from, tokenFile(same, configDir), StandardCopyOption.REPLACE_EXISTING)
@@ -71,6 +72,7 @@ fun cloneVaults(folder: AppFolder, targetId: String, provider: SyncProvider, onC
     val remote = provider.vaults()
     for (vaultId in remote - local) {
         val vault = folder.vault(vaultId)
+        syncLog.info { "copying vault ${vaultId.take(8)} from $targetId" }
         onCopied(vault, VaultSync(vault, targetId, provider.store(vaultId)).run())
     }
     return remote
@@ -87,6 +89,8 @@ fun syncVault(folder: VaultFolder, targets: List<SyncTarget>, provider: (SyncTar
         try {
             TargetResult(target, VaultSync(folder, target.id, provider(target).store(folder.id)).run(), null)
         } catch (e: Exception) {
+            if (e is SignInRequiredException) syncLog.warn { "sync ${folder.id.take(8)} ⇄ ${target.id}: ${e.message}" }
+            else syncLog.warn(e) { "sync ${folder.id.take(8)} ⇄ ${target.id} failed: ${e.message}" }
             TargetResult(target, null, e)
         }
     }

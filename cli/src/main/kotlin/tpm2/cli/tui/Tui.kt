@@ -1,5 +1,6 @@
 package tpm2.cli.tui
 
+import tpm2.cli.appLog
 import kotlin.io.path.deleteIfExists
 import tpm2.vault.SyncTarget
 import tpm2.sync.cloneVaults
@@ -274,8 +275,10 @@ private class TuiApp(
     private fun editSettings() {
         val vault = vault
         val setup = SyncSetup(vault?.id, workspace.config.sync, chooseFolder = { FolderChooserDialog("Folder to sync to", folder.path).showDialog(it) })
-        val result = SettingsDialog(settings, vault?.label, vault?.devices.orEmpty(), setup).showDialog(gui) ?: return
+        val paths = SettingsPaths(workspace.configPath, tpm2.cli.AppLog.file, folder.path)
+        val result = SettingsDialog(settings, vault?.label, vault?.devices.orEmpty(), setup, paths).showDialog(gui) ?: return
         if (attempt { workspace.saveSettings(result.settings) } == null) return
+        if (result.settings != settings) appLog.info { "settings saved: privacy mode ${if (result.settings.privacyMode) "on" else "off"}, generator ${result.settings.generator}" }
         settings = result.settings
         if (vault != null && result.vaultLabel != null && result.vaultLabel != vault.label) {
             attempt { vault.rename(result.vaultLabel) } ?: return
@@ -283,6 +286,11 @@ private class TuiApp(
         }
         result.sync?.let { targets ->
             if (attempt { workspace.saveSyncTargets(targets) } == null) return
+            appLog.info {
+                "sync places saved: " + targets.joinToString { t -> "${t.id} (${t.type}, ${t.vaults.size} vaults)" }.ifEmpty { "none" } +
+                    (if (result.addedTargets.isEmpty()) "" else "; added ${result.addedTargets.joinToString()}") +
+                    (if (result.removedTargets.isEmpty()) "" else "; removed ${result.removedTargets.joinToString { it.id }}")
+            }
             result.removedTargets.forEach { runCatching { SyncTargets.tokenFile(it).deleteIfExists() } }
             // Sync where the open vault is synced now.
             val target = vaultFolder
@@ -306,7 +314,7 @@ private class TuiApp(
             if (!confirm(gui, "Vaults found", text)) continue
             val copied = attempt {
                 worker.run("Copying vaults from ${place.title}…") {
-                    cloneVaults(folder, place.id, SyncTargets.provider(place))
+                    cloneVaults(folder, place.id, SyncTargets.provider(place)).also { appLog.info { "copied vaults from ${place.id}: ${it.size} there" } }
                 }
             } ?: continue
             // They're synced with this place from now on.
@@ -436,6 +444,7 @@ private class TuiApp(
     /** Closes the open vault, wiping its keys. */
     private fun lock() {
         stopSync()
+        vault?.let { appLog.info { "vault ${it.id.take(8)} locked (its keys wiped from memory)" } }
         vault?.close()
         vault = null
         vaultFolder = null
@@ -666,7 +675,14 @@ private class TuiApp(
         val doing = if (copy) "Copying the password of “${entry.title}”…" else "Revealing “${entry.title}”…"
         val revealed = attempt { worker.run(doing) { vault.reveal(entry.id) } } ?: return
         revealed.use {
-            if (copy) message(clipboard.copySecret(it.latest.secret.password)) else RevealDialog(it, clipboard, settings).showDialog(gui)
+            if (copy) {
+                val status = clipboard.copySecret(it.latest.secret.password)
+                appLog.info { "entry ${entry.id.take(8)}: password copied to the clipboard ($status)" }
+                message(status)
+            } else {
+                appLog.info { "entry ${entry.id.take(8)}: shown (${it.versions.size} versions)" }
+                RevealDialog(it, clipboard, settings).showDialog(gui)
+            }
         }
     }
 
@@ -721,7 +737,8 @@ private class TuiApp(
             return
         }
         val plan = attempt { worker.run("Comparing ${result.entries.size} entries with the vault…") { vault.planImport(result.entries) } } ?: return
-        if (ImportPlanDialog(plan, result.skipped).showDialog(gui) != true) return
+        appLog.info { "import from a Bitwarden export: ${result.entries.size} entries read, ${result.skipped.size} skipped; plan: ${plan.added} new, ${plan.updated} updated, ${plan.unchanged} unchanged" }
+        if (ImportPlanDialog(plan, result.skipped).showDialog(gui) != true) return appLog.info { "import cancelled" }
         if (plan.added + plan.updated > 0) {
             val total = plan.items.size
             attempt {
@@ -730,9 +747,10 @@ private class TuiApp(
             search.text = ""
             refresh()
         }
+        appLog.info { "imported: ${plan.added} new, ${plan.updated} updated" }
         message("Imported: ${plan.added} new, ${plan.updated} updated, ${plan.unchanged} unchanged")
         if (confirm(gui, "Delete the export?", "The export holds all your passwords unencrypted.\nDelete it now?\n\n$file")) {
-            attempt { java.nio.file.Files.delete(file) }
+            attempt { java.nio.file.Files.delete(file) }?.also { appLog.info { "the Bitwarden export was deleted" } }
         }
     }
 
@@ -770,6 +788,8 @@ private class TuiApp(
         attempt {
             worker.run("Decrypting “${file.name}”…") { vault.exportFile(vaultFolder!!, file.id, target, progress(file.size)) }
         } ?: return
+        appLog.info { "file ${file.id.take(8)} decrypted to a file (${file.size} B)" }
+        appLog.debug { "file ${file.id.take(8)} decrypted to $target" }
         message("Saved to ${shortPath(target, 50)}")
     }
 

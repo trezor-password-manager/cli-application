@@ -1,0 +1,25 @@
+<!--
+  tpm2's log: logs/tpm2.log in the config folder (see AppLog), rolled over at 5 MB, the last 5 kept.
+  Never on the console: the full-screen interface owns the terminal. The level comes from
+  TPM2_LOG (error, warn, info, debug, trace); default info.
+-->
+<configuration>
+  <statusListener class="ch.qos.logback.core.status.NopStatusListener"/>
+  <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+    <file>${tpm2.log.dir}/tpm2.log</file>
+    <rollingPolicy class="ch.qos.logback.core.rolling.FixedWindowRollingPolicy">
+      <fileNamePattern>${tpm2.log.dir}/tpm2.%i.log</fileNamePattern>
+      <minIndex>1</minIndex>
+      <maxIndex>5</maxIndex>
+    </rollingPolicy>
+    <triggeringPolicy class="ch.qos.logback.core.rolling.SizeBasedTriggeringPolicy">
+      <maxFileSize>5MB</maxFileSize>
+    </triggeringPolicy>
+    <encoder>
+      <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger - %msg%n</pattern>
+    </encoder>
+  </appender>
+  <root level="${tpm2.log.level:-INFO}">
+    <appender-ref ref="FILE"/>
+  </root>
+</configuration>

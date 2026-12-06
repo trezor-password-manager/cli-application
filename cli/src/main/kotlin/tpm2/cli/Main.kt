@@ -421,17 +421,27 @@ private fun String.oneLine() = lineSequence().joinToString(" ").let { if (it.len
 private val usbLogger = Logger.getLogger("net.codecrete.usb").apply { level = Level.WARNING }
 
 fun main(args: Array<String>) {
+    AppLog.init()
     val command = Tpm2().subcommands(
         TuiCommand(), DeviceCommand(), InitCommand(), VaultsCommand(), LabelCommand(), ListCommand(), ShowCommand(), AddCommand(), EditCommand(), RemoveCommand(),
         ImportCommand(),
         SyncCommand().subcommands(SyncAddCommand(), SyncListCommand(), SyncRemoveCommand(), SyncCloneCommand()),
     )
+    // The command only, not its arguments (one may be a title or a search).
+    val name = args.firstOrNull { it in command.registeredSubcommandNames() } ?: "tui"
+    appLog.info {
+        "tpm2 started: $name; Java ${System.getProperty("java.version")}, ${System.getProperty("os.name")} ${System.getProperty("os.version")}; " +
+            "config ${AppDirs.config()}"
+    }
+    Runtime.getRuntime().addShutdownHook(Thread { appLog.info { "tpm2 ended: $name" } })
     try {
         command.main(args)
     } catch (e: TrezorException) {
+        appLog.warn(e) { "$name failed: ${e.message}" }
         System.err.println("Trezor: ${e.message}")
         exitProcess(1)
     } catch (e: VaultException) {
+        appLog.warn(e) { "$name failed: ${e.message}" }
         System.err.println("Vault: ${e.message}")
         exitProcess(1)
     }
