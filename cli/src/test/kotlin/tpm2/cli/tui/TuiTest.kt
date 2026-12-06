@@ -4,6 +4,8 @@ import com.googlecode.lanterna.TerminalPosition
 import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
+import com.googlecode.lanterna.input.MouseAction
+import com.googlecode.lanterna.input.MouseActionType
 import com.googlecode.lanterna.screen.TerminalScreen
 import com.googlecode.lanterna.terminal.virtual.DefaultVirtualTerminal
 import tpm2.cli.Target
@@ -149,6 +151,63 @@ class TuiTest {
         val screen = waitFor(terminal) { "Bank" in it && "⇅" in it }
         println(screen)
         assertTrue("GitHub" in screen && "Bank" in screen, screen)
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
+    fun worksWithTheMouse() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val folder = AppFolder(dir.resolve("data"))
+        val id = folder.createVault(trezor, "Mouse").use {
+            it.add("Alpha", "a", "", Secret("pw-a"))
+            it.add("Beta", "b", "", Secret("pw-b"))
+            it.id
+        }
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
+        val terminal = DefaultVirtualTerminal(TerminalSize(100, 24))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
+        fun click(screen: String, text: String, offset: Int = 0) {
+            val lines = screen.lines()
+            val row = lines.indexOfFirst { text in it }
+            assertTrue(row >= 0, "“$text” on screen:\n$screen")
+            val position = TerminalPosition(lines[row].indexOf(text) + offset, row)
+            terminal.addInput(MouseAction(MouseActionType.CLICK_DOWN, 1, position))
+            terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 1, position))
+        }
+        val main = waitFor(terminal) { "Alpha" in it && "Beta" in it }
+
+        // A click selects the row: its details show; nothing is revealed.
+        fun details(screen: String) = screen.lines().dropWhile { "Entry" !in it }.drop(1).joinToString("\n")
+        val first = if (main.indexOf("Alpha") < main.indexOf("Beta")) "Alpha" else "Beta"
+        val other = if (first == "Alpha") "Beta" else "Alpha"
+        assertTrue(first in details(main) && other !in details(main), "the first row is selected at start:\n$main")
+        click(main, "$other ")
+        val selected = waitFor(terminal) { other in details(it) }
+        println(selected)
+        assertTrue(other in details(selected) && first !in details(selected), selected)
+        assertTrue("pw-" !in selected, "a click doesn't reveal")
+
+        // A click on the key bar runs the key.
+        click(selected, "F1 Help", 3)
+        val help = waitFor(terminal) { "Alt+V" in it }
+        assertTrue("Alt+V" in help, help)
+        // A click outside the dialog does nothing; F10 then closes the dialog, not the app.
+        click(help, "Alt+V")
+        terminal.addInput(MouseAction(MouseActionType.CLICK_DOWN, 1, TerminalPosition(1, 22)))
+        terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 1, TerminalPosition(1, 22)))
+        terminal.addInput(KeyStroke(KeyType.F10))
+        waitFor(terminal) { "Alt+V" !in it }
+        Thread.sleep(300)
+        assertTrue(ui.isAlive, "the app is still running")
+
+        // A click on the vault field opens its list.
+        val back = waitFor(terminal) { "Alt+V" !in it }
+        click(back, "Vault:", 8)
+        val list = waitFor(terminal) { "New vault" in it }
+        assertTrue("● Mouse" in list, list)
+        terminal.addInput(KeyStroke(KeyType.Escape))
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
     }

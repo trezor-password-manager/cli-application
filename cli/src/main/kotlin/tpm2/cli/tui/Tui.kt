@@ -12,7 +12,9 @@ import com.googlecode.lanterna.gui2.table.TableModel
 import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
 import com.googlecode.lanterna.screen.Screen
+import com.googlecode.lanterna.screen.TerminalScreen
 import com.googlecode.lanterna.terminal.DefaultTerminalFactory
+import com.googlecode.lanterna.terminal.MouseCaptureMode
 import com.googlecode.lanterna.terminal.ansi.UnixLikeTerminal
 import tpm2.cli.NEWEST_FIRST
 import tpm2.cli.SyncService
@@ -49,18 +51,24 @@ internal interface SessionDevice : DeviceCipher, AutoCloseable {
 /** Runs the full-screen interface until the user quits, starting with [target]'s folder and vault. */
 fun runTui(target: Target) = runTui(target, ::TuiDevice)
 
-internal fun runTui(target: Target, newDevice: (Worker) -> SessionDevice) = runTui(
-    DefaultTerminalFactory()
+internal fun runTui(target: Target, newDevice: (Worker) -> SessionDevice) {
+    val terminal = DefaultTerminalFactory()
         .setUnixTerminalCtrlCBehaviour(UnixLikeTerminal.CtrlCBehaviour.TRAP)
         .setTerminalEmulatorTitle("tpm2")
-        .createScreen(),
-    target, newDevice,
-)
+        .setMouseCaptureMode(MouseCaptureMode.CLICK_RELEASE)
+        .createTerminal()
+    val sgr = enableSgrMouse(terminal)
+    try {
+        runTui(TerminalScreen(terminal), target, newDevice)
+    } finally {
+        if (sgr) disableSgrMouse()
+    }
+}
 
 internal fun runTui(screen: Screen, target: Target, newDevice: (Worker) -> SessionDevice) {
     screen.startScreen()
     try {
-        val gui = MultiWindowTextGUI(screen, TextColor.ANSI.DEFAULT)
+        val gui = TuiGui(screen, TextColor.ANSI.DEFAULT)
         gui.theme = SimpleTheme.makeTheme(
             true,
             TextColor.ANSI.DEFAULT, TextColor.ANSI.DEFAULT, // base: the terminal's own colors
@@ -111,10 +119,7 @@ private class TuiApp(
     private val count = Label("")
     private var shown: List<Entry> = emptyList()
     private var shownFiles: List<FileEntry> = emptyList()
-    private val table = object : Table<String>("") {
-        override fun handleKeyStroke(keyStroke: KeyStroke): Interactable.Result =
-            super.handleKeyStroke(keyStroke).also { showDetails() }
-    }
+    private val table = ClickableTable("") { showDetails() }
 
     private val detailTitle = Label("").setForegroundColor(Colors.title).addStyle(SGR.BOLD)
     private val detailUsername = Label("").setForegroundColor(Colors.username)
@@ -141,7 +146,7 @@ private class TuiApp(
         Key(KeyType.F7, "New") { add() },
         Key(KeyType.F8, "Delete") { delete() },
         Key(KeyType.F9, "Setup") { editSettings() },
-        Key(KeyType.F10, "Quit") { window.close() },
+        Key(KeyType.F10, "Quit") { quit() },
     )
     private val fileKeys = listOf(
         Key(KeyType.F1, "Help") { showHelp(gui, files = mode == Mode.FILES) },
@@ -151,7 +156,7 @@ private class TuiApp(
         Key(KeyType.F7, "Add") { addFile() },
         Key(KeyType.F8, "Delete") { deleteFile() },
         Key(KeyType.F9, "Setup") { editSettings() },
-        Key(KeyType.F10, "Quit") { window.close() },
+        Key(KeyType.F10, "Quit") { quit() },
     )
     private val keyBar = KeyBar(passwordKeys, hidden = { gui.windows.size > 1 }) // a dialog shows its own keys
 
@@ -231,8 +236,8 @@ private class TuiApp(
             .section(table, grow = true)
             .section(detailsHolder)
         window.component = Panel(LinearLayout(Direction.VERTICAL).setSpacing(0)).apply {
+            addComponent(keyBar, FILL) // at the top, like a menu bar
             addComponent(frame, FILL_GROW)
-            addComponent(keyBar, FILL)
         }
         window.setHints(listOf(Window.Hint.FULL_SCREEN, Window.Hint.NO_DECORATIONS))
         window.addWindowListener(object : WindowListenerAdapter() {
@@ -255,6 +260,12 @@ private class TuiApp(
         openFolder(folder, selector, startup = true)
         refresh()
         gui.waitForWindowToClose(window)
+    }
+
+    /** Closes the main window, ending the app; not while a dialog or list is open over it. */
+    private fun quit() {
+        if (gui.windows.size > 1) return
+        window.close()
     }
 
     override fun close() {
@@ -459,7 +470,7 @@ private class TuiApp(
             key.isAltDown && key.character?.lowercaseChar() == 'v' -> openChooser(vaultBox)
             tableFocused && key.keyType == KeyType.Insert -> if (mode == Mode.PASSWORDS) add() else addFile()
             tableFocused && key.keyType == KeyType.Delete -> if (mode == Mode.PASSWORDS) delete() else deleteFile()
-            key.isCtrlDown && key.character?.lowercaseChar() in setOf('q', 'c') -> window.close()
+            key.isCtrlDown && key.character?.lowercaseChar() in setOf('q', 'c') -> quit()
             key.keyType == KeyType.Escape -> {
                 if (search.text.isNotEmpty()) search.text = ""
                 table.takeFocus()

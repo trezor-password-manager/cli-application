@@ -23,10 +23,7 @@ internal class FolderChooserDialog(title: String, start: Path) : ResultDialog<Pa
     private var shown: List<Path?> = emptyList() // null is ".."
     private val path = TextBox(TerminalSize(40, 1))
     private val error = ErrorLabel()
-    private val table = object : Table<String>("Modified", "Size", "Name") {
-        override fun handleKeyStroke(keyStroke: KeyStroke): Interactable.Result =
-            super.handleKeyStroke(keyStroke).also { showHighlighted() }
-    }.apply {
+    private val table = ClickableTable("Modified", "Size", "Name") { showHighlighted() }.apply {
         setVisibleRows(VISIBLE_ROWS)
         // A fixed size, so the dialog doesn't depend on the first folder shown.
         preferredSize = TerminalSize(TIME_WIDTH + SIZE_WIDTH + NAME_WIDTH + 2, VISIBLE_ROWS + 1)

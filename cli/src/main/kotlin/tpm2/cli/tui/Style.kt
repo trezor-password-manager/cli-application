@@ -7,6 +7,9 @@ import com.googlecode.lanterna.TextColor
 import com.googlecode.lanterna.gui2.*
 import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
+import com.googlecode.lanterna.input.MouseAction
+import com.googlecode.lanterna.input.MouseActionType
+import com.googlecode.lanterna.gui2.table.Table
 
 /** One color per kind of field, used the same way in the list, the details panel and every dialog. */
 internal object Colors {
@@ -74,8 +77,22 @@ internal class KeyBar(keys: List<Key> = emptyList(), private val hidden: () -> B
 
     private var drawnHidden = false
 
-    /** Runs the action bound to [key]; returns false if no key in the bar matches. */
+    /** Where each key was drawn last, by column. */
+    private var drawnCells: List<Pair<IntRange, Key>> = emptyList()
+
+    /**
+     * Runs the action bound to [key], a function key or a click on the bar; returns false if no key
+     * in the bar matches.
+     */
     fun handle(key: KeyStroke): Boolean {
+        if (key is MouseAction) {
+            if (key.actionType != MouseActionType.CLICK_DOWN || drawnHidden || !isVisible || textGUI == null) return false
+            val local = key.position.withRelative(-globalPosition.column, -globalPosition.row)
+            if (local.row != 0) return false
+            val match = drawnCells.firstOrNull { local.column in it.first }?.second ?: return false
+            match.action()
+            return true
+        }
         val match = keys.firstOrNull { it.type == key.keyType } ?: return false
         match.action()
         return true
@@ -91,9 +108,11 @@ internal class KeyBar(keys: List<Key> = emptyList(), private val hidden: () -> B
             drawnHidden = hidden()
             val width = graphics.size.columns
             if (drawnHidden || keys.isEmpty()) {
+                drawnCells = emptyList()
                 graphics.applyThemeStyle(component.themeDefinition.normal).fill(' ')
                 return
             }
+            val drawn = mutableListOf<Pair<IntRange, Key>>()
             graphics.setBackgroundColor(Colors.keyBackground).fill(' ')
             // A space between key and label only if every key gets room for it, so the bar looks even.
             val spaced = keys.sumOf { it.name.length + it.label.length + 2 } <= width
@@ -111,9 +130,60 @@ internal class KeyBar(keys: List<Key> = emptyList(), private val hidden: () -> B
                     graphics.setForegroundColor(Colors.keyLabel).setBackgroundColor(Colors.keyLabelBackground)
                         .putString(x + key.name.length, 0, text.padEnd(labelWidth).take(labelWidth))
                 }
+                drawn += (x until x + cell) to key
                 x += cell
             }
+            drawnCells = drawn
         }
+    }
+}
+
+/**
+ * A table for the mouse too: a click selects a row, a double click (or Enter) runs the select
+ * action, the wheel scrolls. (Lanterna's own table runs the action on every click that changes
+ * the row, which would ask the Trezor on a mere click.) [onMove] runs whenever the selection may
+ * have changed, by key or by mouse.
+ */
+internal open class ClickableTable(vararg columns: String, private val onMove: () -> Unit = {}) : Table<String>(*columns) {
+    private var lastClick = 0L
+    private var lastRow = -1
+    private var action: Runnable? = null
+
+    override fun setSelectAction(selectAction: Runnable?): Table<String> {
+        action = selectAction
+        return super.setSelectAction(selectAction)
+    }
+
+    override fun handleKeyStroke(keyStroke: KeyStroke): Interactable.Result {
+        if (keyStroke !is MouseAction) return super.handleKeyStroke(keyStroke).also { onMove() }
+        val rows = tableModel.rowCount
+        when (keyStroke.actionType) {
+            MouseActionType.SCROLL_UP -> if (rows > 0) selectedRow = (selectedRow - SCROLL_ROWS).coerceAtLeast(0)
+            MouseActionType.SCROLL_DOWN -> if (rows > 0) selectedRow = (selectedRow + SCROLL_ROWS).coerceAtMost(rows - 1)
+            MouseActionType.CLICK_DOWN -> {
+                if (!isFocused) takeFocus()
+                val row = firstViewedRowIndex + keyStroke.position.row - globalPosition.row - 1 // the header takes a line
+                if (row !in 0 until rows || row > lastViewedRowIndex) return Interactable.Result.HANDLED
+                val now = System.currentTimeMillis()
+                val double = row == lastRow && now - lastClick < DOUBLE_CLICK_MS
+                selectedRow = row
+                lastRow = row
+                lastClick = if (double) 0 else now
+                onMove()
+                invalidate()
+                if (double) action?.run()
+                return Interactable.Result.HANDLED
+            }
+            else -> return Interactable.Result.HANDLED
+        }
+        onMove()
+        invalidate()
+        return Interactable.Result.HANDLED
+    }
+
+    private companion object {
+        const val SCROLL_ROWS = 3
+        const val DOUBLE_CLICK_MS = 400L
     }
 }
 

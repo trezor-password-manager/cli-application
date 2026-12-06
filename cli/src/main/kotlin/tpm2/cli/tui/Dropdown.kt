@@ -81,6 +81,13 @@ internal class Dropdown : AbstractInteractableComponent<Dropdown>() {
     }
 
     override fun handleKeyStroke(key: KeyStroke): Interactable.Result = when {
+        key is com.googlecode.lanterna.input.MouseAction -> {
+            if (key.actionType == com.googlecode.lanterna.input.MouseActionType.CLICK_DOWN) {
+                takeFocus()
+                open()
+            }
+            Interactable.Result.HANDLED
+        }
         key.keyType == KeyType.Enter || key.keyType == KeyType.ArrowDown ||
             (key.keyType == KeyType.Character && key.character == ' ') -> {
             open()

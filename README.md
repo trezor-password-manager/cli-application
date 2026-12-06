@@ -353,8 +353,9 @@ open: browsing and searching need nothing more, and each reveal is one confirmat
 there's no vault yet, it offers to create one.
 
 ```
+F1Help F2Reveal F3Copy F4Edit F5Import F6Files F7New F8Delete F9Setup F10Quit
 ┌tpm2 — passwords──────────────────────────────────────────────────────────────┐
-│Folder: ~/.local/share/tpm2       │▼  Vault: ● Personal       │▼  Trezor “Black│
+│Folder: ~/.local/share/tpm2         ▼  Vault: Personal          ▼  Trezor “Black│
 ├──────────────────────────────────────────────────────────────────────────────┤
 │Search: github                                                        2 of 3 │
 ├──────────────────────────────────────────────────────────────────────────────┤
@@ -366,8 +367,11 @@ there's no vault yet, it offers to create one.
 │Username  pavel                               Versions  2 (F2 shows them)     │
 │URL       https://github.com/login                                            │
 └──────────────────────────────────────────────────────────────────────────────┘
-F1Help F2Reveal F3Copy F4Edit F5Import F6Files F7New F8Delete F9Setup F10Quit
 ```
+
+The **mouse** works too: click a key in the bar at the top, a row to select it (double-click to
+reveal), the Folder and Vault fields to open their lists, fields and buttons in dialogs; the wheel
+scrolls lists. While tpm2 has the mouse, most terminals select text with **Shift** held down.
 
 | Key | Action |
 |---|---|
