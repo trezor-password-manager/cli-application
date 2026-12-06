@@ -28,7 +28,7 @@ internal class FileChooserDialog(
     private var shown: List<Path?> = emptyList() // null is ".."
     /** When saving: the file name the field keeps while the folder changes. */
     private var fileName = suggestedName
-    private val path = TextBox(TerminalSize(40, 1))
+    private val path = EditField(TerminalSize(40, 1))
     private val error = ErrorLabel()
     private val table = FileList({ showHighlighted() }).apply { setSelectAction { choose() } }
 

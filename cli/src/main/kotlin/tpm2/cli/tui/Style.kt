@@ -1,6 +1,7 @@
 package tpm2.cli.tui
 
 import com.googlecode.lanterna.SGR
+import com.googlecode.lanterna.TerminalTextUtils
 import com.googlecode.lanterna.TerminalPosition
 import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.TextColor
@@ -32,12 +33,18 @@ internal object Colors {
     /** Fields that take input (text, choices, check boxes), without the focus. */
     val field: TextColor = TextColor.ANSI.WHITE_BRIGHT
     val fieldBackground: TextColor = TextColor.ANSI.BLUE
-    /** The field (or button) that has the focus. */
-    val focused: TextColor = TextColor.ANSI.BLACK
-    val focusedBackground: TextColor = TextColor.ANSI.YELLOW
-    /** The selected row of a list. */
+    /** The selected row of a list (or dropdown) that has the focus. */
     val selection: TextColor = TextColor.ANSI.BLACK
     val selectionBackground: TextColor = TextColor.ANSI.CYAN
+    /** The field (or button) that has the focus: like a list's selection, so the focus always looks the same. */
+    val focused: TextColor = selection
+    val focusedBackground: TextColor = selectionBackground
+    /** The selected row of a list without the focus. */
+    val inactiveSelection: TextColor = TextColor.ANSI.WHITE_BRIGHT
+    val inactiveSelectionBackground: TextColor = TextColor.ANSI.BLACK_BRIGHT
+    /** Selected text in a field. */
+    val textSelection: TextColor = TextColor.ANSI.WHITE_BRIGHT
+    val textSelectionBackground: TextColor = TextColor.ANSI.BLACK
     /** The function key bar. */
     val menu: TextColor = TextColor.ANSI.BLACK
     val menuBackground: TextColor = TextColor.ANSI.WHITE
@@ -62,8 +69,7 @@ internal fun tuiTheme(): SimpleTheme {
         // A check box's [x] is a field; its label is plain text. (Focused: active for the label, pre-light for the box.)
         addOverride(CheckBox::class.java, base, base)
             .setActive(base, base, SGR.BOLD)
-            .setInsensitive(Colors.field, Colors.fieldBackground)
-            .setPreLight(Colors.focused, Colors.focusedBackground)
+            .setRenderer(CheckBox::class.java) { FieldCheckBoxRenderer() }
         // Radio boxes: the chosen item like a field, the one under the cursor (when focused) like the focus.
         addOverride(RadioBoxList::class.java, base, base)
             .setActive(Colors.field, Colors.fieldBackground)
@@ -73,11 +79,36 @@ internal fun tuiTheme(): SimpleTheme {
             .setActive(Colors.focused, Colors.focusedBackground, SGR.BOLD)
             .setSelected(Colors.focused, Colors.focusedBackground, SGR.BOLD)
         // Lists: the selected row; the list's own focus shows by that row's color.
-        addOverride(Table::class.java, base, base)
-            .setActive(Colors.selection, Colors.selectionBackground)
-            .setSelected(base, base, SGR.REVERSE)
+        // (Looked up by the exact class: the subclasses need it too. The gaps between columns use Table's.)
+        for (table in listOf(Table::class.java, ClickableTable::class.java, FileList::class.java)) {
+            addOverride(table, base, base)
+                .setActive(Colors.selection, Colors.selectionBackground)
+                .setSelected(Colors.inactiveSelection, Colors.inactiveSelectionBackground)
+        }
         addOverride(AbstractListBox::class.java, base, base)
             .setSelected(Colors.selection, Colors.selectionBackground)
+    }
+}
+
+/**
+ * A check box whose "[x]" is a field (the focus color while focused) and whose label is plain text;
+ * the space between them is plain too. (Lanterna's own colors the space like the box.)
+ */
+internal class FieldCheckBoxRenderer : CheckBox.CheckBoxRenderer() {
+    override fun getCursorLocation(component: CheckBox): TerminalPosition = TerminalPosition(1, 0)
+
+    override fun getPreferredSize(component: CheckBox) =
+        TerminalSize(if (component.label.isEmpty()) 3 else 4 + TerminalTextUtils.getColumnWidth(component.label), 1)
+
+    override fun drawComponent(graphics: TextGUIGraphics, component: CheckBox) {
+        val theme = component.themeDefinition
+        graphics.applyThemeStyle(if (component.isFocused) theme.active else theme.normal)
+        graphics.fill(' ')
+        graphics.putString(4, 0, component.label)
+        if (component.isFocused) graphics.setForegroundColor(Colors.focused).setBackgroundColor(Colors.focusedBackground)
+        else graphics.setForegroundColor(Colors.field).setBackgroundColor(Colors.fieldBackground)
+        graphics.disableModifiers(SGR.BOLD)
+        graphics.putString(0, 0, if (component.isChecked) "[x]" else "[ ]")
     }
 }
 

@@ -353,7 +353,7 @@ open: browsing and searching need nothing more, and each reveal is one confirmat
 there's no vault yet, it offers to create one.
 
 ```
-F1 Help F2 Reveal F3 Copy F4 Edit F5 Import F6 Files F7 New F8 Delete F9 Settings  F10 Quit
+F1 Help F2 Reveal F3 Copy password F4 Edit F5 Import F6 Files F7 New F8 Delete F9 Settings  F10 Quit
 ┌tpm2 — passwords──────────────────────────────────────────────────────────────┐
 │Folder: ~/.local/share/tpm2         ▼  Vault: Personal          ▼  Trezor “Black│
 ├──────────────────────────────────────────────────────────────────────────────┤
@@ -370,16 +370,22 @@ F1 Help F2 Reveal F3 Copy F4 Edit F5 Import F6 Files F7 New F8 Delete F9 Setting
 ```
 
 `Ver` is the number of versions (1 + the changes). Colors mean one thing each: blue fields take
-input, yellow is the field with the focus, cyan the selected row, gray the function keys.
+input, light blue (cyan) is the focus: the focused field and the selected row of the focused list
+(gray without the focus); the function keys are on white.
 
 The **mouse** works too: click a key in the bar at the top, a row to select it (double-click to
 reveal), the Folder and Vault fields to open their lists, fields and buttons in dialogs; the wheel
 scrolls lists. While tpm2 has the mouse, most terminals select text with **Shift** held down.
 
+In text fields, **Shift+arrows** (and Shift+Home/End) select, **Ctrl+A** selects everything,
+**Ctrl+C** copies, **Ctrl+X** cuts and **Ctrl+V** pastes; typing replaces the selection. A hidden
+password can't be copied; a shown password or secret note is cleared from the clipboard after
+30 s, like F3's copy.
+
 | Key | Action |
 |---|---|
 | Enter, F2 | reveal the entry and its history (confirm on the Trezor) |
-| F3 | copy the password to the clipboard (confirm on the Trezor) |
+| F3, Ctrl+C | copy the password to the clipboard (confirm on the Trezor) |
 | F4 / F7, Ins / F8, Del | edit / new entry / delete |
 | F5 | import from Bitwarden (see [Importing](#importing)) |
 | F6 | switch to encrypted files (and back) |

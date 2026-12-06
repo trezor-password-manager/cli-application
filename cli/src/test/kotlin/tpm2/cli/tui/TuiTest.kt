@@ -80,6 +80,18 @@ class TuiTest {
         // The number of versions.
         val header = main.lines().first { "Modified" in it }
         assertTrue("Ver" in header, header)
+        // Without the focus, the selected row has one background, the gaps between the columns too.
+        terminal.addInput(KeyStroke(KeyType.Tab))
+        Thread.sleep(300)
+        val rows = waitFor(terminal) { true }.lines()
+        val row = rows.indexOfFirst { "GitHub" in it }
+        if (row >= 0) {
+            val line = rows[row]
+            val backgrounds = (line.indexOf("GitHub") until line.lastIndexOf('│') - 1) // the last column is kept for the scroll bar
+                .map { terminal.getBufferCharacter(TerminalPosition(it, row)).backgroundColor }.toSet()
+            assertTrue(backgrounds.size == 1, "one background across the row: $backgrounds\n$line")
+        }
+        terminal.addInput(KeyStroke(KeyType.ReverseTab))
         // Settings: the check box looks like a field.
         terminal.addInput(KeyStroke(KeyType.F9))
         val settings = waitFor(terminal) { "Privacy" in it || "privacy" in it }
@@ -89,6 +101,8 @@ class TuiTest {
             val col = settings.lines()[box].indexOf("[")
             val bg = terminal.getBufferCharacter(TerminalPosition(col, box)).backgroundColor
             assertTrue(bg == Colors.fieldBackground || bg == Colors.focusedBackground, "check box color $bg")
+            val gap = terminal.getBufferCharacter(TerminalPosition(col + 3, box)).backgroundColor
+            assertTrue(gap != Colors.fieldBackground && gap != Colors.focusedBackground, "the space after [x] is plain: $gap")
         }
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { "rivacy" !in it }
@@ -245,6 +259,25 @@ class TuiTest {
     }
 
     @Test
+    fun showsThePublicNoteWithAScrollBar() {
+        val folder = AppFolder(dir.resolve("data"))
+        val id = folder.createVault(FakeTrezor(1, DeviceHint("dev1", "Black belt")), "Many").use { vault ->
+            repeat(40) { vault.add("Site $it", "user$it", "https://site$it.example", Secret("pw"), "Folder$it") }
+            vault.id
+        }
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
+        val terminal = DefaultVirtualTerminal(TerminalSize(120, 30))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { FakeTrezor(1, DeviceHint("dev1", "Black belt")) } }
+        val screen = waitFor(terminal) { "Site 39" in it }
+        val header = screen.lines().first { "Modified" in it && "Title" in it }
+        assertTrue("Note" in header, header)
+        assertTrue("Folder39" in screen.lines().first { "Site 39" in it && "user39" in it }, screen)
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
     fun cancellingAnEditWithChangesAsksFirst() {
         val (terminal, ui) = start()
         waitFor(terminal) { "GitHub" in it && "Black belt" in it }
@@ -268,6 +301,22 @@ class TuiTest {
         assertTrue("GitHubX" !in main && "XGitHub" !in main, main)
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
+    }
+
+    @Test
+    fun ctrlCCopiesThePasswordAndDoesNotQuit() {
+        val (terminal, ui) = start()
+        waitFor(terminal) { "GitHub" in it && "Black belt" in it }
+        terminal.addInput(KeyStroke('c', true, false)) // in the table
+        val after = waitFor(terminal) { "copied" in it.lowercase() || "clipboard" in it.lowercase() }
+        assertTrue(ui.isAlive, after)
+        terminal.addInput(KeyStroke('/', false, false)) // to the search field
+        terminal.addInput(KeyStroke('c', true, false))
+        Thread.sleep(300)
+        assertTrue(ui.isAlive, "Ctrl+C in a field doesn't quit")
+        terminal.addInput(KeyStroke('q', true, false))
+        ui.join(5000)
+        assertTrue(!ui.isAlive, "Ctrl+Q quits")
     }
 
     @Test

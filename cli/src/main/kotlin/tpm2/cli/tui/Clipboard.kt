@@ -13,7 +13,14 @@ import java.util.concurrent.TimeUnit
  *
  * Clipboard managers may still keep a copy in their history.
  */
-internal class Clipboard : AutoCloseable {
+/** What text fields need from a clipboard. */
+internal interface TextClipboard {
+    fun copy(text: String): String
+    fun copySecret(text: String): String
+    fun paste(): String?
+}
+
+internal class Clipboard : TextClipboard, AutoCloseable {
     private val clipboard by lazy {
         System.setProperty("apple.awt.UIElement", "true") // no Dock icon on macOS
         runCatching { Toolkit.getDefaultToolkit().systemClipboard }.getOrNull()
@@ -24,7 +31,7 @@ internal class Clipboard : AutoCloseable {
 
     /** Copies a secret and schedules clearing it. Returns a status message. */
     @Synchronized
-    fun copySecret(text: String): String {
+    override fun copySecret(text: String): String {
         if (!put(text)) return UNAVAILABLE
         secret = text
         pendingClear?.cancel(false)
@@ -34,7 +41,10 @@ internal class Clipboard : AutoCloseable {
 
     /** Copies non-secret text. Returns a status message. */
     @Synchronized
-    fun copy(text: String): String = if (put(text)) "Copied." else UNAVAILABLE
+    override fun copy(text: String): String = if (put(text)) "Copied." else UNAVAILABLE
+
+    /** The clipboard's text; `null` if it holds none or there's no clipboard. */
+    override fun paste(): String? = runCatching { clipboard?.getData(DataFlavor.stringFlavor) as? String }.getOrNull()
 
     @Synchronized
     fun clearSecret() {

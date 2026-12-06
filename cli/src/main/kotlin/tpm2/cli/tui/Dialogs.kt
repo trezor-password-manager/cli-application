@@ -158,8 +158,8 @@ private class Form : Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpac
     fun note(component: Component) = row("", null, component)
 }
 
-private fun field(text: String = "", rows: Int = 1): TextBox =
-    if (rows == 1) TextBox(TerminalSize(30, 1), text) else TextBox(TerminalSize(30, rows), text, TextBox.Style.MULTI_LINE)
+private fun field(text: String = "", rows: Int = 1): EditField =
+    if (rows == 1) EditField(TerminalSize(30, 1), text) else EditField(TerminalSize(30, rows), text, TextBox.Style.MULTI_LINE)
 
 internal class PinDialog(type: PinMatrixRequest.PinMatrixRequestType?) : ResultDialog<String>("Trezor PIN") {
     override val widthPercent = 0
@@ -170,7 +170,7 @@ internal class PinDialog(type: PinMatrixRequest.PinMatrixRequestType?) : ResultD
             PinMatrixRequest.PinMatrixRequestType.PinMatrixRequestType_NewSecond -> "new PIN again"
             else -> "PIN"
         }
-        val pin = TextBox(TerminalSize(20, 1)).setMask('*').setValidationPattern(Regex("[1-9]*").toPattern())
+        val pin = EditField(TerminalSize(20, 1)).setMask('*').setValidationPattern(Regex("[1-9]*").toPattern())
         val error = ErrorLabel()
         val ok = { if (pin.text.isEmpty()) error.text = "Enter at least one digit." else finish(pin.text) }
         layout(
@@ -196,7 +196,7 @@ internal class PassphraseDialog : ResultDialog<PassphraseDialog.Answer>("Trezor 
     }
 
     init {
-        val passphrase = TextBox(TerminalSize(40, 1)).setMask('*')
+        val passphrase = EditField(TerminalSize(40, 1)).setMask('*')
         val ok = { finish(Answer.Typed(passphrase.text)) }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
@@ -246,10 +246,10 @@ internal class EntryDialog(
         val username = field(existing?.username ?: "")
         val url = field(existing?.url ?: "")
         val publicNote = field(existing?.publicNote ?: "", rows = 3)
-        val password = field().apply { if (privacy) setMask('*') }
-        val repeat = field().setMask('*')
+        val password = field().apply { if (privacy) setMask('*'); secret = true }
+        val repeat = field().apply { setMask('*'); secret = true }
         val generated = hint("")
-        val secretNote = field(rows = 4)
+        val secretNote = field(rows = 4).apply { secret = true }
         val noteHint = hint("")
         val error = ErrorLabel()
 
@@ -416,7 +416,7 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
     private val password = Label("").setForegroundColor(Colors.secret).addStyle(SGR.BOLD)
     private val secretNote = field(
         rows = versions.maxOf { it.secret.note.lines().size }.coerceIn(2, 8),
-    ).setReadOnly(true)
+    ).apply { secret = true }.setReadOnly(true)
     private val status = hint("")
 
     init {
@@ -517,6 +517,7 @@ internal class FileDialog(file: FileEntry) : ResultDialog<Pair<String, String>>(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 addComponent(Form().apply {
                     row("Name", Colors.title, name)
+                    note(Label(""))
                     row("Note", Colors.note, note)
                     note(hint("Not secret: readable when the vault is open; searchable."))
                     note(hint("Renaming asks the Trezor once: it shows the name when decrypting."))
@@ -577,7 +578,7 @@ internal class SettingsDialog(current: Settings, vaultLabel: String?, devices: L
         val label = vaultLabel?.let { field(it) }
         val g = current.generator
         val privacy = CheckBox("Privacy mode").setChecked(current.privacyMode)
-        val length = TextBox(TerminalSize(5, 1), g.length.toString()).setValidationPattern(Regex("[0-9]{0,3}").toPattern())
+        val length = EditField(TerminalSize(5, 1), g.length.toString()).setValidationPattern(Regex("[0-9]{0,3}").toPattern())
         val lowercase = CheckBox("Lowercase letters  a-z").setChecked(g.lowercase)
         val uppercase = CheckBox("Uppercase letters  A-Z").setChecked(g.uppercase)
         val digits = CheckBox("Digits             0-9").setChecked(g.digits)

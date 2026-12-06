@@ -89,7 +89,7 @@ private class TuiApp(
 ) : AutoCloseable {
     private val worker = Worker(gui)
     private val device = newDevice(worker)
-    private val clipboard = Clipboard()
+    private val clipboard = Clipboard().also { EditField.clipboard = it }
     private var vault: Vault? = null
     /** The open vault's folder, with its encrypted files. */
     private var vaultFolder: VaultFolder? = null
@@ -106,7 +106,7 @@ private class TuiApp(
     /** How syncing goes, while the open vault is synced somewhere. */
     private val syncLabel = Label("")
     private var sync: SyncService? = null
-    private val search = TextBox(TerminalSize(30, 1))
+    private val search = EditField(TerminalSize(30, 1))
     private val count = Label("")
     private var shown: List<Entry> = emptyList()
     private var shownFiles: List<FileEntry> = emptyList()
@@ -130,7 +130,7 @@ private class TuiApp(
     private val passwordKeys = listOf(
         Key(KeyType.F1, "Help") { showHelp(gui, files = mode == Mode.FILES) },
         Key(KeyType.F2, "Reveal") { reveal(copy = false) },
-        Key(KeyType.F3, "Copy") { reveal(copy = true) },
+        Key(KeyType.F3, "Copy password") { reveal(copy = true) },
         Key(KeyType.F4, "Edit") { edit() },
         Key(KeyType.F5, "Import") { import() },
         Key(KeyType.F6, "Files") { switchMode() },
@@ -464,7 +464,11 @@ private class TuiApp(
             key.isAltDown && key.character?.lowercaseChar() == 'v' -> openChooser(vaultBox)
             tableFocused && key.keyType == KeyType.Insert -> if (mode == Mode.PASSWORDS) add() else addFile()
             tableFocused && key.keyType == KeyType.Delete -> if (mode == Mode.PASSWORDS) delete() else deleteFile()
-            key.isCtrlDown && key.character?.lowercaseChar() in setOf('q', 'c') -> quit()
+            key.isCtrlDown && key.character?.lowercaseChar() == 'q' -> quit()
+            // Ctrl+C: in the table, copies the entry's password (like F3); in a field, its selection.
+            key.isCtrlDown && key.character?.lowercaseChar() == 'c' -> {
+                if (tableFocused && mode == Mode.PASSWORDS) reveal(copy = true) else return false
+            }
             key.keyType == KeyType.Escape -> {
                 if (search.text.isNotEmpty()) search.text = ""
                 table.takeFocus()
@@ -596,9 +600,12 @@ private class TuiApp(
         }
     }
 
-    /** Splits the width between the columns (the frame takes 2, the gaps 1 each); cells are cut with "…". */
+    /**
+     * Splits the width between the columns (the frame takes 2, the gaps 1 each, the scroll bar 1);
+     * cells are cut with "…". (Columns that don't fit are dropped whole: with a scroll bar, the last.)
+     */
     private fun passwordWidths(width: Int): List<Int> {
-        val available = (width - 2 - (PASSWORD_COLUMNS.size - 1) - DATE_WIDTH - VERSIONS_WIDTH).coerceAtLeast(40)
+        val available = (width - 3 - (PASSWORD_COLUMNS.size - 1) - DATE_WIDTH - VERSIONS_WIDTH).coerceAtLeast(40)
         val title = available * 24 / 100
         val user = available * 22 / 100
         val url = available * 26 / 100
@@ -606,7 +613,7 @@ private class TuiApp(
     }
 
     private fun fileWidths(width: Int): List<Int> {
-        val available = (width - 2 - (FILE_COLUMNS.size - 1) - DATE_WIDTH - SIZE_WIDTH).coerceAtLeast(40)
+        val available = (width - 3 - (FILE_COLUMNS.size - 1) - DATE_WIDTH - SIZE_WIDTH).coerceAtLeast(40)
         val name = available * 55 / 100
         return listOf(DATE_WIDTH, name, SIZE_WIDTH, available - name)
     }
@@ -619,7 +626,8 @@ private class TuiApp(
     private fun reveal(copy: Boolean) {
         val entry = selected() ?: return
         val vault = vault ?: return
-        val revealed = attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id) } } ?: return
+        val doing = if (copy) "Copying the password of “${entry.title}”…" else "Revealing “${entry.title}”…"
+        val revealed = attempt { worker.run(doing) { vault.reveal(entry.id) } } ?: return
         revealed.use {
             if (copy) message(clipboard.copySecret(it.latest.secret.password)) else RevealDialog(it, clipboard, settings).showDialog(gui)
         }

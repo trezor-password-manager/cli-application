@@ -21,7 +21,7 @@ internal class FolderChooserDialog(title: String, start: Path) : ResultDialog<Pa
     private var dir: Path = start.toAbsolutePath().normalize()
     private var showHidden = false
     private var shown: List<Path?> = emptyList() // null is ".."
-    private val path = TextBox(TerminalSize(40, 1))
+    private val path = EditField(TerminalSize(40, 1))
     private val error = ErrorLabel()
     private val table = FileList({ showHighlighted() }) { entry ->
         when {
