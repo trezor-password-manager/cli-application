@@ -1,9 +1,7 @@
 package tpm2.cli.tui
 
-import com.googlecode.lanterna.SGR
 import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.gui2.*
-import com.googlecode.lanterna.gui2.table.Table
 import com.googlecode.lanterna.gui2.table.TableModel
 import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
@@ -12,9 +10,11 @@ import java.nio.file.Path
 import kotlin.io.path.*
 
 /**
- * Picks a file to open, or a place to save one ([save]). Enter on a folder opens it, Backspace goes
- * up. A name or path can also be typed into the field (`~` is the home folder): a folder opens, a
- * file is chosen.
+ * Picks a file to open, or a place to save one ([save]). The field at the top holds the full path:
+ * it follows the highlighted file or folder (when saving, the file name stays and the folder
+ * follows), and a path can be typed or pasted into it (`~` is the home folder). Enter (or F2)
+ * there goes to a folder, or opens or saves the file. In the list, Enter opens a folder or chooses
+ * a file, Backspace goes up.
  */
 internal class FileChooserDialog(
     title: String,
@@ -26,10 +26,11 @@ internal class FileChooserDialog(
     private var dir: Path = start.toAbsolutePath().normalize()
     private var showHidden = false
     private var shown: List<Path?> = emptyList() // null is ".."
-    private val location = Label("").setForegroundColor(Colors.heading).addStyle(SGR.BOLD)
-    private val name = TextBox(TerminalSize(40, 1), suggestedName)
+    /** When saving: the file name the field keeps while the folder changes. */
+    private var fileName = suggestedName
+    private val path = TextBox(TerminalSize(40, 1))
     private val error = ErrorLabel()
-    private val table = Table<String>("Name", "Size", "Modified").apply {
+    private val table = ClickableTable("Name", "Size", "Modified") { showHighlighted() }.apply {
         setVisibleRows(VISIBLE_ROWS)
         // A fixed size, so the dialog doesn't depend on the first folder shown.
         preferredSize = TerminalSize(NAME_WIDTH + SIZE_WIDTH + TIME_WIDTH + 2, VISIBLE_ROWS + 1)
@@ -40,12 +41,11 @@ internal class FileChooserDialog(
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 if (hintText.isNotEmpty()) addComponent(hint(hintText))
-                addComponent(location)
-                addComponent(table, FILL)
                 addComponent(Panel(LinearLayout(Direction.HORIZONTAL)).apply {
-                    addComponent(fieldName(if (save) "Save as" else "Name", Colors.title))
-                    addComponent(name, FILL_GROW)
+                    addComponent(fieldName(if (save) "Save as" else "File", Colors.title))
+                    addComponent(path, FILL_GROW)
                 }, FILL)
+                addComponent(table, FILL)
                 addComponent(error)
             },
             Key(KeyType.F2, if (save) "Save" else "Open") { submit() },
@@ -56,65 +56,89 @@ internal class FileChooserDialog(
             cancelKey(),
         )
         list()
-        if (save) name.takeFocus() // Enter saves right away under the suggested name
+        if (save) path.takeFocus() else table.takeFocus() // saving: Enter saves right away under the suggested name
     }
 
     override fun handleInput(key: KeyStroke): Boolean = when {
-        key.keyType == KeyType.Enter && name.isFocused -> true.also { submit() }
+        key.keyType == KeyType.Enter && path.isFocused -> true.also { submit() }
         key.keyType == KeyType.Backspace && table.isFocused -> true.also { up() }
         else -> super.handleInput(key)
     }
 
-    /** Enter in the list: open a folder, choose a file. */
+    /** Enter (or a double click) in the list: open a folder, choose a file. */
     private fun choose() {
         val row = table.selectedRow
         if (row !in shown.indices) return
-        val path = shown[row] ?: return up()
+        val entry = shown[row] ?: return up()
         when {
-            path.isDirectory() -> open(path)
+            entry.isDirectory() -> open(entry)
             save -> {
-                name.text = path.name
-                name.takeFocus()
+                fileName = entry.name
+                showHighlighted()
+                path.takeFocus()
             }
-            else -> finish(path)
+            else -> finish(entry)
         }
     }
 
-    /** F2 or Enter in the name field. */
+    /** F2, or Enter in the field: the path there. */
     private fun submit() {
-        val text = name.text.trim()
+        val text = path.text.trim()
         if (text.isEmpty()) {
-            if (!save) choose() else error.text = "Type a file name."
+            error.text = if (save) "Type a file name." else "Choose a file."
             return
         }
-        val path = dir.resolve(text.replaceFirst(Regex("^~(?=/|$)"), System.getProperty("user.home"))).normalize()
+        val target = dir.resolve(text.replaceFirst(Regex("^~(?=/|$)"), System.getProperty("user.home"))).normalize()
         when {
-            path.isDirectory() -> {
-                name.text = ""
-                open(path)
+            target.isDirectory() -> {
+                open(target)
+                table.takeFocus()
             }
-            !save && !path.isRegularFile() -> error.text = "No such file: ${path.name}"
-            save && path.parent?.isDirectory() != true -> error.text = "No such folder: ${path.parent}"
-            save && path.exists() &&
-                !confirm(textGUI as WindowBasedTextGUI, "Replace?", "${path.name} already exists.\nReplace it?") -> {}
-            else -> finish(path)
+            !save && !target.isRegularFile() -> error.text = "No such file: ${target.name}"
+            save && target.parent?.isDirectory() != true -> error.text = "No such folder: ${target.parent}"
+            save && target.exists() &&
+                !confirm(textGUI as WindowBasedTextGUI, "Replace?", "${target.name} already exists.\nReplace it?") -> {}
+            else -> finish(target)
         }
     }
 
-    /** Goes to the parent folder, selecting the folder we came from. */
+    /** Goes to the parent folder, highlighting the folder we came from. */
     private fun up() {
         val from = dir
         open(dir.parent ?: return)
         shown.indexOf(from).takeIf { it >= 0 }?.let { table.selectedRow = it }
+        showHighlighted()
     }
 
-    private fun open(path: Path) {
+    private fun open(target: Path) {
         val previous = dir
-        dir = path
+        dir = target
         if (!list()) {
             dir = previous
             list()
         }
+    }
+
+    /**
+     * The field follows the list: the highlighted file or folder (the parent for ".."). When saving,
+     * the highlighted folder (or the one shown) with the file name, or the highlighted file.
+     */
+    private fun showHighlighted() {
+        val row = table.selectedRow
+        val entry = if (row in shown.indices) shown[row] else dir
+        val highlighted = when {
+            row !in shown.indices -> dir
+            entry == null -> dir.parent ?: dir
+            else -> entry
+        }
+        val shownPath = when {
+            !save -> highlighted
+            highlighted.isDirectory() -> if (highlighted == dir.parent) dir.resolve(fileName) else highlighted.resolve(fileName)
+            else -> highlighted.also { fileName = it.name }
+        }
+        path.text = shownPath.toString()
+        path.setCaretPosition(path.text.length)
+        error.text = ""
     }
 
     /** Fills the list with [dir]'s content; false (and a message) if it can't be read. */
@@ -135,23 +159,29 @@ internal class FileChooserDialog(
         val model = TableModel<String>(fit("Name", NAME_WIDTH), "Size".padStart(SIZE_WIDTH), fit("Modified", TIME_WIDTH))
         fun row(name: String, size: String = "", time: String = "") =
             model.addRow(fit(name, NAME_WIDTH), size.padStart(SIZE_WIDTH), fit(time, TIME_WIDTH))
-        for (path in shown) {
-            if (path == null) {
+        for (entry in shown) {
+            if (entry == null) {
                 row("..")
                 continue
             }
-            val isDir = path.isDirectory()
+            val isDir = entry.isDirectory()
             row(
-                if (isDir) path.name + "/" else path.name,
-                if (isDir) "" else formatSize(runCatching { path.fileSize() }.getOrDefault(0)),
-                runCatching { formatTime(path.getLastModifiedTime().toMillis()) }.getOrDefault(""),
+                if (isDir) entry.name + "/" else entry.name,
+                if (isDir) "" else formatSize(runCatching { entry.fileSize() }.getOrDefault(0)),
+                runCatching { formatTime(entry.getLastModifiedTime().toMillis()) }.getOrDefault(""),
             )
         }
         if (shown.isEmpty()) row("(empty)")
         table.tableModel = model
         // Start on the first real entry rather than "..".
         table.selectedRow = if (shown.firstOrNull() == null && shown.size > 1) 1 else 0
-        location.text = shortPath(dir, MAX_LOCATION)
+        if (save) {
+            // Saving starts with the folder shown, not whatever happens to be highlighted.
+            path.text = dir.resolve(fileName).toString()
+            path.setCaretPosition(path.text.length)
+        } else {
+            showHighlighted()
+        }
         return true
     }
 
@@ -162,7 +192,6 @@ internal class FileChooserDialog(
         const val NAME_WIDTH = 46
         const val SIZE_WIDTH = 9
         const val TIME_WIDTH = 16
-        const val MAX_LOCATION = 70
     }
 }
 
