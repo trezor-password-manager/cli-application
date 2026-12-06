@@ -9,7 +9,8 @@ Suite or Trezor Bridge. Everything it needs runs inside the JVM and ships in a s
 
 > **Status:** early development. The command-line and full-screen terminal interfaces and a local
 > vault file work.
-> The GUI, the newer Trezor Host Protocol (THP), Android support and sync are still to come
+> Sync (Google Drive or a synced folder) works too.
+> The GUI, the newer Trezor Host Protocol (THP) and Android support are still to come
 > (see [Roadmap](#roadmap)).
 
 ## How it works: two layers of encryption
@@ -606,6 +607,10 @@ on the roadmap.
 7. Auto-lock after inactivity
 
 ## License
+
+tpm2 is free software: you can redistribute it and/or modify it under the terms of the GNU General
+Public License as published by the Free Software Foundation, either version 2 of the License, or (at
+your option) any later version. See [LICENSE](LICENSE).
 
 The protobuf definitions in `trezor/src/commonMain/proto` come from
 [trezor-firmware](https://github.com/trezor/trezor-firmware/tree/main/common/protob) and are

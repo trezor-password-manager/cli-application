@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy — tpm2</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="./">tpm2</a>
+  <nav><a href="./">Home</a><a href="terms.html">Terms</a><a href="{{GITHUB_URL}}">Source</a></nav>
+</header>
+<main>
+  <h1>Privacy policy</h1>
+  <p class="lead">Effective December 6, 2026</p>
+
+  <p>tpm2 is a free, open-source password manager that runs on your computer. This policy explains what data tpm2
+    handles, in particular data from your Google Account when you turn on Google Drive sync. In short: tpm2 has no
+    server, collects nothing, and your passwords are encrypted before they leave your computer.</p>
+
+  <h2>Data tpm2 keeps on your computer</h2>
+  <p>Your vault (passwords, usernames, notes, encrypted files) is stored in a folder on your computer, encrypted with
+    keys derived on your Trezor. tpm2's settings, including the places your vaults are synced to, are stored in its
+    configuration folder. tpm2 does not include analytics, telemetry, crash reporting or advertising, and does not send
+    any data to its developers.</p>
+
+  <h2>Google user data</h2>
+  <p>Google Drive sync is optional. When you add a Google Drive account in tpm2, you sign in with Google and grant tpm2
+    access with this permission only:</p>
+  <ul>
+    <li><code>https://www.googleapis.com/auth/drive.file</code> — access to files that tpm2 itself creates in your Google
+      Drive. tpm2 cannot see, read or change any other file in your Drive.</li>
+  </ul>
+  <p><strong>What tpm2 accesses and why.</strong></p>
+  <ul>
+    <li><strong>The files tpm2 creates</strong> in a folder named <code>tpm2</code> in your Drive: your vault's encrypted
+      records. tpm2 creates, lists, downloads and deletes these files to keep your vault in sync between your computers.
+      Their contents are encrypted on your computer with keys from your Trezor before upload; Google and the tpm2
+      developers cannot decrypt them. Visible to Google are only the file names (random and time-based), sizes and times.</li>
+    <li><strong>Your account's email address and name</strong>, read once from the Google Drive API when you sign in, to
+      label the account in tpm2 (e.g. “Google Drive (you@gmail.com)”) and to recognize the same account if you add it
+      again. It is stored only in tpm2's configuration on your computer.</li>
+  </ul>
+  <p><strong>Storage.</strong> The sign-in tokens Google issues are stored only on your computer, in tpm2's
+    configuration folder, readable only by your user account. They are used only to talk to Google Drive on your behalf.</p>
+  <p><strong>Sharing.</strong> tpm2 does not transfer Google user data to the tpm2 developers or to any third party. Data
+    travels only between your computer and Google's servers. It is not sold, not used for advertising, and not read by
+    any person other than you.</p>
+  <p><strong>Limited Use.</strong> tpm2's use and transfer to any other app of information received from Google APIs will
+    adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data
+    Policy</a>, including the Limited Use requirements.</p>
+
+  <h2>Removing access and deleting data</h2>
+  <ul>
+    <li>In tpm2: <em>Settings → Sync</em>, select the account and press F8 (Remove), or run <code>tpm2 sync remove</code>.
+      This deletes the sign-in tokens from your computer.</li>
+    <li>In your Google Account: <a href="https://myaccount.google.com/permissions">Third-party apps &amp; services</a> → tpm2 →
+      remove access.</li>
+    <li>To delete the synced files, delete the <code>tpm2</code> folder in your Google Drive. Your local vault is not affected.</li>
+  </ul>
+
+  <h2>Children</h2>
+  <p>tpm2 is not directed at children under 13 and does not knowingly handle their data.</p>
+
+  <h2>Changes</h2>
+  <p>If this policy changes, the new version will be published on this page with a new effective date. The history of
+    this page is public in the <a href="{{GITHUB_URL}}">source repository</a>.</p>
+
+  <h2>Contact</h2>
+  <p>Questions about privacy: <a href="mailto:{{CONTACT_EMAIL}}">{{CONTACT_EMAIL}}</a>, or an issue in the
+    <a href="{{GITHUB_URL}}/issues">source repository</a>.</p>
+</main>
+<footer>
+  <a href="./">tpm2</a> · <a href="terms.html">Terms</a> · free software under the GNU GPL v2 or later
+</footer>
+</body>
+</html>

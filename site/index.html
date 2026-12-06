@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tpm2 — a password manager unlocked by your Trezor</title>
+<meta name="description" content="tpm2 is a free, open-source password manager whose secrets can only be unlocked with a Trezor hardware wallet. Encrypted on your computer, optionally synced through your own Google Drive.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="./">tpm2</a>
+  <nav><a href="#how">How it works</a><a href="#sync">Sync</a><a href="privacy.html">Privacy</a><a href="{{GITHUB_URL}}">Source</a></nav>
+</header>
+<main>
+  <h1>A password manager unlocked by your Trezor</h1>
+  <p class="lead">tpm2 keeps your passwords encrypted with keys that exist only inside your Trezor hardware wallet.
+    Every password you reveal is confirmed on the device's screen.</p>
+  <a class="cta" href="{{GITHUB_URL}}/releases">Download</a>
+  <a class="cta secondary" href="{{GITHUB_URL}}">Source code</a>
+
+  <pre><code> F1 Help  F2 Reveal  F3 Copy password  F4 Edit  F5 Import  F6 Files  F7 New  F8 Delete  F9 Settings   F10 Quit
+┌tpm2 — passwords──────────────────────────────────────────────────────────────────────┐
+│Folder: ~/.local/share/tpm2  ▼   Vault: Personal ▼          ⇅ 14:02                    │
+│Search: git                                                                 2 of 120  │
+│Modified    Title       Ver Username        URL                       Note            │
+│2026-12-01  GitHub        3 alice           https://github.com        Work            │
+│2026-11-20  GitLab        1 alice.work      https://gitlab.com        Work projects   │
+└──────────────────────────────────────────────────────────────────────────────────────┘</code></pre>
+
+  <h2>Features</h2>
+  <ul class="features">
+    <li><strong>Hardware-backed keys.</strong> The keys are derived on the Trezor from its seed and never stored on disk.
+      Without the device (or its seed backup) the vault can't be opened.</li>
+    <li><strong>Confirm on the device.</strong> Revealing or copying a password asks the Trezor; nothing leaves the vault silently.</li>
+    <li><strong>Full-screen terminal interface and commands.</strong> Search, password history, a password generator,
+      import from Bitwarden, and encrypted file storage.</li>
+    <li><strong>No account, no server.</strong> Your vault is a folder of encrypted files on your computer.</li>
+    <li><strong>Sync without conflicts.</strong> Optionally through your own Google Drive or any synced folder
+      (Dropbox, Proton Drive, Syncthing, a USB stick). Changes made on several computers, even offline, merge automatically.</li>
+    <li><strong>Talks to the Trezor directly over USB.</strong> No Trezor Suite or Bridge needed; one runnable file for Linux, macOS and Windows.</li>
+    <li><strong>Free and open source</strong> under the GNU GPL, version 2 or later.</li>
+  </ul>
+
+  <h2 id="how">How it works</h2>
+  <p>Each entry is encrypted with its own key; that key is in turn encrypted with a key your Trezor computes from its seed
+    (and passphrase, if you use one). Titles, usernames and URLs can be searched while the vault is open; passwords and
+    secret notes need one more confirmation on the device. Any Trezor with the same seed opens the vault, so a seed
+    backup is also a backup of the vault's keys.</p>
+
+  <h2 id="sync">Google Drive sync</h2>
+  <p>If you choose to, tpm2 copies your vault's encrypted files to a folder named <code>tpm2</code> in your own Google Drive,
+    so your computers stay in sync. It asks Google only for permission to use the files it creates
+    (<code>drive.file</code>): it can't see or change anything else in your Drive.</p>
+  <ul class="features">
+    <li>Everything is encrypted on your computer before upload; neither Google nor the tpm2 developers can read your passwords.</li>
+    <li>tpm2 has no server: your files go straight between your computer and your Google Drive, and nothing is sent to anyone else.</li>
+    <li>The sign-in stays on your computer. You can remove the access any time in tpm2 or in your
+      <a href="https://myaccount.google.com/permissions">Google Account</a>.</li>
+  </ul>
+  <p>Details: <a href="privacy.html">Privacy policy</a>.</p>
+
+  <p class="note">tpm2 is an independent project, not affiliated with or endorsed by SatoshiLabs.
+    Trezor is a trademark of SatoshiLabs s.r.o.; Google Drive is a trademark of Google LLC.</p>
+</main>
+<footer>
+  tpm2 is free software under the <a href="{{GITHUB_URL}}/blob/main/LICENSE">GNU General Public License v2 or later</a>.
+  · <a href="privacy.html">Privacy policy</a> · <a href="terms.html">Terms</a> · <a href="mailto:{{CONTACT_EMAIL}}">{{CONTACT_EMAIL}}</a>
+</footer>
+</body>
+</html>
