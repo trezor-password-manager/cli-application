@@ -1,0 +1,699 @@
+{
+  "encrypted": false,
+  "folders": [
+    {
+      "id": "6513270e-269e-0d37-f2a7-4de452e6b438",
+      "name": "Work"
+    },
+    {
+      "id": "d23f0824-128b-2f33-0c5c-7fd0a6a3a450",
+      "name": "Personal"
+    },
+    {
+      "id": "9531985d-5d9d-c9f8-1818-e811892f902b",
+      "name": "Banking"
+    },
+    {
+      "id": "36f675cc-81e7-4ef5-e8e2-5d940ed90475",
+      "name": "Family"
+    },
+    {
+      "id": "6b0d549b-6f03-675a-1600-a35a099950d8",
+      "name": "Shopping"
+    },
+    {
+      "id": "8d116ece-1738-f7d9-3d9c-172411e20b8f",
+      "name": "Travel"
+    },
+    {
+      "id": "90c192cf-d3ac-94af-0f21-ddb66cad4a26",
+      "name": "Work projects"
+    },
+    {
+      "id": "a170b338-3926-3059-f28c-105d1fb17c23",
+      "name": "Family photos"
+    }
+  ],
+  "items": [
+    {
+      "id": "506bf2ef-c6f8-7718-6d76-b07e881ed162",
+      "organizationId": null,
+      "folderId": "d23f0824-128b-2f33-0c5c-7fd0a6a3a450",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Google",
+      "notes": "Shared with Jana; 2FA on phone",
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://accounts.google.com"
+          },
+          {
+            "match": null,
+            "uri": "https://mail.google.com"
+          }
+        ],
+        "username": "pavel@gmail.com",
+        "password": "h3gDfsN6tqQyozYnih",
+        "totp": null
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "c3baea9e-13de-ef86-ab10-31d0f646e1f4",
+      "organizationId": null,
+      "folderId": "36f675cc-81e7-4ef5-e8e2-5d940ed90475",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Google",
+      "notes": "Old account, keep for history",
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://accounts.google.com"
+          },
+          {
+            "match": null,
+            "uri": "https://mail.google.com"
+          }
+        ],
+        "username": "jana@gmail.com",
+        "password": "#XPGyGkP-U!Mjq6wUu",
+        "totp": null
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "c4aaeac1-37dc-76fb-0f17-a3007e62aa0a",
+      "organizationId": null,
+      "folderId": "6513270e-269e-0d37-f2a7-4de452e6b438",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Google Work",
+      "notes": "Recovery codes in the safe",
+      "favorite": true,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://accounts.google.com"
+          }
+        ],
+        "username": "pavel.work@company.cz",
+        "password": "RUV-#imK&ihQ!M2Vc%",
+        "totp": null
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "1a81682c-64e5-0cad-6623-7a0465e7e423",
+      "organizationId": null,
+      "folderId": "6513270e-269e-0d37-f2a7-4de452e6b438",
+      "type": 1,
+      "reprompt": 0,
+      "name": "GitHub",
+      "notes": "Shared with Jana; 2FA on phone",
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://github.com/login"
+          }
+        ],
+        "username": "pavel",
+        "password": "G33-kw!4Ls8L6WZEuk",
+        "totp": "otpauth://totp/GitHub:pavel?secret=OOA7LQSAJ2XUID5Z"
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "29540a6e-b12a-a1f6-d42f-ddbb7a86f7a2",
+      "organizationId": null,
+      "folderId": "90c192cf-d3ac-94af-0f21-ddb66cad4a26",
+      "type": 1,
+      "reprompt": 0,
+      "name": "GitHub (old)",
+      "notes": "Old account, keep for history",
+      "favorite": true,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://github.com/login"
+          }
+        ],
+        "username": "pavel-old",
+        "password": "hziB9vpUgoaunXdjBZ",
+        "totp": "otpauth://totp/GitHub(old):pavel-old?secret=QWX6HH7566TFJGVQ"
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "fd56a926-076b-3e36-bb23-13f55b06258e",
+      "organizationId": null,
+      "folderId": "90c192cf-d3ac-94af-0f21-ddb66cad4a26",
+      "type": 1,
+      "reprompt": 0,
+      "name": "GitLab",
+      "notes": "Shared with Jana",
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://gitlab.com/users/sign_in"
+          }
+        ],
+        "username": "pavel",
+        "password": "XtdPmJXwWD?TDzF4EA",
+        "totp": null
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "15b40aeb-a4a4-5eff-ccb5-73d95810d60e",
+      "organizationId": null,
+      "folderId": "6513270e-269e-0d37-f2a7-4de452e6b438",
+      "type": 1,
+      "reprompt": 0,
+      "name": "GitLab Company",
+      "notes": null,
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://gitlab.com/users/sign_in"
+          }
+        ],
+        "username": "pavel.work",
+        "password": "&JzV!VXkDoE&AUB*a*",
+        "totp": null
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "a842bc19-796f-74ad-faf5-5496988af3fb",
+      "organizationId": null,
+      "folderId": "6b0d549b-6f03-675a-1600-a35a099950d8",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Amazon",
+      "notes": "Recovery codes in the safe",
+      "favorite": true,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://www.amazon.de"
+          }
+        ],
+        "username": "pavel@gmail.com",
+        "password": "2A*x8Tm3%4kvwrdu%t",
+        "totp": null
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "8e317041-87dd-aeb7-84b2-8054aead44b0",
+      "organizationId": null,
+      "folderId": "6b0d549b-6f03-675a-1600-a35a099950d8",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Amazon",
+      "notes": "Shared with Jana; 2FA on phone",
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://www.amazon.de"
+          }
+        ],
+        "username": "jana@gmail.com",
+        "password": "rcbos8zCdHCN?FSJ6r",
+        "totp": "otpauth://totp/Amazon:jana@gmail.com?secret=W52IJB4LAJLJ6HDU"
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "e064a114-85f1-115b-b2ff-f17b3f665ede",
+      "organizationId": null,
+      "folderId": "6b0d549b-6f03-675a-1600-a35a099950d8",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Alza",
+      "notes": "Recovery codes in the safe",
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://www.alza.cz"
+          }
+        ],
+        "username": "pavel@gmail.com",
+        "password": "ohGzLfn?!di9S?AL!*",
+        "totp": null
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "3836e865-77bd-891f-f7b1-03df23231e1e",
+      "organizationId": null,
+      "folderId": "9531985d-5d9d-c9f8-1818-e811892f902b",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Fio banka",
+      "notes": null,
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://ib.fio.cz"
+          }
+        ],
+        "username": "12345678",
+        "password": "A!s6q39RjF7jCPquXt",
+        "totp": null
+      },
+      "collectionIds": null,
+      "fields": [
+        {
+          "name": "PIN",
+          "value": "7525",
+          "type": 1,
+          "linkedId": null
+        }
+      ]
+    },
+    {
+      "id": "83239ef5-4ba2-e161-9fb9-af5084768b8c",
+      "organizationId": null,
+      "folderId": "9531985d-5d9d-c9f8-1818-e811892f902b",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Air Bank",
+      "notes": "Shared with Jana",
+      "favorite": true,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://ib.airbank.cz"
+          }
+        ],
+        "username": "pavel",
+        "password": "+vDv84U6AWRmXcU#9c",
+        "totp": null
+      },
+      "collectionIds": null,
+      "fields": [
+        {
+          "name": "PIN",
+          "value": "4744",
+          "type": 1,
+          "linkedId": null
+        }
+      ]
+    },
+    {
+      "id": "044f1574-f037-afc6-44d8-2a531289bafa",
+      "organizationId": null,
+      "folderId": "9531985d-5d9d-c9f8-1818-e811892f902b",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Air Bank",
+      "notes": null,
+      "favorite": true,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://ib.airbank.cz"
+          }
+        ],
+        "username": "jana",
+        "password": "okJKfyKr7J4u-SmLhy",
+        "totp": null
+      },
+      "collectionIds": null,
+      "fields": [
+        {
+          "name": "PIN",
+          "value": "5268",
+          "type": 1,
+          "linkedId": null
+        }
+      ]
+    },
+    {
+      "id": "a887ae22-1b35-411b-7272-3b9cef44c0d5",
+      "organizationId": null,
+      "folderId": "8d116ece-1738-f7d9-3d9c-172411e20b8f",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Booking.com",
+      "notes": null,
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://www.booking.com"
+          }
+        ],
+        "username": "pavel@gmail.com",
+        "password": "kDiJq#bU6KrfFpvJgy",
+        "totp": "otpauth://totp/Booking.com:pavel@gmail.com?secret=TTNS4LRWBQCABM6P"
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "4f3e885e-e1e4-37b7-f735-efe608d18011",
+      "organizationId": null,
+      "folderId": "8d116ece-1738-f7d9-3d9c-172411e20b8f",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Ryanair",
+      "notes": "2FA on phone",
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://www.ryanair.com"
+          }
+        ],
+        "username": "jana@gmail.com",
+        "password": "-3?QCEUAs4VgrbjH8v",
+        "totp": "otpauth://totp/Ryanair:jana@gmail.com?secret=YSPSC5LKR4AQXVUP"
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "a31a49dd-2212-6540-0ab7-798807fa22f7",
+      "organizationId": null,
+      "folderId": "6513270e-269e-0d37-f2a7-4de452e6b438",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Slack",
+      "notes": "Recovery codes in the safe",
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://slack.com/signin"
+          }
+        ],
+        "username": "pavel.work@company.cz",
+        "password": "aTZk&L?AG?amJmt4f3",
+        "totp": "otpauth://totp/Slack:pavel.work@company.cz?secret=TOFJYU7JSJC3IBOF"
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "a661f62c-bd65-680c-3b11-85d9348922d7",
+      "organizationId": null,
+      "folderId": "90c192cf-d3ac-94af-0f21-ddb66cad4a26",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Jira",
+      "notes": "Shared with Jana; 2FA on phone",
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://example.atlassian.net"
+          }
+        ],
+        "username": "pavel.work",
+        "password": "Z!gcG+Ja#i?mi&HjJF",
+        "totp": null
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "b578909c-4a75-91f2-7d57-5d17acfb2d5e",
+      "organizationId": null,
+      "folderId": "36f675cc-81e7-4ef5-e8e2-5d940ed90475",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Netflix",
+      "notes": "Old account, keep for history",
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://www.netflix.com/login"
+          }
+        ],
+        "username": "family@gmail.com",
+        "password": "Zj*MfAjtTHPsb*h+Kn",
+        "totp": null
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "4305e986-8629-2bb5-bf5b-411b24491df6",
+      "organizationId": null,
+      "folderId": "36f675cc-81e7-4ef5-e8e2-5d940ed90475",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Spotify",
+      "notes": "Recovery codes in the safe",
+      "favorite": true,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://accounts.spotify.com"
+          }
+        ],
+        "username": "tomas",
+        "password": "%%qAQk&cN#j?!K2BBj",
+        "totp": null
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "53158ce4-0072-1f84-54d1-ac6bd7196189",
+      "organizationId": null,
+      "folderId": "d23f0824-128b-2f33-0c5c-7fd0a6a3a450",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Spotify",
+      "notes": null,
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://accounts.spotify.com"
+          }
+        ],
+        "username": "pavel",
+        "password": "LpXE-+3dva+!4Pt6VZ",
+        "totp": null
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "261f40df-ef82-d1a3-a28c-f7b1491e99f5",
+      "organizationId": null,
+      "folderId": "d23f0824-128b-2f33-0c5c-7fd0a6a3a450",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Seznam",
+      "notes": "2FA on phone",
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://login.szn.cz"
+          }
+        ],
+        "username": "pavel",
+        "password": "3qAbNHYi32jX7LgLog",
+        "totp": null
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "41785bc6-4c3a-c6fc-4820-823157fa49e5",
+      "organizationId": null,
+      "folderId": "a170b338-3926-3059-f28c-105d1fb17c23",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Seznam",
+      "notes": null,
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://login.szn.cz"
+          }
+        ],
+        "username": "tomas",
+        "password": "8RzY7d4Bkg5!sM+grw",
+        "totp": null
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "c08a58d7-5694-7a7a-452e-704d607a4732",
+      "organizationId": null,
+      "folderId": "a170b338-3926-3059-f28c-105d1fb17c23",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Dropbox",
+      "notes": "Shared with Jana",
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://www.dropbox.com/login"
+          }
+        ],
+        "username": "jana@gmail.com",
+        "password": "J4FP*3qwvjB?-D!T!7",
+        "totp": "otpauth://totp/Dropbox:jana@gmail.com?secret=MPFLVFUPXQMB2Y2N"
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "f662222e-4dc4-ac8c-b70b-a858a53fddc9",
+      "organizationId": null,
+      "folderId": "6513270e-269e-0d37-f2a7-4de452e6b438",
+      "type": 1,
+      "reprompt": 0,
+      "name": "Dropbox Work",
+      "notes": "2FA on phone",
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "https://www.dropbox.com/login"
+          }
+        ],
+        "username": "pavel.work@company.cz",
+        "password": "Xr?CmKG24!8Qcre7&+",
+        "totp": "otpauth://totp/DropboxWork:pavel.work@company.cz?secret=Z54PGOJJG5FCAIOC"
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "b2d643a2-6ffb-726a-a2e3-f93a873b9903",
+      "organizationId": null,
+      "folderId": null,
+      "type": 1,
+      "reprompt": 0,
+      "name": "Router admin",
+      "notes": "Shared with Jana",
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "match": null,
+            "uri": "http://192.168.1.1"
+          }
+        ],
+        "username": "admin",
+        "password": "pnjPz2JDabP#",
+        "totp": null
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "a502e8a8-50fc-c626-f57d-170947529194",
+      "organizationId": null,
+      "folderId": "36f675cc-81e7-4ef5-e8e2-5d940ed90475",
+      "type": 2,
+      "reprompt": 0,
+      "name": "Wi-Fi home",
+      "notes": "SSID: Novakovi\nPassword: G&FGd5Qhcz-6kH",
+      "favorite": false,
+      "secureNote": {
+        "type": 0
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "ecd7570b-6ca0-6496-aad7-c7c03a53c176",
+      "organizationId": null,
+      "folderId": "6513270e-269e-0d37-f2a7-4de452e6b438",
+      "type": 2,
+      "reprompt": 0,
+      "name": "Server notes",
+      "notes": "Shared with Jana\nssh deploy@build.example.com",
+      "favorite": false,
+      "secureNote": {
+        "type": 0
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "08ba9bd9-7e31-8ad6-3a0e-a6e15ec69be3",
+      "organizationId": null,
+      "folderId": "9531985d-5d9d-c9f8-1818-e811892f902b",
+      "type": 3,
+      "reprompt": 0,
+      "name": "Visa Fio",
+      "notes": null,
+      "favorite": false,
+      "card": {
+        "cardholderName": "Pavel Novak",
+        "brand": "Visa",
+        "number": "4111111111111111",
+        "expMonth": "7",
+        "expYear": "2029",
+        "code": "123"
+      },
+      "collectionIds": null
+    },
+    {
+      "id": "6ba99d01-b7e4-9f36-568a-8c29b2217139",
+      "organizationId": null,
+      "folderId": "d23f0824-128b-2f33-0c5c-7fd0a6a3a450",
+      "type": 4,
+      "reprompt": 0,
+      "name": "Passport Pavel",
+      "notes": "Renew in 2030",
+      "favorite": false,
+      "identity": {
+        "title": "Mr",
+        "firstName": "Pavel",
+        "middleName": null,
+        "lastName": "Novak",
+        "address1": "Hlavni 1",
+        "address2": null,
+        "address3": null,
+        "city": "Praha",
+        "state": null,
+        "postalCode": "11000",
+        "country": "CZ",
+        "company": null,
+        "email": "pavel@gmail.com",
+        "phone": "+420 600 000 000",
+        "ssn": null,
+        "username": null,
+        "passportNumber": "12345678",
+        "licenseNumber": null
+      },
+      "collectionIds": null
+    }
+  ]
+}
