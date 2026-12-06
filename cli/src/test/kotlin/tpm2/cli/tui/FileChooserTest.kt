@@ -43,15 +43,15 @@ class FileChooserTest {
         dir.resolve("a.txt").writeText("a")
         val (terminal, result) = show { FileChooserDialog("Import", dir) }
         val first = waitFor(terminal) { "a.txt" in it }
-        println(first)
         val fieldRow = first.lines().indexOfFirst { "File" in it && dir.toString() in it }
         val tableRow = first.lines().indexOfFirst { "a.txt" in it && "File " !in it }
         assertTrue(fieldRow in 0 until tableRow, "the field is above the list")
-        assertTrue(dir.resolve("docs").toString() in first, "the highlighted folder")
+        assertTrue(dir.resolve("a.txt").toString() in first, "the highlighted file")
+        val header = first.lines()[tableRow - 2]
+        assertTrue(header.indexOf("Modified") < header.indexOf("Size") && header.indexOf("Size") < header.indexOf("Name"), header)
 
         terminal.addInput(KeyStroke(KeyType.ArrowDown))
-        waitFor(terminal) { dir.resolve("a.txt").toString() in it }
-        terminal.addInput(KeyStroke(KeyType.ArrowUp))
+        waitFor(terminal) { dir.resolve("docs").toString() in it }
         terminal.addInput(KeyStroke(KeyType.Enter)) // opens docs/
         waitFor(terminal) { dir.resolve("docs/export.json").toString() in it }
 

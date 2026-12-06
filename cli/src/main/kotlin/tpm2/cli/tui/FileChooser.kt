@@ -30,12 +30,7 @@ internal class FileChooserDialog(
     private var fileName = suggestedName
     private val path = TextBox(TerminalSize(40, 1))
     private val error = ErrorLabel()
-    private val table = ClickableTable("Name", "Size", "Modified") { showHighlighted() }.apply {
-        setVisibleRows(VISIBLE_ROWS)
-        // A fixed size, so the dialog doesn't depend on the first folder shown.
-        preferredSize = TerminalSize(NAME_WIDTH + SIZE_WIDTH + TIME_WIDTH + 2, VISIBLE_ROWS + 1)
-        setSelectAction { choose() }
-    }
+    private val table = FileList({ showHighlighted() }).apply { setSelectAction { choose() } }
 
     init {
         layout(
@@ -152,29 +147,10 @@ internal class FileChooserDialog(
         error.text = ""
         val visible = entries
             .filter { showHidden || !it.name.startsWith(".") }
-            .sortedWith(compareBy<Path>({ !it.isDirectory() }, { it.name.lowercase() }))
+            .sortedWith(FileList.BY_NAME)
         shown = (if (dir.parent != null) listOf<Path?>(null) else emptyList()) + visible
-
-        // Every cell padded to its column's width, so the columns stay put from folder to folder.
-        val model = TableModel<String>(fit("Name", NAME_WIDTH), "Size".padStart(SIZE_WIDTH), fit("Modified", TIME_WIDTH))
-        fun row(name: String, size: String = "", time: String = "") =
-            model.addRow(fit(name, NAME_WIDTH), size.padStart(SIZE_WIDTH), fit(time, TIME_WIDTH))
-        for (entry in shown) {
-            if (entry == null) {
-                row("..")
-                continue
-            }
-            val isDir = entry.isDirectory()
-            row(
-                if (isDir) entry.name + "/" else entry.name,
-                if (isDir) "" else formatSize(runCatching { entry.fileSize() }.getOrDefault(0)),
-                runCatching { formatTime(entry.getLastModifiedTime().toMillis()) }.getOrDefault(""),
-            )
-        }
-        if (shown.isEmpty()) row("(empty)")
-        table.tableModel = model
         // Start on the first real entry rather than "..".
-        table.selectedRow = if (shown.firstOrNull() == null && shown.size > 1) 1 else 0
+        table.show(shown, selected = if (shown.firstOrNull() == null && shown.size > 1) 1 else 0)
         if (save) {
             // Saving starts with the folder shown, not whatever happens to be highlighted.
             path.text = dir.resolve(fileName).toString()
@@ -185,14 +161,6 @@ internal class FileChooserDialog(
         return true
     }
 
-    private fun fit(text: String, width: Int) = if (text.length <= width) text.padEnd(width) else text.take(width - 1) + "…"
-
-    private companion object {
-        const val VISIBLE_ROWS = 14
-        const val NAME_WIDTH = 46
-        const val SIZE_WIDTH = 9
-        const val TIME_WIDTH = 16
-    }
 }
 
 /** "1.4 MB" style sizes. */

@@ -23,12 +23,13 @@ internal class FolderChooserDialog(title: String, start: Path) : ResultDialog<Pa
     private var shown: List<Path?> = emptyList() // null is ".."
     private val path = TextBox(TerminalSize(40, 1))
     private val error = ErrorLabel()
-    private val table = ClickableTable("Modified", "Size", "Name") { showHighlighted() }.apply {
-        setVisibleRows(VISIBLE_ROWS)
-        // A fixed size, so the dialog doesn't depend on the first folder shown.
-        preferredSize = TerminalSize(TIME_WIDTH + SIZE_WIDTH + NAME_WIDTH + 2, VISIBLE_ROWS + 1)
-        setSelectAction { enter() }
-    }
+    private val table = FileList({ showHighlighted() }) { entry ->
+        when {
+            !entry.isDirectory() -> entry.name
+            entry.resolve(AppFolder.VAULTS_DIR).isDirectory() -> "${entry.name}/  (vaults)"
+            else -> "${entry.name}/"
+        }
+    }.apply { setSelectAction { enter() } }
 
     init {
         layout(
@@ -159,42 +160,12 @@ internal class FolderChooserDialog(title: String, start: Path) : ResultDialog<Pa
         error.text = ""
         val visible = entries
             .filter { showHidden || !it.name.startsWith(".") }
-            .sortedWith(compareBy<Path, String>(String.CASE_INSENSITIVE_ORDER) { it.name })
+            .sortedWith(FileList.BY_NAME)
         shown = (if (dir.parent != null) listOf<Path?>(null) else emptyList()) + visible
-
-        // Every cell padded to its column's width, so the columns stay put from folder to folder.
-        val model = TableModel<String>(fit("Modified", TIME_WIDTH), "Size".padStart(SIZE_WIDTH), fit("Name", NAME_WIDTH))
-        fun row(time: String, size: String, name: String) =
-            model.addRow(fit(time, TIME_WIDTH), size.padStart(SIZE_WIDTH), fit(name, NAME_WIDTH))
-        for (entry in shown) {
-            if (entry == null) {
-                row("", "", "..")
-                continue
-            }
-            val isDir = entry.isDirectory()
-            row(
-                runCatching { formatTime(entry.getLastModifiedTime().toMillis()) }.getOrDefault(""),
-                if (isDir) "" else formatSize(runCatching { entry.fileSize() }.getOrDefault(0)),
-                when {
-                    !isDir -> entry.name
-                    entry.resolve(AppFolder.VAULTS_DIR).isDirectory() -> "${entry.name}/  (vaults)"
-                    else -> "${entry.name}/"
-                },
-            )
-        }
-        table.tableModel = model
-        table.selectedRow = 0
+        table.show(shown)
         path.text = dir.toString()
         path.setCaretPosition(path.text.length)
         return true
     }
 
-    private fun fit(text: String, width: Int) = if (text.length <= width) text.padEnd(width) else text.take(width - 1) + "…"
-
-    private companion object {
-        const val VISIBLE_ROWS = 14
-        const val TIME_WIDTH = 16
-        const val SIZE_WIDTH = 9
-        const val NAME_WIDTH = 46
-    }
 }
