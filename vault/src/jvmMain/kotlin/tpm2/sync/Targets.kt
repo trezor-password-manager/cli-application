@@ -87,7 +87,7 @@ data class RemoteVault(val id: String, val info: tpm2.vault.VaultInfo?) {
  * The vaults [provider] holds, with their names: each one's header is read (small; it isn't
  * encrypted, it only names the vault and the Trezors that open it).
  */
-fun remoteVaults(provider: SyncProvider): List<RemoteVault> = provider.vaults().map { id ->
+fun remoteVaults(provider: SyncProvider, placeId: String = "there"): List<RemoteVault> = provider.vaults().map { id ->
     val info = runCatching {
         val tmp = Files.createTempFile("tpm2-header", ".tmp")
         try {
@@ -102,7 +102,7 @@ fun remoteVaults(provider: SyncProvider): List<RemoteVault> = provider.vaults().
         } finally {
             Files.deleteIfExists(tmp)
         }
-    }.onFailure { syncLog.warn { "can't read the header of vault ${id.take(8)} there: ${it.message}" } }.getOrNull()
+    }.onFailure { syncLog.warn { "can't read the header of vault ${id.take(8)} in $placeId: ${it.message}" } }.getOrNull()
     RemoteVault(id, info)
 }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label.ifEmpty { "\uffff" + it.id } })
 

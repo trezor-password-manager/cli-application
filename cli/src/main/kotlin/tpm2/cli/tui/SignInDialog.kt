@@ -17,9 +17,11 @@ import kotlin.concurrent.thread
 internal class SignInDialog<T : Any>(
     private val auth: GoogleAuth,
     private val openBrowser: (String) -> Boolean,
+    /** The account expected (signing in again): Google suggests it. */
+    loginHint: String? = null,
     private val after: () -> T,
 ) : ResultDialog<T>("Sign in to Google") {
-    private val session = auth.startSignIn()
+    private val session = auth.startSignIn(loginHint)
     private val address = EditField(TerminalSize(50, 1), session.url).apply { isReadOnly = true }
     private val pasted = EditField(TerminalSize(50, 1))
     private val status = hint("Opening the browser…")

@@ -308,7 +308,7 @@ private class TuiApp(
     /** Offers the vaults in newly added places that this computer doesn't have yet. */
     private fun fetchVaults(places: List<SyncTarget>) {
         for (place in places) {
-            val remote = attempt { worker.run("Looking for vaults in ${place.title}…") { remoteVaults(SyncTargets.provider(place)) } } ?: continue
+            val remote = attempt { worker.run("Looking for vaults in ${place.title}…") { remoteVaults(SyncTargets.provider(place), place.id) } } ?: continue
             val missing = remote.filter { localCopy(it.id) == null }
             if (missing.isEmpty()) continue
             val text = "${place.title} has ${missing.size} vault${if (missing.size == 1) "" else "s"} this computer doesn't have.\n\nGet one now?"
@@ -339,7 +339,7 @@ private class TuiApp(
             cells = { listOf(it.title, it.vaults.size.toString()) },
         ).showDialog(gui) ?: return
         val provider = attempt { SyncTargets.provider(place) } ?: return
-        val remote = known ?: attempt { worker.run("Looking for vaults in ${place.title}…") { remoteVaults(provider) } } ?: return
+        val remote = known ?: attempt { worker.run("Looking for vaults in ${place.title}…") { remoteVaults(provider, place.id) } } ?: return
         if (remote.isEmpty()) {
             message("There are no vaults in ${place.title} yet")
             return

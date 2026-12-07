@@ -180,7 +180,7 @@ internal class SyncVaultsCommand : CliktCommand("vaults") {
 
     override fun run() {
         val place = target.workspace.config.syncTarget(id) ?: throw CliktError("No place is called “$id” (see: tpm2 sync list)")
-        val remote = tpm2.sync.remoteVaults(SyncTargets.provider(place))
+        val remote = tpm2.sync.remoteVaults(SyncTargets.provider(place), place.id)
         if (remote.isEmpty()) return echo("There are no vaults in ${place.title} yet.")
         val local = target.folder.vaults().map { it.id }.toSet()
         for (v in remote) {
@@ -204,7 +204,7 @@ internal class SyncCloneCommand : CliktCommand("clone") {
         val workspace = target.workspace
         val place = workspace.config.syncTarget(id) ?: throw CliktError("No place is called “$id” (see: tpm2 sync list)")
         val provider = SyncTargets.provider(place)
-        val remote = tpm2.sync.remoteVaults(provider)
+        val remote = tpm2.sync.remoteVaults(provider, place.id)
         val local = target.folder.vaults().map { it.id }.toSet()
         val wanted = when (val selector = vault) {
             null -> remote.filter { it.id !in local }.also { if (it.isEmpty()) echo("Every vault in ${place.title} is here already.") }

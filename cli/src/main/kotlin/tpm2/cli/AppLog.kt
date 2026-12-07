@@ -21,6 +21,7 @@ internal object AppLog {
 
     /** Sets the log up; before anything logs. Libraries that log with java.util.logging end up there too. */
     fun init() {
+        System.setProperty("kotlin-logging.logStartupMessage", "false") // printed on the terminal otherwise
         runCatching {
             dir.createDirectories()
             // What the log tells (which vaults, when, from where) is for this user only.

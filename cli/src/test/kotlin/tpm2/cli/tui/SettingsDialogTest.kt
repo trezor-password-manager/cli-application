@@ -42,6 +42,8 @@ class SettingsDialogTest {
     }
     private val endpoints = GoogleEndpoints(auth = "http://127.0.0.1:1/auth", token = "http://127.0.0.1:${google.address.port}/token")
     private val forgotten = mutableListOf<String>()
+    private val adopted = mutableListOf<String>()
+    @Volatile private var hint: String? = null
 
     @AfterTest
     fun cleanUp() {
@@ -58,12 +60,14 @@ class SettingsDialogTest {
         openBrowser = { url -> browse(url); true },
         settle = { t, account, _ -> t.copy(name = "Google Drive ($account)", account = account) },
         forget = { forgotten += it.id },
+        adopt = { from, to -> adopted += "${from.id} -> ${to.id}" },
         chooseFolder = { dir },
     )
 
     /** Stands in for the browser: Google sends it back to tpm2 with a code. */
     private fun browse(url: String) {
         val query = URI(url).rawQuery.split('&').associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8) }
+        hint = query["login_hint"]
         val back = query.getValue("redirect_uri") + "/?code=c&state=" + query.getValue("state")
         thread { HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI(back)).build(), HttpResponse.BodyHandlers.discarding()) }
     }
@@ -141,6 +145,40 @@ class SettingsDialogTest {
         assertEquals(setOf("gdrive2", "folder"), saved.addedTargets)
         assertTrue(Files.exists(dir.resolve("gdrive2.json")), "signed in")
         assertTrue(forgotten.isEmpty())
+    }
+
+    @Test
+    fun signingInAgainAsAnotherAccountKeepsThePlacesSignIn() {
+        // The place is b@example.com's; the browser signs in as a@example.com.
+        val place = SyncTarget("gdrive", SyncTarget.GOOGLE_DRIVE, "Google Drive (b@example.com)", account = "b@example.com", vaults = listOf("v1"))
+        val (terminal, result) = show(setup(targets = listOf(place)))
+        waitFor(terminal) { "Privacy mode" in it }
+        terminal.addInput(KeyStroke('3', false, true))
+        waitFor(terminal) { "b@example.com" in it }
+        terminal.addInput(KeyStroke(KeyType.F7))
+        val screen = waitFor(terminal) { "nothing changed" in it }
+        assertTrue("Signed in as a@example.com, not b@example.com" in screen, screen)
+        assertEquals("b@example.com", hint, "Google is told which account is expected")
+        assertEquals(emptyList(), adopted)
+        assertEquals(listOf("gdrive-signing-in"), forgotten)
+        terminal.addInput(KeyStroke(KeyType.F10))
+        result()
+    }
+
+    @Test
+    fun signingInAgainAsTheSameAccountReplacesTheSignIn() {
+        val place = SyncTarget("gdrive", SyncTarget.GOOGLE_DRIVE, "Google Drive (a@example.com)", account = "a@example.com", vaults = listOf("v1"))
+        val (terminal, result) = show(setup(targets = listOf(place)))
+        waitFor(terminal) { "Privacy mode" in it }
+        terminal.addInput(KeyStroke('3', false, true))
+        waitFor(terminal) { "a@example.com" in it }
+        terminal.addInput(KeyStroke(KeyType.F7))
+        val deadline = System.currentTimeMillis() + 5000
+        while (adopted.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertEquals(listOf("gdrive-signing-in -> gdrive"), adopted)
+        assertEquals(emptyList(), forgotten)
+        terminal.addInput(KeyStroke(KeyType.F10))
+        result()
     }
 
     @Test

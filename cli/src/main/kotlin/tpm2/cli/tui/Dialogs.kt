@@ -1,5 +1,6 @@
 package tpm2.cli.tui
 
+import tpm2.cli.appLog
 import com.googlecode.lanterna.SGR
 import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.TextColor
@@ -605,6 +606,10 @@ internal class SyncSetup(
     val openBrowser: (String) -> Boolean = ::openBrowser,
     val settle: (SyncTarget, String?, List<SyncTarget>) -> SyncTarget = { t, a, e -> SyncTargets.settleGoogleTarget(t, a, e) },
     val forget: (SyncTarget) -> Unit = { runCatching { SyncTargets.tokenFile(it).deleteIfExists() } },
+    /** Moves the sign-in of [from] to [to], replacing [to]'s. */
+    val adopt: (from: SyncTarget, to: SyncTarget) -> Unit = { from, to ->
+        java.nio.file.Files.move(SyncTargets.tokenFile(from), SyncTargets.tokenFile(to), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    },
     val chooseFolder: (WindowBasedTextGUI) -> java.nio.file.Path? = { FolderChooserDialog("Folder to sync to", downloadsOrHome().parent ?: downloadsOrHome()).showDialog(it) },
 ) {
     fun signedIn(target: SyncTarget): Boolean = runCatching { auth(target).signedIn }.getOrDefault(false)
@@ -900,15 +905,33 @@ internal class SettingsDialog(
             error.text = "Only Google Drive needs signing in."
             return
         }
+        // Signed in aside first: the place keeps its sign-in unless it's the same account.
+        val scratch = t.copy(id = "${t.id}-signing-in")
         val auth = try {
-            sync.auth(t)
+            sync.auth(scratch)
         } catch (e: Exception) {
             showError(gui(), e)
             return
         }
-        val account = SignInDialog(auth, sync.openBrowser) { Optional(sync.account(auth)) }.showDialog(gui()) ?: return
+        val account = SignInDialog(auth, sync.openBrowser, after = { Optional(sync.account(auth)) }, loginHint = t.account).showDialog(gui())
+        if (account == null) {
+            sync.forget(scratch)
+            return
+        }
         if (account.value != null && t.account != null && account.value != t.account) {
-            error.text = "Signed in as ${account.value}, not ${t.account}: add it with F5 instead."
+            sync.forget(scratch)
+            appLog.warn { "signing in to ${t.id} as another Google account than ${t.id}'s: kept the old sign-in" }
+            error.text = "Signed in as ${account.value}, not ${t.account}: nothing changed. Another account: add it with F5."
+        } else {
+            try {
+                sync.adopt(scratch, t)
+                // A place set up without knowing its account learns it.
+                if (t.account == null && account.value != null) replace(t.copy(account = account.value, name = "Google Drive (${account.value})"))
+                appLog.info { "signed in to ${t.id} again" }
+            } catch (e: Exception) {
+                sync.forget(scratch)
+                showError(gui(), e)
+            }
         }
         showSync()
     }

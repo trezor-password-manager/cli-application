@@ -53,7 +53,7 @@ class GoogleAuth(
      * local port, which completes [SignIn.await]; if the browser runs on another computer, that page
      * doesn't load, and the address it shows can be given to [SignIn.complete] instead.
      */
-    fun startSignIn(): SignIn = SignIn().also { syncLog.info { "Google: signing in (waiting on ${it.redirectAddress})" } }
+    fun startSignIn(loginHint: String? = null): SignIn = SignIn(loginHint).also { syncLog.info { "Google: signing in (waiting on ${it.redirectAddress})" } }
 
     /** Signs in, waiting up to [timeout]: [openBrowser] gets the address to open. */
     fun signIn(openBrowser: (String) -> Unit, timeout: Duration = Duration.ofMinutes(5)) {
@@ -64,7 +64,7 @@ class GoogleAuth(
     }
 
     /** One attempt to sign in; see [startSignIn]. Close it when done (it stops the local server). */
-    inner class SignIn internal constructor() : AutoCloseable {
+    inner class SignIn internal constructor(private val loginHint: String? = null) : AutoCloseable {
         private val verifier = randomUrlSafe(32)
         private val state = randomUrlSafe(16)
         private val answer = CompletableFuture<Map<String, String>>()
@@ -90,6 +90,7 @@ class GoogleAuth(
 
         /** The address to open in a browser. */
         val url: String = endpoints.auth + "?" + form(
+            *listOfNotNull(loginHint?.let { "login_hint" to it }).toTypedArray(), // the account expected, suggested
             "client_id" to clientId,
             "redirect_uri" to redirect,
             "response_type" to "code",
@@ -241,8 +242,11 @@ class GoogleDriveProvider(
         /** Blob name → its files' IDs (the same name can be uploaded twice at the same time). */
         private val ids = mutableMapOf<String, List<String>>()
 
+        private var listed = false
+
         override fun list(): Map<String, Long> {
             ids.clear()
+            listed = true
             val folder = folder(create = false) ?: return emptyMap()
             val sizes = mutableMapOf<String, Long>()
             for (child in children(folder, foldersOnly = false)) {
@@ -262,6 +266,7 @@ class GoogleDriveProvider(
         }
 
         override fun download(name: String, target: Path) {
+            if (!listed) list() // the file IDs come from the listing
             val id = ids[name]?.first() ?: throw SyncException("$name isn't in Google Drive")
             send({ HttpRequest.newBuilder(URI("${endpoints.api}/files/$id?alt=media")).GET() }, BodyHandlers.ofFile(target))
         }

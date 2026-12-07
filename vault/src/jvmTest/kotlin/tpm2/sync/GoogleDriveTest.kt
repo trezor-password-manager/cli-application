@@ -109,6 +109,9 @@ class GoogleDriveTest {
         assertEquals(4, up.uploaded, "three records (created, added, file added) and the file") // the header goes separately
         assertEquals(listOf(id), provider.vaults())
         assertEquals(listOf("tpm2"), drive.namesIn("root"))
+        // Listed by name from a fresh provider (no IDs cached: the header is found by listing).
+        val fresh = GoogleDriveProvider(GoogleAuth("client-1", "secret-1", dir.resolve("token.json"), endpoints), endpoints)
+        assertEquals(listOf("Drive"), remoteVaults(fresh, "g").map { it.label })
 
         // Another computer, another provider instance (no cached IDs).
         val work = AppFolder(dir.resolve("work"))
