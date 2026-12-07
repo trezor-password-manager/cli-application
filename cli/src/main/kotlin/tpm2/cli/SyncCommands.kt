@@ -172,25 +172,57 @@ internal class SyncRemoveCommand : CliktCommand("remove") {
     }
 }
 
-internal class SyncCloneCommand : CliktCommand("clone") {
+internal class SyncVaultsCommand : CliktCommand("vaults") {
     private val target by requireObject<Target>()
     private val id by argument("place", help = "The place's short name (see: tpm2 sync list)")
 
+    override fun help(context: Context) = "List the vaults a place holds, and whether they're in the data folder."
+
+    override fun run() {
+        val place = target.workspace.config.syncTarget(id) ?: throw CliktError("No place is called “$id” (see: tpm2 sync list)")
+        val remote = tpm2.sync.remoteVaults(SyncTargets.provider(place))
+        if (remote.isEmpty()) return echo("There are no vaults in ${place.title} yet.")
+        val local = target.folder.vaults().map { it.id }.toSet()
+        for (v in remote) {
+            val devices = v.info?.devices?.joinToString { it.label.ifEmpty { it.id.take(8) } }.orEmpty()
+            echo("${v.id.take(8)}  ${v.label.ifEmpty { "(no name)" }}" + (if (devices.isEmpty()) "" else "  [$devices]") + (if (v.id in local) "  (here)" else ""))
+        }
+        echo()
+        echo("Get one into ${target.folder.path} with: tpm2 sync clone ${place.id} NAME   (another folder: tpm2 --dir FOLDER sync clone …)")
+    }
+}
+
+internal class SyncCloneCommand : CliktCommand("clone") {
+    private val target by requireObject<Target>()
+    private val id by argument("place", help = "The place's short name (see: tpm2 sync list)")
+    private val vault by argument("vault", help = "The vault to get, by its name or the start of its ID (see: tpm2 sync vaults PLACE); default: every one not here").optional()
+
     override fun help(context: Context) =
-        "Copy the vaults a place holds that aren't in the data folder yet (e.g. on a second computer), and sync them from now on."
+        "Copy vaults from a place into the data folder (--dir chooses which), e.g. on a second computer, and sync them from now on."
 
     override fun run() {
         val workspace = target.workspace
-        var place = workspace.config.syncTarget(id) ?: throw CliktError("No place is called “$id” (see: tpm2 sync list)")
+        val place = workspace.config.syncTarget(id) ?: throw CliktError("No place is called “$id” (see: tpm2 sync list)")
         val provider = SyncTargets.provider(place)
-        var copied = 0
-        val remote = tpm2.sync.cloneVaults(target.folder, place.id, provider) { folder, result ->
-            copied++
-            echo("Copied vault ${runCatching { folder.info().label }.getOrNull()?.ifEmpty { null } ?: folder.id.take(8)}: $result")
+        val remote = tpm2.sync.remoteVaults(provider)
+        val local = target.folder.vaults().map { it.id }.toSet()
+        val wanted = when (val selector = vault) {
+            null -> remote.filter { it.id !in local }.also { if (it.isEmpty()) echo("Every vault in ${place.title} is here already.") }
+            else -> {
+                val byName = remote.filter { it.label.equals(selector, ignoreCase = true) }
+                val matches = byName.ifEmpty { remote.filter { it.id.startsWith(selector.lowercase()) } }
+                when (matches.size) {
+                    1 -> matches
+                    0 -> throw CliktError("${place.title} has no vault “$selector” (see: tpm2 sync vaults ${place.id})")
+                    else -> throw CliktError("Several vaults match “$selector”; give the start of the ID (see: tpm2 sync vaults ${place.id})")
+                }
+            }
         }
-        if (copied == 0) echo("Every vault in ${place.title} is here already.")
-        place = place.copy(vaults = (place.vaults + remote).distinct())
-        workspace.saveSyncTarget(place)
+        for (v in wanted) {
+            val (folder, result) = tpm2.sync.cloneVault(target.folder, place.id, provider, v.id)
+            echo("${if (v.id in local) "Synced" else "Copied"} vault ${v.label.ifEmpty { v.id.take(8) }} into ${folder.path}: $result")
+        }
+        if (wanted.isNotEmpty()) workspace.config.syncTarget(place.id)?.let { workspace.saveSyncTarget(it.copy(vaults = (it.vaults + wanted.map { v -> v.id }).distinct())) }
     }
 }
 

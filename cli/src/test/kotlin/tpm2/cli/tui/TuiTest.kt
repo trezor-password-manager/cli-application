@@ -278,6 +278,47 @@ class TuiTest {
     }
 
     @Test
+    fun getsAVaultFromASyncPlaceIntoAChosenFolder() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        // On another computer: a vault "Family", synced to a folder ("the cloud").
+        val elsewhere = AppFolder(dir.resolve("elsewhere"))
+        val cloud = tpm2.sync.FolderProvider(dir.resolve("cloud"))
+        val family = elsewhere.createVault(trezor, "Family").use { it.add("Netflix", "fam", "", Secret("pw")); it.id }
+        tpm2.sync.VaultSync(elsewhere.vault(family), "cloud", cloud.store(family)).run()
+        // Here: a vault of its own, and the same place set up.
+        val folder = AppFolder(dir.resolve("data"))
+        val own = folder.createVault(trezor, "One").use { it.add("GitHub", "pavel", "", Secret("pw")); it.id }
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        val place = tpm2.vault.SyncTarget("folder", tpm2.vault.SyncTarget.FOLDER, "Folder cloud", path = dir.resolve("cloud").toString())
+        configFile.save(AppConfig(sync = listOf(place)).opened(folder.path.toAbsolutePath().normalize().toString(), own))
+        val terminal = DefaultVirtualTerminal(TerminalSize(110, 30))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
+        waitFor(terminal) { "GitHub" in it }
+
+        terminal.addInput(KeyStroke('v', false, true)) // Alt+V: the vault list
+        waitFor(terminal) { "Get a vault from a sync place" in it }
+        repeat(2) { terminal.addInput(KeyStroke(KeyType.ArrowDown)) }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val list = waitFor(terminal) { "Get a vault from Folder cloud" in it }
+        assertTrue(list.lines().any { "Family" in it && family.take(8) in it && "Black belt" in it }, list)
+        terminal.addInput(KeyStroke(KeyType.Enter)) // the only one
+        waitFor(terminal) { "Where to keep “Family”" in it }
+        // Another folder, typed into the field (it doesn't exist yet: created).
+        terminal.addInput(KeyStroke(KeyType.ReverseTab))
+        terminal.addInput(KeyStroke('a', true, false))
+        dir.resolve("second").toString().forEach { terminal.addInput(KeyStroke(it, false, false)) }
+        terminal.addInput(KeyStroke(KeyType.F2))
+        waitFor(terminal) { "Create the folder" in it }
+        terminal.addInput(KeyStroke(KeyType.F2))
+        // Copied, and opened from there.
+        waitFor(terminal) { "Netflix" in it }
+        assertEquals(listOf(family), AppFolder(dir.resolve("second")).vaults().map { it.id })
+        assertEquals(listOf(family), AppConfigFile(dir.resolve("config.json")).load().syncTarget("folder")!!.vaults)
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
     fun cancellingAnEditWithChangesAsksFirst() {
         val (terminal, ui) = start()
         waitFor(terminal) { "GitHub" in it && "Black belt" in it }

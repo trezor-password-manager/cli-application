@@ -78,6 +78,44 @@ fun cloneVaults(folder: AppFolder, targetId: String, provider: SyncProvider, onC
     return remote
 }
 
+/** A vault in a sync place: its ID and what its header tells (name, Trezors), if it could be read. */
+data class RemoteVault(val id: String, val info: tpm2.vault.VaultInfo?) {
+    val label: String get() = info?.label.orEmpty()
+}
+
+/**
+ * The vaults [provider] holds, with their names: each one's header is read (small; it isn't
+ * encrypted, it only names the vault and the Trezors that open it).
+ */
+fun remoteVaults(provider: SyncProvider): List<RemoteVault> = provider.vaults().map { id ->
+    val info = runCatching {
+        val tmp = Files.createTempFile("tpm2-header", ".tmp")
+        try {
+            provider.store(id).download(tpm2.vault.Vault.HEADER, tmp)
+            val bytes = Files.readAllBytes(tmp)
+            tpm2.vault.Vault.info(object : tpm2.vault.VaultStorage {
+                override fun read(name: String) = bytes.takeIf { name == tpm2.vault.Vault.HEADER }
+                override fun write(name: String, data: ByteArray) = throw UnsupportedOperationException()
+                override fun delete(name: String) = throw UnsupportedOperationException()
+                override fun list(dir: String) = emptyList<String>()
+            })
+        } finally {
+            Files.deleteIfExists(tmp)
+        }
+    }.onFailure { syncLog.warn { "can't read the header of vault ${id.take(8)} there: ${it.message}" } }.getOrNull()
+    RemoteVault(id, info)
+}.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label.ifEmpty { "\uffff" + it.id } })
+
+/**
+ * Copies vault [vaultId] from [provider] (place [targetId]) into [folder], or brings the copy
+ * there up to date if it's there already. Returns its local folder.
+ */
+fun cloneVault(folder: AppFolder, targetId: String, provider: SyncProvider, vaultId: String): Pair<VaultFolder, SyncResult> {
+    val vault = folder.vault(vaultId)
+    syncLog.info { "getting vault ${vaultId.take(8)} from $targetId into ${folder.path}" }
+    return vault to VaultSync(vault, targetId, provider.store(vaultId)).run()
+}
+
 /** The outcome of syncing with one target. */
 data class TargetResult(val target: SyncTarget, val result: SyncResult?, val error: Exception?) {
     override fun toString() = "${target.title}: " + (error?.let { it.message ?: it.javaClass.simpleName } ?: result.toString())

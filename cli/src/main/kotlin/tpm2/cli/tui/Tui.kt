@@ -1,9 +1,11 @@
 package tpm2.cli.tui
 
+import tpm2.sync.RemoteVault
+import tpm2.sync.cloneVault
+import tpm2.sync.remoteVaults
 import tpm2.cli.appLog
 import kotlin.io.path.deleteIfExists
 import tpm2.vault.SyncTarget
-import tpm2.sync.cloneVaults
 import tpm2.sync.SyncTargets
 import com.googlecode.lanterna.SGR
 import com.googlecode.lanterna.TerminalSize
@@ -272,11 +274,11 @@ private class TuiApp(
     }
 
     /** F9: the settings, and the open vault's name. */
-    private fun editSettings() {
+    private fun editSettings(tab: Int = 0) {
         val vault = vault
         val setup = SyncSetup(vault?.id, workspace.config.sync, chooseFolder = { FolderChooserDialog("Folder to sync to", folder.path).showDialog(it) })
         val paths = SettingsPaths(workspace.configPath, tpm2.cli.AppLog.file, folder.path)
-        val result = SettingsDialog(settings, vault?.label, vault?.devices.orEmpty(), setup, paths).showDialog(gui) ?: return
+        val result = SettingsDialog(settings, vault?.label, vault?.devices.orEmpty(), setup, paths, tab).showDialog(gui) ?: return
         if (attempt { workspace.saveSettings(result.settings) } == null) return
         if (result.settings != settings) appLog.info { "settings saved: privacy mode ${if (result.settings.privacyMode) "on" else "off"}, generator ${result.settings.generator}" }
         settings = result.settings
@@ -303,25 +305,70 @@ private class TuiApp(
         message("Settings saved")
     }
 
-    /** Offers to copy the vaults in newly added places that this folder doesn't have yet. */
+    /** Offers the vaults in newly added places that this computer doesn't have yet. */
     private fun fetchVaults(places: List<SyncTarget>) {
         for (place in places) {
-            val local = folder.vaults().map { it.id }.toSet()
-            val remote = attempt { worker.run("Looking for vaults in ${place.title}…") { SyncTargets.provider(place).vaults() } } ?: continue
-            val missing = remote - local
+            val remote = attempt { worker.run("Looking for vaults in ${place.title}…") { remoteVaults(SyncTargets.provider(place)) } } ?: continue
+            val missing = remote.filter { localCopy(it.id) == null }
             if (missing.isEmpty()) continue
-            val text = "${place.title} has ${missing.size} vault${if (missing.size == 1) "" else "s"} that aren't in\n${folder.path}\n\nCopy ${if (missing.size == 1) "it" else "them"} here?"
-            if (!confirm(gui, "Vaults found", text)) continue
-            val copied = attempt {
-                worker.run("Copying vaults from ${place.title}…") {
-                    cloneVaults(folder, place.id, SyncTargets.provider(place)).also { appLog.info { "copied vaults from ${place.id}: ${it.size} there" } }
-                }
-            } ?: continue
-            // They're synced with this place from now on.
-            workspace.config.syncTarget(place.id)?.let { workspace.saveSyncTarget(it.copy(vaults = (it.vaults + copied).distinct())) }
-            updateChoosers()
-            if (vault == null) openFolder(folder, null)
+            val text = "${place.title} has ${missing.size} vault${if (missing.size == 1) "" else "s"} this computer doesn't have.\n\nGet one now?"
+            if (confirm(gui, "Vaults found", text)) getVault(place, remote)
         }
+    }
+
+    /** Where vault [id] is on this computer: in the current folder or a recent one; `null` if nowhere. */
+    private fun localCopy(id: String): java.nio.file.Path? =
+        (listOf(folder.path) + workspace.recentFolders).distinct().firstOrNull { dir ->
+            runCatching { AppFolder(dir).vaults().any { it.id == id } }.getOrDefault(false)
+        }
+
+    /**
+     * Gets a vault from a sync place: chooses the place (if there are several), lists its vaults by
+     * name, asks where to keep the chosen one on this computer, copies it there and opens it.
+     */
+    private fun getVault(given: SyncTarget? = null, known: List<RemoteVault>? = null) {
+        val places = workspace.config.sync
+        if (places.isEmpty()) {
+            if (confirm(gui, "No sync places", "Vaults are got from a sync place (Google Drive, a folder),\nand none is set up yet.\n\nSet one up now (Settings → Sync)?")) {
+                editSettings(tab = 2)
+            }
+            return
+        }
+        val place = given ?: places.singleOrNull() ?: ChooseDialog(
+            "Get a vault", "Which place to get it from?", listOf("Place", "Vaults synced"), places,
+            cells = { listOf(it.title, it.vaults.size.toString()) },
+        ).showDialog(gui) ?: return
+        val provider = attempt { SyncTargets.provider(place) } ?: return
+        val remote = known ?: attempt { worker.run("Looking for vaults in ${place.title}…") { remoteVaults(provider) } } ?: return
+        if (remote.isEmpty()) {
+            message("There are no vaults in ${place.title} yet")
+            return
+        }
+        val chosen = ChooseDialog(
+            "Get a vault from ${place.title}",
+            "Choose the vault to copy to this computer. It opens with any Trezor that has its seed.",
+            listOf("Vault", "ID", "Trezors", "On this computer"),
+            remote,
+            cells = { v ->
+                listOf(
+                    v.label.ifEmpty { "(no name)" },
+                    v.id.take(8),
+                    v.info?.devices?.joinToString { it.label.ifEmpty { it.id.take(8) } }.orEmpty().ifEmpty { "-" },
+                    localCopy(v.id)?.let { shortPath(it, 30) } ?: "",
+                )
+            },
+            hintFor = { v -> localCopy(v.id)?.let { "Already in $it: getting it again only syncs it." } ?: "" },
+            chooseLabel = "Get",
+        ).showDialog(gui) ?: return
+        val name = chosen.label.ifEmpty { chosen.id.take(8) }
+        val start = localCopy(chosen.id) ?: folder.path
+        val destination = FolderChooserDialog("Where to keep “$name” on this computer", start).showDialog(gui) ?: return
+        val target = AppFolder(destination)
+        attempt { worker.run("Copying “$name” from ${place.title}…") { cloneVault(target, place.id, provider, chosen.id) } } ?: return
+        // Synced with this place from now on.
+        workspace.config.syncTarget(place.id)?.let { attempt { workspace.saveSyncTarget(it.copy(vaults = (it.vaults + chosen.id).distinct())) } }
+        appLog.info { "vault ${chosen.id.take(8)} got from ${place.id} into ${target.path}" }
+        openFolder(target, chosen.id)
     }
 
     /**
@@ -482,7 +529,8 @@ private class TuiApp(
                 (if (available) "● " else "  ") + name,
                 if (available) Colors.available else Colors.unavailable,
             ) { if (vault.id != vaultFolder?.id) unlock(vault) }
-        } + DropdownItem("  New vault…", Colors.hint) { createVault() }
+        } + DropdownItem("  New vault…", Colors.hint) { createVault() } +
+            DropdownItem("  Get a vault from a sync place…", Colors.hint) { getVault() }
         vaultBox.selected = vaults.indexOfFirst { it.first.id == open }.coerceAtLeast(0)
     }
 

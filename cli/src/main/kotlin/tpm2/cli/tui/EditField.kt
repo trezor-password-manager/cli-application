@@ -89,6 +89,7 @@ internal open class EditField(
     private fun mouse(action: MouseAction): Interactable.Result {
         when (action.actionType) {
             MouseActionType.CLICK_DOWN -> {
+                if (!isFocused) takeFocus()
                 val at = positionAt(action.position)
                 val now = System.currentTimeMillis()
                 val double = at == lastClickAt && now - lastClick < DOUBLE_CLICK_MS

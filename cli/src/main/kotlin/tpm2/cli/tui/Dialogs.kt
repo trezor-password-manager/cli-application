@@ -624,6 +624,8 @@ internal class SettingsDialog(
     devices: List<DeviceHint>,
     private val sync: SyncSetup = SyncSetup(null, emptyList()),
     private val paths: SettingsPaths? = null,
+    /** The tab to start on: 0 General, 1 Generator, 2 Sync. */
+    private val initialTab: Int = 0,
 ) : ResultDialog<SettingsResult>("Settings") {
     override val confirmDiscard = true
 
@@ -754,6 +756,7 @@ internal class SettingsDialog(
             cancelKey(),
         )
         showSync()
+        if (initialTab != 0) tabs.select(initialTab)
     }
 
     override fun formParts(): List<Component> = listOf(component) + pageList

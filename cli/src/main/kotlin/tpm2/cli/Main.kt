@@ -425,7 +425,7 @@ fun main(args: Array<String>) {
     val command = Tpm2().subcommands(
         TuiCommand(), DeviceCommand(), InitCommand(), VaultsCommand(), LabelCommand(), ListCommand(), ShowCommand(), AddCommand(), EditCommand(), RemoveCommand(),
         ImportCommand(),
-        SyncCommand().subcommands(SyncAddCommand(), SyncListCommand(), SyncRemoveCommand(), SyncCloneCommand()),
+        SyncCommand().subcommands(SyncAddCommand(), SyncListCommand(), SyncRemoveCommand(), SyncVaultsCommand(), SyncCloneCommand()),
     )
     // The command only, not its arguments (one may be a title or a search).
     val name = args.firstOrNull { it in command.registeredSubcommandNames() } ?: "tui"

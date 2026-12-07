@@ -140,4 +140,21 @@ class VaultSyncTest {
         assertNotNull(results[0].error)
         assertNull(results[1].error)
     }
+
+    @Test
+    fun aPlaceListsItsVaultsByNameAndOneCanBeGot() {
+        val personal = home.createVault(device, "Personal").use { it.add("Mail", "u", "", Secret("p")); it.id }
+        val family = home.createVault(device, "Family").use { it.id }
+        sync(home, personal)
+        sync(home, family)
+        val listed = remoteVaults(cloud)
+        assertEquals(listOf("Family", "Personal"), listed.map { it.label })
+        assertEquals(listOf("dev1"), listed.first().info!!.devices.map { it.id })
+        // Only the chosen one comes to the other computer.
+        val (folder, result) = cloneVault(work, "cloud", cloud, personal)
+        assertEquals(work.vault(personal).path, folder.path)
+        assertTrue(result.downloaded > 0)
+        assertEquals(listOf(personal), work.vaults().map { it.id })
+        open(work, personal).use { assertEquals(listOf("Mail"), it.entries.map { e -> e.title }) }
+    }
 }

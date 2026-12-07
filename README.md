@@ -318,9 +318,14 @@ written.
 
 **Setting it up** in the full-screen interface: F9 Settings → *Sync* tab (or Alt+3). F5 adds a
 Google Drive account, F6 a folder; Enter or Space on a row chooses whether the open vault syncs
-there; F7 signs in again, F8 removes a place. F2 saves. Places added there that already hold vaults
-this computer doesn't have (a **second computer**) offer to copy them, and they open with the same
-Trezor (or one with the same seed and passphrase).
+there; F7 signs in again, F8 removes a place. F2 saves.
+
+**Getting a vault** that's in a place but not on this computer (a **second computer**, or a vault
+someone shares through a family account): Alt+V → *Get a vault from a sync place…*. Choose the
+place (if there are several) and the vault, listed by name with the Trezors that open it and
+whether it's on this computer already, then the folder to keep it in. It's copied there, opened
+(with any Trezor that has its seed and passphrase) and synced from then on. Adding a place that
+holds vaults this computer doesn't have offers the same.
 
 Several places of the same kind are fine, e.g. a personal Google account for one vault and a Google
 account shared with the family for another. Each vault chooses its places.
@@ -334,7 +339,10 @@ tpm2 sync add folder ~/Dropbox/tpm2
 tpm2 sync                   # sync now
 tpm2 sync list              # where vaults are synced
 tpm2 sync remove gdrive     # stop syncing this vault there (what's there is kept)
-tpm2 sync clone gdrive      # copy the vaults there that aren't here yet (a second computer)
+tpm2 sync vaults gdrive     # the vaults there, by name
+tpm2 sync clone gdrive Family                 # get one of them into the data folder
+tpm2 --dir ~/vaults sync clone gdrive Family  # … into another folder
+tpm2 sync clone gdrive      # every vault there that isn't here yet
 ```
 
 **Signing in to Google** opens the browser and also puts the address in the clipboard (and shows
@@ -521,7 +529,8 @@ tpm2 [--dir FOLDER] [--vault ID] [<command>]
                          sync the vault there from now on
   sync list              where vaults are synced
   sync remove PLACE      stop syncing the vault there
-  sync clone PLACE       copy the vaults there that aren't here yet
+  sync vaults PLACE      the vaults a place holds, by name
+  sync clone PLACE [VAULT]  get a vault from there (by name or ID start), or every one not here yet
 ```
 
 ### Importing

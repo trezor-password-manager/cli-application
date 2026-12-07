@@ -63,9 +63,12 @@ internal fun tuiTheme(): SimpleTheme {
     ).apply {
         // Without this the dialogs' shadow is drawn in the base colors and just blanks what's below.
         addOverride(WindowShadowRenderer::class.java, TextColor.ANSI.BLACK_BRIGHT, TextColor.ANSI.BLACK)
-        addOverride(TextBox::class.java, Colors.field, Colors.fieldBackground)
-            .setActive(Colors.focused, Colors.focusedBackground)
-            .setSelected(Colors.focused, Colors.focusedBackground)
+        // (Looked up by the exact class: the subclass needs it too.)
+        for (field in listOf(TextBox::class.java, EditField::class.java)) {
+            addOverride(field, Colors.field, Colors.fieldBackground)
+                .setActive(Colors.focused, Colors.focusedBackground)
+                .setSelected(Colors.focused, Colors.focusedBackground)
+        }
         // A check box's [x] is a field; its label is plain text. (Focused: active for the label, pre-light for the box.)
         addOverride(CheckBox::class.java, base, base)
             .setActive(base, base, SGR.BOLD)

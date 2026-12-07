@@ -196,4 +196,31 @@ class EditFieldTest {
         assertEquals("st\nsecond\nth", f.selectedText)
         screen.stopScreen()
     }
+
+    @Test
+    fun unfocusedFieldsAreBlueAndAClickFocusesThem() {
+        val terminal = com.googlecode.lanterna.terminal.virtual.DefaultVirtualTerminal(TerminalSize(40, 5))
+        val screen = com.googlecode.lanterna.screen.TerminalScreen(terminal).also { it.startScreen() }
+        val gui = com.googlecode.lanterna.gui2.MultiWindowTextGUI(screen)
+        gui.theme = tuiTheme()
+        val first = field("one")
+        val second = field("two")
+        gui.addWindow(com.googlecode.lanterna.gui2.BasicWindow().apply {
+            setHints(listOf(com.googlecode.lanterna.gui2.Window.Hint.NO_DECORATIONS, com.googlecode.lanterna.gui2.Window.Hint.FIXED_POSITION))
+            position = com.googlecode.lanterna.TerminalPosition.TOP_LEFT_CORNER
+            component = com.googlecode.lanterna.gui2.Panel().apply { addComponent(first); addComponent(second) }
+        })
+        first.takeFocus()
+        gui.updateScreen()
+        fun background(row: Int) = terminal.getBufferCharacter(com.googlecode.lanterna.TerminalPosition(1, row)).backgroundColor
+        assertEquals(Colors.focusedBackground, background(0))
+        assertEquals(Colors.fieldBackground, background(1), "not focused: a field's own blue")
+        // A click on the second field focuses it.
+        gui.activeWindow.handleInput(com.googlecode.lanterna.input.MouseAction(com.googlecode.lanterna.input.MouseActionType.CLICK_DOWN, 1, com.googlecode.lanterna.TerminalPosition(1, 1)))
+        gui.updateScreen()
+        assertEquals(true, second.isFocused)
+        assertEquals(Colors.fieldBackground, background(0))
+        assertEquals(Colors.focusedBackground, background(1))
+        screen.stopScreen()
+    }
 }
