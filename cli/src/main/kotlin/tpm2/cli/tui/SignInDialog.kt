@@ -29,7 +29,7 @@ internal class SignInDialog<T : Any>(
     @Volatile private var done = false
 
     init {
-        val copy = { error.text = ""; status.text = EditField.clipboard?.copy(session.url)?.let { "Address: $it" } ?: "No clipboard." }
+        val copy = { error.text = ""; toast(EditField.clipboard?.copy(session.url)?.let { if (it == "Copied.") "Address copied." else it } ?: "No clipboard here.") }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 addComponent(Label("Sign in in the browser and allow tpm2 to use its own files in your Google Drive\n(it can't see anything else there)."))

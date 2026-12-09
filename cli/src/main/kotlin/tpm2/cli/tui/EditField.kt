@@ -149,7 +149,7 @@ internal open class EditField(
         val text = selectedText
         if (text.isEmpty() || mask != null) return false
         val clipboard = clipboard ?: return false
-        if (secret) clipboard.copySecret(text) else clipboard.copy(text)
+        Toast.show(textGUI, if (secret) clipboard.copySecret(text, "Selection") else clipboard.copy(text))
         return true
     }
 

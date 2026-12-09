@@ -140,32 +140,6 @@ class MergeTest {
         assertEquals(views[0], views[2])
     }
 
-    @Test
-    fun formatThreeIsConvertedInPlace() {
-        home.blobs[Vault.HEADER] = formatThreeVault(device, "Old vault")
-        assertEquals(3, Vault.info(home).version)
-        assertEquals("Old vault", Vault.info(home).label)
-        val copy = home.copy()
-        val entry = open(home).use { vault ->
-            assertEquals(1, device.confirmations, "converting confirms once")
-            assertEquals("Old vault", vault.label)
-            assertEquals(listOf("old.pdf"), vault.files.map { it.name })
-            val e = vault.entries.single()
-            assertEquals(2, e.versions)
-            // The fingerprints still match: an unchanged password adds no version.
-            vault.edit(e.id, password = "s3cret", relabel = false)
-            assertEquals(2, vault.entry(e.id).versions)
-            assertEquals("s3cret", vault.reveal(e.id).latest.secret.password)
-            e
-        }
-        assertEquals(Vault.VERSION, Vault.info(home).version)
-        assertNotNull(home.blobs["${Vault.HEADER}.format3"], "the old file is kept")
-
-        // The same old vault converted on another computer merges without duplicates.
-        open(copy).close()
-        home.exchange(copy)
-        open(home).use { assertEquals(entry.versions, it.entry(entry.id).versions) }
-    }
 
     @Test
     fun damagedRecordsAreSkippedAndReported() {

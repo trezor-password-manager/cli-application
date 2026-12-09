@@ -26,8 +26,8 @@ records ───(vault key, 1 confirmation on device)──▶ list of entries,
    only wrapped by the Trezor (in a *key slot* in the header). Unlocking it shows the
    list of entries (title, username, URL, public note) but none of the passwords. You confirm
    **once** on the device per session.
-2. **Entry layer.** Each entry has its own X25519 key pair. Every version's password and secret note
-   are sealed to the entry's *public* key. The *private* key is stored only wrapped by the Trezor, so
+2. **Entry layer.** Each entry has its own X25519 key pair. Every version's password, secret note
+   and 2FA key are sealed to the entry's *public* key. The *private* key is stored only wrapped by the Trezor, so
    revealing asks the device for confirmation and shows `Unlock <title> for <username>?` on its
    screen. Malware that has opened the vault still cannot read any password without you approving
    each entry on the device.
@@ -201,13 +201,8 @@ after a command changed it. Records written meanwhile elsewhere are kept and mer
 
 A record that can't be decrypted (damaged, or not of this vault) is skipped.
 
-**Older formats.** A format 3 vault (one `vault.tpm2` holding everything) is converted in place
-when you first open it: one confirmation, its content becomes the first snapshot, and the old file
-stays as `vault.tpm2.format3`. Two copies of the same format 3 vault converted on different
-computers merge without duplicates. A format 2 vault (`vault.tpm2` directly in the data folder) is
-converted when you first open it too, its files moving into the vault's folder; the old file stays
-as `vault.tpm2.format2`. Format 1 (early development versions) is no longer supported. Delete the
-old files once you're happy.
+**Older formats.** Vaults made by development versions before format 4 can't be opened; tpm2 says
+so. Create a new vault (and import, e.g. from a Bitwarden export).
 
 Writes are atomic: the app writes a temporary file, then renames it.
 
@@ -261,7 +256,7 @@ notes, keys, PINs, passphrases, sign-in tokens):
 
 - starts and ends, the Trezor connecting, PIN and passphrase requests (not what was typed),
   confirmations cancelled;
-- vaults unlocked, opened, created, converted and locked;
+- vaults unlocked, opened, created and locked;
 - every change written, and every record merged from elsewhere, with what it brought: entries added,
   new versions, versions and entries marked removed, files added or removed, a rename. Squashes
   (which records went into which snapshot, and which were deleted);
@@ -478,11 +473,22 @@ shows hidden files, and you can also type a name or path (`~` is your home folde
 `~/Downloads` if there is one and remembers the last folder.
 
 Every dialog has its own key bar in the same style (the main one is hidden while a dialog is open):
-F2 saves or confirms, F10 or Esc cancels or closes. In the entry form F3 generates a password, and
-when editing, F4 reveals the current password and secret note (one confirmation on the Trezor) so you
-can see and change them; renaming the entry afterwards needs no second confirmation. When revealing
-an entry, F2 shows or hides the password, F3 copies it, F6 copies the username, and F7 / F8 (or
-PgUp / PgDn) page through older versions; the header says which fields changed.
+F2 saves or confirms, F10 or Esc cancels or closes. Feedback such as "Password copied" appears on the
+bottom line of the screen and fades after a few seconds (it's in the log too); errors still open a dialog to be
+dismissed. In the entry form F3 generates a password, and
+when editing, F4 reveals the current password, secret note and 2FA key (one confirmation on the
+Trezor) so you can see and change them; renaming the entry afterwards needs no second confirmation.
+When revealing an entry, F2 shows or hides the password, F3 copies it, F4 copies the 2FA code, F6
+copies the username, and F7 / F8 (or PgUp / PgDn) page through older versions; the header says which
+fields changed.
+
+**2-step codes (TOTP).** An entry can hold the key for the 6-digit codes of an authenticator app:
+in the entry form, *2FA key* takes the `otpauth://totp/…` address (what the site's QR code holds;
+most sites also offer it as text) or the secret shown for typing in (`JBSW Y3DP …`). The live code
+shows next to it (F5 copies it), and in the revealed entry (F4 copies it), with the seconds it has left. The key is sealed like the
+password, so seeing a code asks the Trezor. Bitwarden imports bring their TOTP keys along. Keep
+a second factor elsewhere too if you want the password and the code not to depend on the same
+device.
 
 **Settings** (F9):
 - *Vault*: the open vault's name, and the Trezors known to open it.
@@ -512,14 +518,14 @@ tpm2 [--dir FOLDER] [--vault ID] [<command>]
   label [NAME]           show or change the vault's name
   list  [QUERY...]       unlock the vault and list entries, optionally only matching ones
   show  <entry> [--history]
-                         reveal an entry's password and note (confirm on device);
+                         reveal an entry's password, 2FA code and note (confirm on device);
                          --history shows every version
-  add   --title T [--username U] [--url URL] [--public-note TEXT] [--generate]
+  add   --title T [--username U] [--url URL] [--public-note TEXT] [--generate] [--totp]
                          add an entry; asks for (or generates) the password,
-                         then asks for the secret note
+                         then asks for the secret note (and the 2FA key)
   edit  <entry> [--title T] [--username U] [--url URL] [--public-note TEXT]
-                [--password | --generate] [--note]
-                         change an entry
+                [--password | --generate] [--note] [--totp]
+                         change an entry (--totp: a new 2FA key; empty removes it)
   remove <entry>         delete an entry
   import FILE [--format F] [--dry-run]
                          import entries from another password manager

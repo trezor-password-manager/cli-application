@@ -64,3 +64,9 @@ private fun gcm(mode: Int, key: ByteArray, iv: ByteArray, aad: ByteArray): Ciphe
         updateAAD(aad)
     }
 }
+
+internal actual fun hmac(algorithm: String, key: ByteArray, data: ByteArray): ByteArray =
+    Mac.getInstance("Hmac$algorithm").run {
+        init(SecretKeySpec(key, "Hmac$algorithm"))
+        doFinal(data)
+    }

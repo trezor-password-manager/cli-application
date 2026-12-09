@@ -83,6 +83,7 @@ class Vault private constructor(
                     Secret(
                         SealedBox.open(privateKey, publicKey, v.password, aad(id, PASSWORD)).decodeToString(),
                         SealedBox.open(privateKey, publicKey, v.note, aad(id, NOTE)).decodeToString(),
+                        v.totp?.let { SealedBox.open(privateKey, publicKey, it, aad(id, TOTP)).decodeToString() }.orEmpty(),
                     ),
                 )
             }
@@ -101,6 +102,9 @@ class Vault private constructor(
         val entry = stored(id)
         return entry.current.noteFingerprint != fingerprint(id, NOTE, "")
     }
+
+    /** Whether the entry's latest version has a TOTP key (2-step codes), without revealing it. */
+    fun hasTotp(id: String): Boolean = stored(id).current.totpFingerprint.let { it != null && it != fingerprint(id, TOTP, "") }
 
     /** Adds an entry. Needs no confirmation on the device. */
     fun add(title: String, username: String, url: String, secret: Secret, publicNote: String = ""): Entry =
@@ -135,9 +139,11 @@ class Vault private constructor(
         publicNote: String? = null,
         revealed: Revealed? = null,
         relabel: Boolean = true,
+        totp: String? = null,
     ): Entry {
+        totp?.let { require(Totp.isValid(it)) { "That's not a TOTP key (an otpauth:// address or a base32 secret)" } }
         val old = stored(id)
-        val updated = changed(old, title, username, url, publicNote, password, note, now())
+        val updated = changed(old, title, username, url, publicNote, password, note, now(), totp?.trim())
             ?.let { if (relabel) relabeled(it, revealed) else it }
             ?: return old.toEntry()
         commit(VaultContent(entries = listOf(updated.delta())))
@@ -235,7 +241,7 @@ class Vault private constructor(
                 ImportItem(new, null, ImportAction.ADD)
             } else {
                 val s = new.secret
-                val differs = changed(match, new.title, new.username, new.url, new.publicNote, s.password, s.note, 0) != null
+                val differs = changed(match, new.title, new.username, new.url, new.publicNote, s.password, s.note, 0, s.totp.trim()) != null
                 ImportItem(new, match.id, if (differs) ImportAction.UPDATE else ImportAction.UNCHANGED)
             }
         }
@@ -261,7 +267,7 @@ class Vault private constructor(
                 ImportAction.UPDATE, ImportAction.UNCHANGED -> {
                     val old = byId[item.existingId] ?: throw EntryNotFoundException(item.existingId ?: "")
                     val s = new.secret
-                    val version = changed(old, new.title, new.username, new.url, new.publicNote, s.password, s.note, now)
+                    val version = changed(old, new.title, new.username, new.url, new.publicNote, s.password, s.note, now, s.totp.trim())
                     val importId = new.importId ?: old.importId
                     if (version != null || importId != old.importId) {
                         changed += (version?.delta() ?: old.copy(versions = emptyList(), removed = emptySet()))
@@ -410,6 +416,8 @@ class Vault private constructor(
                 note = SealedBox.seal(publicKey, new.secret.note.encodeToByteArray(), aad(id, NOTE)),
                 passwordFingerprint = fingerprint(id, PASSWORD, new.secret.password),
                 noteFingerprint = fingerprint(id, NOTE, new.secret.note),
+                totp = new.secret.totp.trim().takeIf { it.isNotEmpty() }?.let { SealedBox.seal(publicKey, it.encodeToByteArray(), aad(id, TOTP)) },
+                totpFingerprint = new.secret.totp.trim().takeIf { it.isNotEmpty() }?.let { fingerprint(id, TOTP, it) },
                 author = author,
             )
             return StoredEntry(
@@ -429,7 +437,7 @@ class Vault private constructor(
     /** [old] with a new version holding the changes, or `null` if nothing differs. */
     private fun changed(
         old: StoredEntry, title: String?, username: String?, url: String?, publicNote: String?,
-        password: String?, note: String?, now: Long,
+        password: String?, note: String?, now: Long, totp: String? = null,
     ): StoredEntry? {
         val current = old.current
         val newTitle = title ?: current.title
@@ -442,7 +450,9 @@ class Vault private constructor(
             url = url ?: current.url,
             publicNote = publicNote ?: current.publicNote,
         )
-        if (version == current && passwordPrint == null && notePrint == null) return null
+        val currentTotpPrint = current.totpFingerprint ?: fingerprint(old.id, TOTP, "")
+        val totpPrint = totp?.let { fingerprint(old.id, TOTP, it) }?.takeIf { it != currentTotpPrint }
+        if (version == current && passwordPrint == null && notePrint == null && totpPrint == null) return null
 
         val publicKey = old.publicKey.hexToByteArray()
         return old.copy(
@@ -454,6 +464,8 @@ class Vault private constructor(
                 passwordFingerprint = passwordPrint ?: current.passwordFingerprint,
                 note = if (notePrint != null) SealedBox.seal(publicKey, note!!.encodeToByteArray(), aad(old.id, NOTE)) else current.note,
                 noteFingerprint = notePrint ?: current.noteFingerprint,
+                totp = if (totpPrint == null) current.totp else totp!!.takeIf { it.isNotEmpty() }?.let { SealedBox.seal(publicKey, it.encodeToByteArray(), aad(old.id, TOTP)) },
+                totpFingerprint = if (totpPrint == null) current.totpFingerprint else totp!!.takeIf { it.isNotEmpty() }?.let { totpPrint },
             ),
         )
     }
@@ -518,6 +530,7 @@ class Vault private constructor(
         private const val ID_SIZE = 16
         private const val PASSWORD = "password"
         private const val NOTE = "note"
+        private const val TOTP = "totp"
         private val RECORD_MAGIC = byteArrayOf('t'.code.toByte(), '2'.code.toByte(), 'r'.code.toByte(), 1)
 
         private val json = Json {
@@ -561,7 +574,7 @@ class Vault private constructor(
         /** Reads what a vault's header tells without unlocking it: its ID, label and which devices open it. */
         fun info(storage: VaultStorage): VaultInfo {
             val (version, root) = parseHeader(storage)
-            if (version != VERSION && version != 3) return VaultInfo("", version, emptyList())
+            if (version != VERSION) return VaultInfo("", version, emptyList())
             val header = decode(VaultHeader.serializer(), root)
             return VaultInfo(
                 header.id, version,
@@ -582,14 +595,9 @@ class Vault private constructor(
             return encodeHeader(first.merge(second))
         }
 
-        /**
-         * Unlocks the vault's entry list. The device asks the user to confirm. A format 3 vault is
-         * converted on the way (its old file is kept as `vault.tpm2.format3`).
-         */
+        /** Unlocks the vault's entry list. The device asks the user to confirm. */
         fun open(storage: VaultStorage, device: DeviceCipher): Vault {
             val (version, root) = parseHeader(storage)
-            if (version == 2) throw LegacyVaultException()
-            if (version == 3) return migrateFormatThree(storage, device, root)
             if (version != VERSION) throw VaultException("This vault was made by a newer version of tpm2 (format $version). Update tpm2.")
             val header = decode(VaultHeader.serializer(), root)
             val (index, key) = unlock(device, header.id, header.slots) { key -> checkValue(key, header.id) == header.check }
@@ -666,105 +674,8 @@ class Vault private constructor(
             return slots.mapIndexed { i, s -> if (i == index) updated else s }
         }
 
-        /**
-         * Converts a format 3 vault (one file holding everything) in place: its content becomes the
-         * first snapshot, and the old file is kept as `vault.tpm2.format3`. One confirmation.
-         */
-        private fun migrateFormatThree(storage: VaultStorage, device: DeviceCipher, root: JsonObject): Vault {
-            val file = decode(FormatThreeFile.serializer(), root)
-            vaultLog.info { "vault ${file.id.take(8)}: converting from format 3 to $VERSION" }
-            var content: VaultContent? = null
-            val (index, key) = unlock(device, file.id, file.slots) { key ->
-                try {
-                    val plaintext = aesGcmDecrypt(key, Base64.decode(file.iv), Base64.decode(file.data), "$FORMAT:3:${file.id}".encodeToByteArray())
-                    content = json.decodeFromString(VaultContent.serializer(), plaintext.decodeToString())
-                    true
-                } catch (e: VaultCryptoException) {
-                    false
-                }
-            }
-            val header = VaultHeader(FORMAT, VERSION, file.id, file.label, 0, file.slots, checkValue(key, file.id))
-            val vault = Vault(storage, device, file.id, header, file.slots[index].fingerprintKey, key)
-            val migrated = withIds(content!!).let { if (file.label.isEmpty()) it else it.copy(label = file.label) }
-            // The snapshot first, the header last: until then the vault is still format 3.
-            val name = "$SNAPSHOTS/${recordId()}$SNAPSHOT_SUFFIX"
-            storage.write(name, vault.seal(name, migrated))
-            storage.write("$HEADER.format3", storage.read(HEADER)!!)
-            storage.write(HEADER, encodeHeader(header.copy(slots = learned(device, file.slots, index))))
-            vault.header = decodeHeader(storage.read(HEADER)!!)
-            vault.refresh()
-            return vault
-        }
-
-        /**
-         * Gives versions without an ID (from formats 2 and 3) one, derived from the version, so that
-         * two copies of the same old vault, converted separately, still merge.
-         */
-        private fun withIds(content: VaultContent) = content.copy(
-            entries = content.entries.map { entry ->
-                entry.copy(
-                    keyAt = entry.versions.lastOrNull()?.modified ?: entry.created,
-                    versions = entry.versions.mapIndexed { i, v ->
-                        if (v.id.isNotEmpty()) v
-                        else v.copy(id = sha256("${entry.id}|$i|${v.modified}|${v.passwordFingerprint}|${v.noteFingerprint}".encodeToByteArray()).copyOf(8).toHexString())
-                    },
-                )
-            },
-            files = content.files.map { if (it.at == 0L) it.copy(at = it.added) else it },
-        )
-
         private fun lastOpened(known: List<DeviceHint>) =
             if (known.isEmpty()) "." else ". It opens with ${known.joinToString(" or ") { describe(it) }}."
-
-        /**
-         * Converts a format 2 vault (from [legacy]) to the current format and writes it to the storage
-         * [target] gives for the new vault's ID; [legacy] is left as it is. Keeps every entry, file and
-         * fingerprint. The device asks the user to confirm once.
-         */
-        fun migrate(legacy: VaultStorage, device: DeviceCipher, target: (id: String) -> VaultStorage): Vault {
-            vaultLog.info { "converting a format 2 vault" }
-            val (version, root) = parseHeader(legacy)
-            if (version != 2) throw VaultException("Not a format 2 vault")
-            val file = decode(LegacyVaultFile.serializer(), root)
-            val nonce = file.nonce.hexToByteArray()
-            val vaultKey = device.cipherKeyValue(KEY_PATH, VAULT_LABEL, nonce, encrypt = true, askOnEncrypt = true, askOnDecrypt = true)
-            try {
-                val plaintext = try {
-                    aesGcmDecrypt(vaultKey, Base64.decode(file.iv), Base64.decode(file.data), "$FORMAT:2:${file.nonce}".encodeToByteArray())
-                } catch (e: VaultCryptoException) {
-                    throw VaultCryptoException("Cannot decrypt the vault: a different Trezor, seed or passphrase, or a damaged file", e)
-                }
-                // Format 2 derived the fingerprint key; keeping its value keeps the fingerprints valid.
-                val fingerprintKey = device.cipherKeyValue(
-                    KEY_PATH, FINGERPRINT_LABEL, sha256(nonce + "fingerprint".encodeToByteArray()),
-                    encrypt = true, askOnEncrypt = false, askOnDecrypt = true,
-                )
-                val content = json.decodeFromJsonElement(VaultContent.serializer(), migrateContent(json.parseToJsonElement(plaintext.decodeToString())))
-                return newVault(null, device, vaultKey.copyOf(), fingerprintKey, withIds(content), "", target)
-            } finally {
-                vaultKey.fill(0)
-            }
-        }
-
-        /** Format 2 kept "keyLabel" and "wrappedKey" side by side; now they're one [WrappedKey]. */
-        private fun migrateContent(content: JsonElement): JsonElement {
-            fun JsonElement.withKey(): JsonObject {
-                val obj = jsonObject
-                val key = buildJsonObject {
-                    put("type", TREZOR_CKV)
-                    put("label", obj.getValue("keyLabel"))
-                    put("value", obj.getValue("wrappedKey"))
-                }
-                return JsonObject(obj - "keyLabel" - "wrappedKey" + ("key" to key))
-            }
-            val obj = content.jsonObject
-            return JsonObject(
-                obj + listOfNotNull(
-                    obj["entries"]?.let { "entries" to JsonArray(it.jsonArray.map { e -> e.withKey() }) },
-                    obj["files"]?.let { "files" to JsonArray(it.jsonArray.map { f -> f.withKey() }) },
-                ),
-            )
-        }
 
         private fun newVault(
             storage: VaultStorage?, device: DeviceCipher, vaultKey: ByteArray, fingerprintKey: ByteArray,
@@ -836,8 +747,8 @@ class Vault private constructor(
             } ?: throw VaultException("Not a vault file")
             if ((root["format"] as? JsonPrimitive)?.contentOrNull != FORMAT) throw VaultException("Not a vault file")
             val version = (root["version"] as? JsonPrimitive)?.intOrNull ?: throw VaultException("Not a vault file")
-            if (version == 1) {
-                throw VaultException("This vault was made by an early development version (format 1), which can't be opened any more. Create a new vault.")
+            if (version < VERSION) {
+                throw VaultException("This vault was made by an early development version (format $version), which can't be opened any more. Create a new vault.")
             }
             return version to root
         }

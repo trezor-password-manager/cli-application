@@ -156,7 +156,7 @@ private class TuiApp(
         Key(KeyType.F9, "Settings") { editSettings() },
         Key(KeyType.F10, "Quit") { quit() },
     )
-    private val keyBar = KeyBar(passwordKeys, hidden = { gui.windows.size > 1 }) // a dialog shows its own keys
+    private val keyBar = KeyBar(passwordKeys, hidden = { dialogOpen() }) // a dialog shows its own keys
 
     init {
         search.setTextChangeListener { _, _ -> refresh() }
@@ -262,9 +262,12 @@ private class TuiApp(
 
     /** Closes the main window, ending the app; not while a dialog or list is open over it. */
     private fun quit() {
-        if (gui.windows.size > 1) return
+        if (dialogOpen()) return
         window.close()
     }
+
+    /** Whether a dialog or list is open over the main window (messages on the bottom line don't count). */
+    private fun dialogOpen() = gui.windows.count { Window.Hint.NO_FOCUS !in it.hints } > 1
 
     override fun close() {
         stopSync()
@@ -392,13 +395,6 @@ private class TuiApp(
         when (location) {
             VaultLocation.None -> {
                 if (confirm(gui, "No vault", "There is no vault in\n${newFolder.path}\n\nCreate one?")) createVault()
-            }
-            VaultLocation.Legacy -> {
-                val text = "The vault in\n${newFolder.path}\nuses the previous format.\n\n" +
-                    "Convert it? Everything is kept; the old file stays as vault.tpm2.format2."
-                if (!confirm(gui, "Convert the vault", text)) return
-                val opened = attempt { worker.run("Converting the vault…") { newFolder.open(location, device) to device.current() } } ?: return
-                install(newFolder.vault(opened.first.id), opened.first, opened.second)
             }
             is VaultLocation.Found -> unlock(location.folder)
         }
@@ -739,7 +735,7 @@ private class TuiApp(
         val form = EntryDialog(null, settings).showDialog(gui) ?: return
         val entry = attempt {
             worker.run("Saving “${form.title}”…") {
-                vault.add(form.title, form.username, form.url, Secret(form.password!!, form.secretNote ?: ""), form.publicNote)
+                vault.add(form.title, form.username, form.url, Secret(form.password!!, form.secretNote ?: "", form.totp.orEmpty()), form.publicNote)
             }
         } ?: return
         search.text = ""
@@ -756,13 +752,14 @@ private class TuiApp(
             val revealSecret = {
                 attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id) } }?.also { revealed = it }
             }
-            val hasNote = attempt { worker.run("Opening “${entry.title}”…") { vault.hasSecretNote(entry.id) } } ?: return
-            val form = EntryDialog(entry, settings, revealSecret, hasNote).showDialog(gui) ?: return
+            val (hasNote, hasTotp) = attempt { worker.run("Opening “${entry.title}”…") { vault.hasSecretNote(entry.id) to vault.hasTotp(entry.id) } } ?: return
+            val form = EntryDialog(entry, settings, revealSecret, hasNote, hasTotp).showDialog(gui) ?: return
             attempt {
                 worker.run("Saving “${form.title}”…") {
                     vault.edit(
                         entry.id, form.title, form.username, form.url, form.password, form.secretNote, form.publicNote,
                         revealed = revealed,
+                        totp = form.totp,
                     )
                 }
             }
@@ -921,14 +918,12 @@ private class TuiApp(
             val first = failed.first()
             syncLabel.text = "  ⇅ ${first.target.id}: " + (if (first.error is SignInRequiredException) "sign in (tpm2 sync add ${first.target.type})" else "failed")
             syncLabel.foregroundColor = Colors.secret
-            if (changed.not()) message("Sync with ${first.target.title}: ${first.error?.message ?: first.error?.javaClass?.simpleName}")
+            if (changed.not()) message("Sync with ${first.target.title}: ${first.error?.message ?: first.error?.javaClass?.simpleName}", error = true)
         }
     }
 
-    private fun message(text: String) {
-        count.text = " $text"
-        count.foregroundColor = TextColor.ANSI.CYAN
-    }
+    /** Feedback on the bottom line, fading (and in the log). */
+    private fun message(text: String, error: Boolean = false) = Toast.show(gui, text, error)
 
     /** Runs [block], showing any error in a dialog; returns `null` on error. */
     private fun <T> attempt(block: () -> T): T? =

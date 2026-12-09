@@ -19,3 +19,6 @@ internal expect fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray
 
 /** X25519 (RFC 7748): the 32-byte little-endian [scalar] times the point with u-coordinate [u]. */
 internal expect fun x25519(scalar: ByteArray, u: ByteArray): ByteArray
+
+/** HMAC with [algorithm]: SHA1, SHA256 or SHA512. */
+internal expect fun hmac(algorithm: String, key: ByteArray, data: ByteArray): ByteArray

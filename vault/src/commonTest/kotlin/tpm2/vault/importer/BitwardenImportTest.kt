@@ -84,4 +84,15 @@ class BitwardenImportTest {
         assertEquals(listOf(listOf("last")), Csv.parse("last"))
         assertFailsWith<IllegalArgumentException> { Csv.parse("\"open") }
     }
+
+    @Test
+    fun aUsableTotpKeyBecomesTheTwoFactorKey() {
+        val key = "otpauth://totp/Google:a%40b.c?secret=JBSWY3DPEHPK3PXP&issuer=Google"
+        val json = """{"items": [{"id": "1", "type": 1, "name": "Google", "notes": "n",
+            "login": {"username": "a", "password": "p", "totp": "$key"}}]}"""
+        assertEquals(Secret("p", "n", key), BitwardenImport.parse(json, "export.json").entries.single().secret)
+        val csv = "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n" +
+            ",,login,Google,n,,0,,a,p,JBSW Y3DP EHPK 3PXP\n"
+        assertEquals(Secret("p", "n", "JBSW Y3DP EHPK 3PXP"), BitwardenImport.parse(csv, "export.csv").entries.single().secret)
+    }
 }

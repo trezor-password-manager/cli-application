@@ -30,7 +30,12 @@ data class NewEntry(
 )
 
 /** An entry's secret part. Each reveal must be confirmed on the device. */
-data class Secret(val password: String, val note: String = "") {
+data class Secret(
+    val password: String,
+    val note: String = "",
+    /** The TOTP key (`otpauth://` address or base32 secret) for 2-step codes; empty: none. */
+    val totp: String = "",
+) {
     override fun toString() = "Secret(***)"
 }
 
@@ -117,18 +122,6 @@ internal data class VaultHeader(
     }
 }
 
-/** Format 3's single file: the header and the whole content, encrypted. Read to migrate it. */
-@Serializable
-internal data class FormatThreeFile(
-    val format: String,
-    val version: Int,
-    val id: String,
-    val label: String = "",
-    val slots: List<KeySlot>,
-    val iv: String,
-    val data: String,
-)
-
 /**
  * One way of opening the vault: the vault key and the fingerprint key, both wrapped by one seed.
  * Every Trezor with that seed (and passphrase) opens it.
@@ -156,16 +149,6 @@ internal data class KeySlot(
  */
 @Serializable
 internal data class WrappedKey(val type: String, val label: String, val value: String)
-
-/** Format 2's envelope: the vault key came straight from the device and a nonce. */
-@Serializable
-internal data class LegacyVaultFile(
-    val format: String,
-    val version: Int,
-    val nonce: String,
-    val iv: String,
-    val data: String,
-)
 
 /**
  * Decrypted vault content (first layer): the whole of it, or a change to it. Snapshots and change
@@ -246,6 +229,9 @@ internal data class StoredVersion(
     /** Keyed fingerprints that tell whether a password or note changed without revealing it; hex. */
     val passwordFingerprint: String,
     val noteFingerprint: String,
+    /** The TOTP key, sealed like the password; `null`: none (and in versions made before there were any). */
+    val totp: SealedValue? = null,
+    val totpFingerprint: String? = null,
     /** Device ID of the Trezor in use when the version was made. */
     val author: String? = null,
 )

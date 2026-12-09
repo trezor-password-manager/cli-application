@@ -1,5 +1,6 @@
 package tpm2.cli.tui
 
+import tpm2.vault.Totp
 import com.googlecode.lanterna.TerminalPosition
 import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.input.KeyStroke
@@ -248,14 +249,59 @@ class TuiTest {
     }
 
     /** Opens the TUI on a vault with one entry ("GitHub"); returns the terminal and the UI thread. */
-    private fun start(trezor: SessionDevice = FakeTrezor(1, DeviceHint("dev1", "Black belt"))): Pair<DefaultVirtualTerminal, Thread> {
+    private fun start(trezor: SessionDevice = FakeTrezor(1, DeviceHint("dev1", "Black belt")), rows: Int = 24): Pair<DefaultVirtualTerminal, Thread> {
         val folder = AppFolder(dir.resolve("data"))
         val id = folder.createVault(FakeTrezor(1, DeviceHint("dev1", "Black belt")), "One").use { it.add("GitHub", "pavel", "", Secret("pw")); it.id }
         val configFile = AppConfigFile(dir.resolve("config.json"))
         configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
-        val terminal = DefaultVirtualTerminal(TerminalSize(100, 24))
+        val terminal = DefaultVirtualTerminal(TerminalSize(100, rows))
         val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
         return terminal to ui
+    }
+
+    @Test
+    fun aTwoFactorKeyAddedInTheEditDialogShowsItsLiveCode() {
+        val key = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        val (terminal, ui) = start(rows = 40)
+        waitFor(terminal) { "GitHub" in it && "Black belt" in it }
+        terminal.addInput(KeyStroke(KeyType.F4))
+        val closed = waitFor(terminal) { "Edit entry" in it }
+        assertTrue(closed.lines().any { "2FA key" in it && "none" in it && "Add" in it }, closed)
+        terminal.addInput(KeyStroke(KeyType.F4)) // reveal: everything opens
+        val open = waitFor(terminal) { "authenticator app" in it }
+        assertTrue("revealed" !in open, open)
+        repeat(2) { terminal.addInput(KeyStroke(KeyType.Tab)) } // password, repeat, the key
+        key.forEach { terminal.addInput(KeyStroke(it, false, false)) }
+        val coded = waitFor(terminal) { Regex("""\d{3} \d{3} · \d+ s""").containsMatchIn(it) }
+        // On the key's line: the code, right-aligned; F5 copies it, said on the bottom line.
+        val line = coded.lines().single { "2FA key" in it }
+        assertTrue(Regex("""$key +\d{3} \d{3} · \d+ s +│""").containsMatchIn(line), line)
+        assertTrue("F5 Copy code" in coded, coded)
+        terminal.addInput(KeyStroke(KeyType.F5))
+        val toast = waitFor(terminal) { "2FA code copied" in it }
+        assertTrue("2FA code copied" in toast.lines().last(), toast)
+        val code = Regex("""(\d{3}) (\d{3}) · \d+ s""").find(coded)!!.groupValues.let { it[1] + it[2] }
+        assertTrue(code == Totp.parse(key)!!.code() || code == Totp.parse(key)!!.code(System.currentTimeMillis() - 30_000), coded)
+        terminal.addInput(KeyStroke(KeyType.F2))
+        waitFor(terminal) { "Edit entry" !in it }
+        // Revealed: the version is a row like the others, and the code shows.
+        terminal.addInput(KeyStroke(KeyType.F2))
+        val shown = waitFor(terminal) { "2FA code" in it && "Version" in it }
+        val lines = shown.lines()
+        val versionAt = lines.indexOfFirst { "Version " in it && "of 2" in it }
+        val versionLine = lines[versionAt]
+        val titleLine = lines.drop(versionAt).first { Regex("""Title +GitHub""").containsMatchIn(it) }
+        assertEquals(titleLine.indexOf("Title"), versionLine.indexOf("Version"), "labels aligned")
+        assertEquals(titleLine.indexOf("GitHub"), versionLine.indexOf("2 of 2"), "values aligned")
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "2FA code" !in it }
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+        val folder = AppFolder(dir.resolve("data"))
+        Vault.open(folder.vaults().single().storage(), FakeTrezor(1, DeviceHint("dev1", "Black belt"))).use { vault ->
+            val entry = vault.entries.single()
+            assertEquals(Secret("pw", "", key), vault.reveal(entry.id).latest.secret)
+        }
     }
 
     @Test
@@ -351,6 +397,11 @@ class TuiTest {
         terminal.addInput(KeyStroke('c', true, false)) // in the table
         val after = waitFor(terminal) { "copied" in it.lowercase() || "clipboard" in it.lowercase() }
         assertTrue(ui.isAlive, after)
+        // Said over the bottom border, then gone.
+        val bottom = after.lines().last()
+        assertTrue(bottom.startsWith("└─") && ("copied" in bottom.lowercase() || "clipboard" in bottom.lowercase()), bottom)
+        val faded = waitFor(terminal) { "copied" !in it.lowercase() && "clipboard" !in it.lowercase() }
+        assertTrue(faded.lines().last().trim('└', '─', '┘').isEmpty(), faded.lines().last())
         terminal.addInput(KeyStroke('/', false, false)) // to the search field
         terminal.addInput(KeyStroke('c', true, false))
         Thread.sleep(300)

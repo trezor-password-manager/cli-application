@@ -16,7 +16,8 @@ import java.util.concurrent.TimeUnit
 /** What text fields need from a clipboard. */
 internal interface TextClipboard {
     fun copy(text: String): String
-    fun copySecret(text: String): String
+    /** Copies [text] for a while; the message names it as [what]. */
+    fun copySecret(text: String, what: String = "Password"): String
     fun paste(): String?
 }
 
@@ -31,12 +32,12 @@ internal class Clipboard : TextClipboard, AutoCloseable {
 
     /** Copies a secret and schedules clearing it. Returns a status message. */
     @Synchronized
-    override fun copySecret(text: String): String {
+    override fun copySecret(text: String, what: String): String {
         if (!put(text)) return UNAVAILABLE
         secret = text
         pendingClear?.cancel(false)
         pendingClear = timer.schedule(::clearSecret, CLEAR_AFTER_SECONDS, TimeUnit.SECONDS)
-        return "Password copied; the clipboard is cleared in $CLEAR_AFTER_SECONDS s."
+        return "$what copied; the clipboard is cleared in $CLEAR_AFTER_SECONDS s."
     }
 
     /** Copies non-secret text. Returns a status message. */

@@ -20,9 +20,6 @@ class AppFolder(val path: Path) {
     val settingsFile: Path = path.resolve(SETTINGS_FILE)
     val vaultsDir: Path = path.resolve(VAULTS_DIR)
 
-    /** Where format 2 kept its single vault, and its files next to it. */
-    val legacyVaultFile: Path = path.resolve(VaultFolder.VAULT_FILE)
-    private val legacyFilesDir: Path = path.resolve(VaultFolder.FILES_DIR)
 
     /** The vaults there are, by ID. */
     fun vaults(): List<VaultFolder> =
@@ -59,7 +56,6 @@ class AppFolder(val path: Path) {
         return when {
             all.size == 1 -> VaultLocation.Found(all.single())
             all.size > 1 -> throw VaultException("There are several vaults; choose one with --vault${list(all)}")
-            legacyVaultFile.exists() -> VaultLocation.Legacy
             else -> VaultLocation.None
         }
     }
@@ -67,23 +63,10 @@ class AppFolder(val path: Path) {
     /** Creates a vault in a new folder named by its ID. Needs no confirmation on the device. */
     fun createVault(device: DeviceCipher, label: String = ""): Vault = Vault.create(device, label) { id -> vault(id).storage() }
 
-    /** Opens what [locate] found; a format 2 vault is converted first (one confirmation either way). */
+    /** Opens what [locate] found (one confirmation on the device). */
     fun open(location: VaultLocation, device: DeviceCipher): Vault = when (location) {
         is VaultLocation.Found -> Vault.open(location.folder.storage(), device)
-        VaultLocation.Legacy -> migrateLegacy(device)
         VaultLocation.None -> throw VaultNotFoundException()
-    }
-
-    /**
-     * Converts the format 2 vault into `vaults/<id>/`, moves its files along, and keeps the old
-     * vault file as `vault.tpm2.format2` (it can be deleted).
-     */
-    private fun migrateLegacy(device: DeviceCipher): Vault {
-        val vault = Vault.migrate(FileVaultStorage(path), device) { id -> vault(id).storage() }
-        val target = vault(vault.id)
-        if (legacyFilesDir.isDirectory()) Files.move(legacyFilesDir, target.filesDir)
-        legacyVaultFile.moveTo(path.resolve("${VaultFolder.VAULT_FILE}.format2"), overwrite = true)
-        return vault
     }
 
     /**
@@ -110,9 +93,6 @@ class AppFolder(val path: Path) {
 /** What [AppFolder.locate] found. */
 sealed interface VaultLocation {
     data class Found(val folder: VaultFolder) : VaultLocation
-
-    /** Only a format 2 vault, converted when opened. */
-    data object Legacy : VaultLocation
 
     /** No vault yet. */
     data object None : VaultLocation

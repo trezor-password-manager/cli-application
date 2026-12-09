@@ -132,7 +132,7 @@ private class InitCommand : VaultCommand("init") {
 
     override fun run() {
         val existing = folder.vaults()
-        if ((existing.isNotEmpty() || folder.legacyVaultFile.exists()) && !another) {
+        if (existing.isNotEmpty() && !another) {
             throw UsageError("$folder already has a vault. To create one more, use: tpm2 init --another")
         }
         val connected = UsbLink.connectedIds()
@@ -175,9 +175,8 @@ private class VaultsCommand : VaultCommand("vaults") {
     override fun run() {
         val vaults = folder.vaults()
         echo("Vaults in $folder:")
-        if (folder.legacyVaultFile.exists()) echo("  ${folder.legacyVaultFile}: previous format, converted when opened")
         if (vaults.isEmpty()) {
-            if (!folder.legacyVaultFile.exists()) echo("  none yet. Create one with: tpm2 init")
+            echo("  none yet. Create one with: tpm2 init")
             return
         }
         val connected = runCatching { UsbLink.connectedIds() }.getOrDefault(emptyList())
@@ -259,6 +258,10 @@ private class ShowCommand : VaultCommand("show") {
                     if (v.publicNote.isNotEmpty()) echo("Info:      ${v.publicNote}")
                 }
                 echo("Password:  ${v.secret.password}")
+                tpm2.vault.Totp.parse(v.secret.totp)?.let { totp ->
+                    echo("2FA code:  ${tpm2.cli.tui.TotpCode.group(totp.code())} (${totp.remaining()} s more)")
+                    if (history) echo("2FA key:   ${v.secret.totp}")
+                }
                 if (v.secret.note.isNotEmpty()) echo("Note:      ${v.secret.note}")
             }
         }
@@ -271,6 +274,7 @@ private class AddCommand : VaultCommand("add") {
     private val url by option("--url").default("")
     private val publicNote by option("--public-note", "-N", help = "Note that isn't secret; searchable").default("")
     private val generate by option("--generate", "-g", help = "Generate the password instead of asking for it").flag()
+    private val totp by option("--totp", help = "Ask for a 2FA key (TOTP: the otpauth:// address or the secret a site shows)").flag()
 
     override fun help(context: Context) = "Add an entry."
 
@@ -278,8 +282,9 @@ private class AddCommand : VaultCommand("add") {
         target.requireVault()
         val password = newPassword(generate)
         val note = Console.readLine("Secret note (optional): ")
+        val key = if (totp) readTotp("2FA key: ") else ""
         target.withVault { vault ->
-            val entry = vault.add(title, username, url, tpm2.vault.Secret(password, note), publicNote)
+            val entry = vault.add(title, username, url, tpm2.vault.Secret(password, note, key), publicNote)
             echo("Added ${entry.title} (${entry.id.take(ID_LENGTH)})")
         }
     }
@@ -294,23 +299,34 @@ private class EditCommand : VaultCommand("edit") {
     private val generate by option("--generate", "-g", help = "Generate a new password").flag()
     private val note by option("--note", "-n", help = "Ask for a new secret note").flag()
     private val publicNote by option("--public-note", "-N", help = "New note that isn't secret; searchable")
+    private val totp by option("--totp", help = "Ask for a new 2FA key (TOTP); empty removes it").flag()
 
     override fun help(context: Context) =
         "Change an entry. Changing the title or username re-seals the secret (confirm on the Trezor)."
 
     override fun run() {
-        if (listOf(title, username, url, publicNote).all { it == null } && !password && !generate && !note) {
-            throw UsageError("Nothing to change. Use --title, --username, --url, --public-note, --password, --generate or --note.")
+        if (listOf(title, username, url, publicNote).all { it == null } && !password && !generate && !note && !totp) {
+            throw UsageError("Nothing to change. Use --title, --username, --url, --public-note, --password, --generate, --note or --totp.")
         }
         if (password && generate) throw UsageError("Use either --password or --generate, not both.")
         target.requireVault()
         val changedPassword = if (password || generate) newPassword(generate) else null
         val newNote = if (note) Console.readLine("New secret note: ") else null
+        val newTotp = if (totp) readTotp("New 2FA key (empty: none): ") else null
         target.withVault { vault ->
             val entry = vault.find(query)
-            val updated = vault.edit(entry.id, title, username, url, changedPassword, newNote, publicNote)
+            val updated = vault.edit(entry.id, title, username, url, changedPassword, newNote, publicNote, totp = newTotp)
             echo("Updated ${updated.title} (${updated.id.take(ID_LENGTH)})")
         }
+    }
+}
+
+/** Reads a TOTP key without echoing it; asks again until it's one (or empty). */
+private fun readTotp(prompt: String): String {
+    while (true) {
+        val key = Console.readSecret(prompt).trim()
+        if (tpm2.vault.Totp.isValid(key)) return key
+        System.err.println("That's not a 2FA key: paste the otpauth:// address or the secret the site shows.")
     }
 }
 

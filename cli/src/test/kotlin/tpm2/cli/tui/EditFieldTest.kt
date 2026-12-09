@@ -15,7 +15,7 @@ class EditFieldTest {
         var text: String? = null
         var secret = false
         override fun copy(text: String) = "Copied.".also { this.text = text; secret = false }
-        override fun copySecret(text: String) = "Copied.".also { this.text = text; secret = true }
+        override fun copySecret(text: String, what: String) = "Copied.".also { this.text = text; secret = true }
         override fun paste() = text
     }
 

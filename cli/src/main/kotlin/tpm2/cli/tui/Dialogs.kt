@@ -36,6 +36,9 @@ import java.time.format.DateTimeFormatter
  */
 internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(title) {
     private var result: T? = null
+
+    /** Feedback on the screen's bottom line, fading (and in the log). */
+    protected fun toast(text: String, error: Boolean = false) = Toast.show(textGUI, text, error)
     private val keyBar = KeyBar()
 
     /** What Enter does, if anything (fields that take Enter themselves, like multi-line ones, don't count). */
@@ -231,7 +234,7 @@ internal class PassphraseDialog : ResultDialog<PassphraseDialog.Answer>("Trezor 
     }
 }
 
-/** What the add/edit form returns. `null` password or secret note means "keep the current one". */
+/** What the add/edit form returns. `null` password, secret note or 2FA key means "keep the current one". */
 internal data class EntryForm(
     val title: String,
     val username: String,
@@ -239,21 +242,25 @@ internal data class EntryForm(
     val publicNote: String,
     val password: String?,
     val secretNote: String?,
+    /** The TOTP key; empty: none. */
+    val totp: String? = null,
 )
 
 /**
  * Add/edit form. In privacy mode the password is masked and typed twice; otherwise it's typed once in
  * plain sight.
  *
- * When editing, the password and secret note stay closed, each with a button to change it (or add a
- * note if [hasNote] is false). [reveal] (one confirmation on the Trezor) opens both with the current
- * values filled in; it returns `null` if revealing failed (it reports the error).
+ * When editing, the password, secret note and 2FA key stay closed, each with a button to change it
+ * (or add a note or key if [hasNote] or [hasTotp] is false). [reveal] (one confirmation on the
+ * Trezor) opens them with the current values filled in; it returns `null` if revealing failed (it
+ * reports the error). An open 2FA key shows its live code.
  */
 internal class EntryDialog(
     existing: Entry?,
     settings: Settings,
     reveal: (() -> Revealed?)? = null,
     hasNote: Boolean = false,
+    hasTotp: Boolean = false,
 ) : ResultDialog<EntryForm>(if (existing == null) "New entry" else "Edit entry") {
     override val confirmDiscard = true
 
@@ -270,15 +277,30 @@ internal class EntryDialog(
         val generated = hint("")
         val secretNote = field(rows = 4).apply { secret = true }
         val noteHint = hint("")
+        val totp = field().apply { if (privacy) setMask('*'); secret = true }
+        val totpCode = TotpCode(width = 16) { totp.text }
+        val totpHint = hint("")
+        // The key and its live code, right-aligned, on one line (F5 copies the code).
+        val totpRow = Panel(BorderLayout()).apply {
+            addComponent(totp, BorderLayout.Location.CENTER)
+            addComponent(totpCode, BorderLayout.Location.RIGHT)
+        }
+        val copyCode = {
+            val code = totpCode.code
+            toast(if (code == null) "No 2FA key to copy a code of." else EditField.clipboard?.copySecret(code, "2FA code") ?: "No clipboard here.")
+        }
+        totp.setTextChangeListener { _, _ -> totpCode.update(); totpHint.text = "" }
         val error = ErrorLabel()
 
         // Editing: the password and the secret note open only on request.
         var passwordOpen = existing == null
         var noteOpen = existing == null
+        var totpOpen = existing == null
         val form = Form()
         lateinit var keys: () -> Array<Key>
         lateinit var openPassword: () -> Unit
         lateinit var openNote: () -> Unit
+        lateinit var openTotp: () -> Unit
 
         fun closed(text: String, button: String, open: () -> Unit) = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
             addComponent(hint(text))
@@ -298,6 +320,14 @@ internal class EntryDialog(
                 note(generated)
             } else {
                 row("Password", Colors.secret, closed("saved", "Change") { openPassword() })
+            }
+            if (totpOpen) {
+                row("2FA key", Colors.secret, totpRow)
+                note(totpHint)
+            } else if (hasTotp) {
+                row("2FA key", Colors.secret, closed("saved", "Change") { openTotp() })
+            } else {
+                row("2FA key", Colors.secret, closed("none", "Add") { openTotp() })
             }
             if (noteOpen) {
                 row("Secret note", Colors.secret, secretNote)
@@ -322,6 +352,14 @@ internal class EntryDialog(
                 reopen(password)
             }
         }
+        openTotp = {
+            if (!totpOpen) {
+                totpOpen = true
+                totpHint.text = if (hasTotp) "Leave empty to keep the current key." else HINT_TOTP
+                reopen(totp)
+            }
+        }
+        if (existing == null) totpHint.text = HINT_TOTP
         openNote = {
             if (!noteOpen) {
                 noteOpen = true
@@ -336,6 +374,7 @@ internal class EntryDialog(
                 title.text.isBlank() -> "The title must not be empty."
                 existing == null && password.text.isEmpty() -> "Enter a password."
                 privacy && passwordOpen && password.text != repeat.text -> "The passwords don't match."
+                totpOpen && !tpm2.vault.Totp.isValid(totp.text) -> "The 2FA key isn't one: paste the otpauth:// address or the secret the site shows."
                 else -> {
                     // Unchanged values are fine to pass on: the vault adds a version only if something differs.
                     finish(EntryForm(
@@ -351,6 +390,13 @@ internal class EntryDialog(
                             secretNote.text.isEmpty() && revealed == null -> null
                             else -> secretNote.text
                         },
+                        // Likewise: an empty key keeps the current one unless it was revealed.
+                        totp = when {
+                            existing == null -> totp.text.trim()
+                            !totpOpen -> null
+                            totp.text.isBlank() && revealed == null -> null
+                            else -> totp.text.trim()
+                        },
                     ))
                     ""
                 }
@@ -362,7 +408,8 @@ internal class EntryDialog(
                 val value = PasswordGenerator.generate(settings.generator)
                 password.text = value
                 repeat.text = value
-                generated.text = if (privacy) "Generated ${value.length} characters." else ""
+                generated.text = ""
+                if (privacy) toast("Generated ${value.length} characters.")
             } catch (e: IllegalArgumentException) {
                 generated.text = "${e.message} Fix it in the settings (F9)."
             }
@@ -370,6 +417,7 @@ internal class EntryDialog(
         fun setMasked(masked: Boolean) {
             password.setMask(if (masked) '*' else null)
             repeat.setMask(if (masked) '*' else null)
+            totp.setMask(if (masked) '*' else null)
         }
 
         val revealKey = {
@@ -381,13 +429,16 @@ internal class EntryDialog(
                         revealed = secret
                         passwordOpen = true
                         noteOpen = true
+                        totpOpen = true
                         password.text = secret.password
                         repeat.text = secret.password
                         secretNote.text = secret.note
-                        rebase(password, repeat, secretNote) // revealed, not changed
+                        totp.text = secret.totp
+                        rebase(password, repeat, secretNote, totp) // revealed, not changed
                         setMasked(false)
-                        generated.text = "Current password and secret note revealed."
+                        generated.text = ""
                         noteHint.text = ""
+                        totpHint.text = if (secret.totp.isEmpty()) HINT_TOTP else ""
                         reopen(password)
                     }
                 }
@@ -404,6 +455,7 @@ internal class EntryDialog(
                 Key(KeyType.F2, "Save", save),
                 Key(KeyType.F3, "Generate", generate),
                 revealKey(),
+                if (totpOpen) Key(KeyType.F5, "Copy code", copyCode) else null,
                 cancelKey(),
             ).toTypedArray()
         }
@@ -414,6 +466,10 @@ internal class EntryDialog(
             },
             *keys(),
         )
+    }
+
+    private companion object {
+        const val HINT_TOTP = "For 2-step codes: the key a site shows when you set up an authenticator app."
     }
 }
 
@@ -426,7 +482,7 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
     private val versions = revealed.versions
     private var index = versions.lastIndex
     private var hidden = settings.privacyMode
-    private val header = Label("").setForegroundColor(Colors.heading).addStyle(SGR.BOLD)
+    private val header = Label("").addStyle(SGR.BOLD)
     private val changes = hint("")
     private val title = Label("").setForegroundColor(Colors.title)
     private val username = Label("").setForegroundColor(Colors.username)
@@ -436,26 +492,26 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
     private val secretNote = field(
         rows = versions.maxOf { it.secret.note.lines().size }.coerceIn(2, 8),
     ).apply { secret = true }.setReadOnly(true)
-    private val status = hint("")
+    private val totpCode = TotpCode { versions[index].secret.totp }
 
     init {
         val form = Form().apply {
+            row("Version", null, header)
+            if (versions.size > 1) note(changes)
+            note(EmptySpace())
             row("Title", Colors.title, title)
             row("Username", Colors.username, username)
             row("URL", Colors.url, url)
             if (versions.any { it.publicNote.isNotEmpty() }) row("Public note", Colors.note, publicNote)
             note(EmptySpace())
             row("Password", Colors.secret, password)
+            if (versions.any { it.secret.totp.isNotEmpty() }) row("2FA code", Colors.secret, totpCode)
             note(EmptySpace())
             if (versions.any { it.secret.note.isNotEmpty() }) row("Secret note", Colors.secret, secretNote)
         }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
-                addComponent(header)
-                addComponent(changes)
-                addComponent(EmptySpace())
                 addComponent(form, FILL)
-                addComponent(status)
             },
         )
         val current = { versions[index] }
@@ -467,8 +523,11 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
                     show()
                     setKeys(*keys())
                 },
-                Key(KeyType.F3, "Copy password") { status.text = clipboard.copySecret(current().secret.password) },
-                Key(KeyType.F6, "Copy user") { status.text = clipboard.copy(current().username) },
+                Key(KeyType.F3, "Copy password") { toast(clipboard.copySecret(current().secret.password)) },
+                if (versions.any { it.secret.totp.isNotEmpty() }) Key(KeyType.F4, "Copy code") {
+                    toast(totpCode.code?.let { clipboard.copySecret(it, "2FA code") } ?: "This version has no 2FA key.")
+                } else null,
+                Key(KeyType.F6, "Copy user") { toast(clipboard.copy(current().username).let { if (it == "Copied.") "Username copied." else it }) },
                 if (versions.size > 1) Key(KeyType.F7, "Older") { page(-1) } else null,
                 if (versions.size > 1) Key(KeyType.F8, "Newer") { page(+1) } else null,
                 cancelKey("Close"),
@@ -489,14 +548,13 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
         val next = (index + step).coerceIn(0, versions.lastIndex)
         if (next == index) return
         index = next
-        status.text = ""
         show()
     }
 
     private fun show() {
         val v = versions[index]
         header.text = buildString {
-            append("Version ${index + 1} of ${versions.size}")
+            append("${index + 1} of ${versions.size}")
             if (index == versions.lastIndex) append(" (latest)")
             append(" · ${formatTime(v.modified)}")
         }
@@ -510,6 +568,7 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
                 "public note".takeIf { v.publicNote != previous.publicNote },
                 "password".takeIf { v.secret.password != previous.secret.password },
                 "secret note".takeIf { v.secret.note != previous.secret.note },
+                "2FA key".takeIf { v.secret.totp != previous.secret.totp },
             ).joinToString(", ").ifEmpty { "nothing" }
         }
         title.text = v.title
@@ -518,6 +577,7 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
         publicNote.text = v.publicNote.lines().joinToString(" ")
         password.text = if (hidden) "•".repeat(12) else v.secret.password
         secretNote.text = v.secret.note
+        totpCode.update()
     }
 }
 

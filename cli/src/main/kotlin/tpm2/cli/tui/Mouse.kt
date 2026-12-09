@@ -85,6 +85,8 @@ internal class TuiGui(screen: Screen, background: com.googlecode.lanterna.TextCo
         if (keyStroke is MouseAction && keyStroke.isMouseDown && active != null &&
             Window.Hint.MODAL in active.hints && !active.bounds.contains(keyStroke.position)
         ) return
+        // A message on the bottom line never becomes the active window.
+        if (keyStroke is MouseAction && windows.lastOrNull { it.bounds.contains(keyStroke.position) }?.hints?.contains(Window.Hint.NO_FOCUS) == true) return
         super.ifMouseDownPossiblyChangeActiveWindow(keyStroke)
     }
 

@@ -57,7 +57,7 @@
         ],
         "username": "pavel@gmail.com",
         "password": "h3gDfsN6tqQyozYnih",
-        "totp": null
+        "totp": "otpauth://totp/Google:test%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Google"
       },
       "collectionIds": null
     },

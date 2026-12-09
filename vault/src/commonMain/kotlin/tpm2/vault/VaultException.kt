@@ -17,5 +17,3 @@ open class VaultCryptoException(message: String, cause: Throwable? = null) : Vau
  */
 class WrongDeviceException(message: String, val known: List<DeviceHint> = emptyList()) : VaultCryptoException(message)
 
-/** A format 2 vault, which [Vault.migrate] converts; [Vault.open] doesn't open it as it is. */
-class LegacyVaultException : VaultException("This vault uses the previous format (2) and has to be converted first")

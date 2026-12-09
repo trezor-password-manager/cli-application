@@ -53,7 +53,7 @@ internal class SyncAddCommand : CliktCommand("add") {
 
     override fun run() {
         // On a second computer there's no vault yet: the place is only set up, for "sync clone".
-        val folder = if (target.folder.vaults().isEmpty() && !target.folder.legacyVaultFile.toFile().exists()) null else target.vaultFolder()
+        val folder = if (target.folder.vaults().isEmpty()) null else target.vaultFolder()
         val workspace = target.workspace
         val config = workspace.config
         var place = when (kind) {

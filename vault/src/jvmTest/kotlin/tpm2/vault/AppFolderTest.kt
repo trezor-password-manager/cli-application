@@ -62,20 +62,4 @@ class AppFolderTest {
         assertFailsWith<SettingsException> { file.load() }
     }
 
-    @Test
-    fun formatTwoFolderIsConverted() {
-        dir.resolve("vault.tpm2").writeBytes(formatTwoVault(device))
-        dir.resolve("files").createDirectories().resolve("cd.tpm2f").writeText("encrypted")
-        assertEquals(VaultLocation.Legacy, folder.locate())
-
-        val id = folder.open(VaultLocation.Legacy, device).use { vault ->
-            assertEquals(listOf("GitHub"), vault.entries.map { it.title })
-            vault.id
-        }
-        assertEquals("encrypted", dir.resolve("vaults/$id/files/cd.tpm2f").readText(), "files moved along")
-        assertFalse(dir.resolve("vault.tpm2").exists())
-        assertFalse(dir.resolve("files").exists())
-        assertTrue(dir.resolve("vault.tpm2.format2").exists(), "the old file is kept")
-        assertEquals(id, (folder.locate() as VaultLocation.Found).folder.id)
-    }
 }

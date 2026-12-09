@@ -186,6 +186,31 @@ class VaultTest {
     }
 
     @Test
+    fun aTotpKeyIsKeptSecretAndCanBeChangedOrRemoved() {
+        val key = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        val id = Vault.create(storage, device).use { it.add("Site", "user", "", Secret("pw", "", key)).id }
+        assertFalse(key in storage.blobs.values.joinToString { it.decodeToString() }, "sealed, not in the file")
+        reopen().use { vault ->
+            val before = device.confirmations
+            assertTrue(vault.hasTotp(id))
+            assertEquals(before, device.confirmations, "told without revealing")
+            assertEquals(key, vault.reveal(id).latest.secret.totp)
+            // Unchanged: no version. Other edits keep it.
+            vault.edit(id, totp = " $key ")
+            vault.edit(id, password = "new")
+            assertEquals(2, vault.reveal(id).versions.size)
+            assertEquals(Secret("new", "", key), vault.reveal(id).latest.secret)
+            vault.edit(id, totp = "")
+            assertFalse(vault.hasTotp(id))
+            assertEquals("", vault.reveal(id).latest.secret.totp)
+            assertEquals(key, vault.reveal(id).versions.first().secret.totp, "older versions keep theirs")
+            assertFailsWith<IllegalArgumentException> { vault.edit(id, totp = "not a key") }
+        }
+        // An entry made without one.
+        reopen().use { vault -> assertFalse(vault.hasTotp(vault.add("Other", "", "", Secret("pw")).id)) }
+    }
+
+    @Test
     fun publicNoteIsStoredEditedAndSearchable() {
         val id = Vault.create(storage, device).use {
             it.add("GitHub", "pavel", "https://github.com", Secret("pw"), publicNote = "work account").id
@@ -316,29 +341,6 @@ class VaultTest {
         }
     }
 
-    @Test
-    fun formatTwoIsMigratedWithEverything() {
-        storage.blobs[Vault.HEADER] = formatTwoVault(device)
-        device.confirmations = 0
-        assertFailsWith<LegacyVaultException> { reopen() }
-        val target = MemoryStorage()
-        var targetId = ""
-        val id = Vault.migrate(storage, device) { id -> target.also { targetId = id } }.use { vault ->
-            assertEquals(1, device.confirmations, "converting confirms once")
-            val entry = vault.entries.single()
-            assertEquals("GitHub", entry.title)
-            // The same fingerprints: an unchanged password adds no version.
-            vault.edit(entry.id, password = "s3cret", relabel = false)
-            assertEquals(1, vault.entry(entry.id).versions)
-            assertEquals(listOf("old.pdf"), vault.files.map { it.name })
-            vault.id
-        }
-        assertEquals(targetId, id)
-        Vault.open(target, device).use { vault ->
-            assertEquals(Secret("s3cret", "note"), vault.reveal(vault.entries.single().id).latest.secret)
-            assertEquals("Unlock GitHub for pavel?", device.asked.last())
-        }
-    }
 
     @Test
     fun swappedSecretsAreRejected() {
@@ -370,11 +372,14 @@ class VaultTest {
     }
 
     @Test
-    fun formatOneIsRefusedWithAnExplanation() {
+    fun earlierFormatsAreRefusedWithAnExplanation() {
         Vault.create(storage, device).close()
-        storage.blobs[Vault.HEADER] = storage.header!!.decodeToString().replace("\"version\": 4", "\"version\": 1").encodeToByteArray()
-        val e = assertFailsWith<VaultException> { reopen() }
-        assertTrue("format 1" in e.message!!)
+        val current = storage.header!!.decodeToString()
+        for (old in 1..3) {
+            storage.blobs[Vault.HEADER] = current.replace("\"version\": 4", "\"version\": $old").encodeToByteArray()
+            val e = assertFailsWith<VaultException> { reopen() }
+            assertTrue("format $old" in e.message!! && "Create a new vault" in e.message!!, e.message)
+        }
     }
 
     /**

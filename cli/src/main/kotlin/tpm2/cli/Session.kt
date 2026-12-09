@@ -75,17 +75,14 @@ fun Target.requireVault(): VaultLocation {
 }
 
 /**
- * Opens the vault (one confirmation on the Trezor); a format 2 vault is converted first. With several
+ * Opens the vault (one confirmation on the Trezor). With several
  * Trezors connected, uses one known to open the vault, or else finds one by its seed.
  */
 fun <T> Target.withVault(block: (Vault) -> T): T {
     val location = requireVault()
     val info = (location as? VaultLocation.Found)?.let { runCatching { it.folder.info() }.getOrNull() }
     return withVaultTrezor(info) { client ->
-        when (location) {
-            is VaultLocation.Found -> println("Unlocking vault ${describe(location.folder, info)}")
-            else -> println("Converting the vault in ${folder.path.toAbsolutePath()} to the new format (the old file is kept as vault.tpm2.format2)")
-        }
+        if (location is VaultLocation.Found) println("Unlocking vault ${describe(location.folder, info)}")
         val targets = (location as? VaultLocation.Found)?.let { workspace.syncTargets(it.folder.id) }.orEmpty()
         if (targets.isNotEmpty()) report(syncVault((location as VaultLocation.Found).folder, targets), quiet = true)
         folder.open(location, TrezorDeviceCipher(client)).use { vault ->

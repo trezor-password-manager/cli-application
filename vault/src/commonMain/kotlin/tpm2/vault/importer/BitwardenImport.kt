@@ -1,5 +1,6 @@
 package tpm2.vault.importer
 
+import tpm2.vault.Totp
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
 import tpm2.vault.NewEntry
@@ -53,6 +54,7 @@ object BitwardenImport {
             var username = ""
             var url = ""
             var password = ""
+            var totp = ""
             when (val type = item["type"]?.jsonPrimitive?.intOrNull) {
                 LOGIN -> {
                     val login = item["login"] as? JsonObject ?: JsonObject(emptyMap())
@@ -60,7 +62,9 @@ object BitwardenImport {
                     password = login.string("password")
                     val uris = (login["uris"] as? JsonArray).orEmpty().map { it.obj.string("uri") }.filter { it.isNotBlank() }
                     url = uris.firstOrNull() ?: ""
-                    notes.field("TOTP", login.string("totp"))
+                    totp = login.string("totp").trim()
+                    // One tpm2 can't make codes for (e.g. steam://) stays in the note.
+                    if (!Totp.isValid(totp)) notes.field("TOTP", totp).also { totp = "" }
                     if (uris.size > 1) notes.field("Other URLs", uris.drop(1).joinToString("\n"))
                 }
                 SECURE_NOTE -> {}
@@ -79,7 +83,7 @@ object BitwardenImport {
                 title = name.ifEmpty { url.ifEmpty { "(no name)" } },
                 username = username,
                 url = url,
-                secret = Secret(password, notes.toString()),
+                secret = Secret(password, notes.toString(), totp),
                 publicNote = folders[item.string("folderId")] ?: "",
                 importId = item.string("id").ifEmpty { null }?.let { "bitwarden:$it" },
             )
@@ -105,7 +109,7 @@ object BitwardenImport {
             val uris = row["login_uri"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
             val notes = Notes()
             notes.text(row["notes"].orEmpty())
-            notes.field("TOTP", row["login_totp"].orEmpty())
+            val totp = row["login_totp"].orEmpty().trim().takeIf { Totp.isValid(it) } ?: "".also { notes.field("TOTP", row["login_totp"].orEmpty()) }
             if (uris.size > 1) notes.field("Other URLs", uris.drop(1).joinToString("\n"))
             notes.text(row["fields"].orEmpty()) // already "name: value" lines
             val url = uris.firstOrNull() ?: ""
@@ -113,7 +117,7 @@ object BitwardenImport {
                 title = name.ifEmpty { url.ifEmpty { "(no name)" } },
                 username = row["login_username"].orEmpty(),
                 url = url,
-                secret = Secret(row["login_password"].orEmpty(), notes.toString()),
+                secret = Secret(row["login_password"].orEmpty(), notes.toString(), totp),
                 publicNote = row["folder"].orEmpty().trim(),
             )
         }
