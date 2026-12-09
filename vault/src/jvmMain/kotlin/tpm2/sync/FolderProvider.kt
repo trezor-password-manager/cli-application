@@ -19,6 +19,12 @@ class FolderProvider(val root: Path) : SyncProvider {
         require(vaultId.matches(VAULT_ID)) { "Invalid vault ID" }
         return FolderStore(root.resolve(vaultId))
     }
+
+    @OptIn(ExperimentalPathApi::class)
+    override fun remove(vaultId: String) {
+        require(vaultId.matches(VAULT_ID)) { "Invalid vault ID" }
+        root.resolve(vaultId).deleteRecursively()
+    }
 }
 
 private class FolderStore(val dir: Path) : RemoteStore {

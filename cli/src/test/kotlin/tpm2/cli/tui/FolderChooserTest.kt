@@ -57,14 +57,21 @@ class FolderChooserTest {
         val names = listOf("Alpha/", "beta/", "other/", "charlie.txt").map { first.indexOf(it) }
         assertEquals(names.sorted(), names, "folders first, then files, each by name ignoring case")
 
-        // F7 creates a folder and highlights it; the field follows.
+        // Moving in the list doesn't change the folder chosen: the one shown.
+        terminal.addInput(KeyStroke(KeyType.ArrowDown))
+        terminal.addInput(KeyStroke(KeyType.ArrowDown))
+        Thread.sleep(300)
+        val moved = waitFor(terminal) { true }
+        assertTrue(moved.lines().any { "Folder" in it && it.trimEnd('│', ' ').endsWith(dir.toString()) }, "the field still names the folder shown:\n$moved")
+
+        // F7 creates a folder and goes into it.
         terminal.addInput(KeyStroke(KeyType.F7))
         waitFor(terminal) { "New folder" in it && "Name" in it }
         "Delta".forEach { terminal.addInput(KeyStroke(it, false, false)) }
         terminal.addInput(KeyStroke(KeyType.Enter))
-        val created = waitFor(terminal) { "Delta/" in it }
+        val created = waitFor(terminal) { dir.resolve("Delta").toString() in it && "charlie.txt" !in it }
         assertTrue(dir.resolve("Delta").isDirectory())
-        assertTrue(dir.resolve("Delta").toString() in created, "the field shows the new folder")
+        assertTrue(dir.resolve("Delta").toString() in created && "charlie.txt" !in created, "inside the new folder: $created")
 
         // A path pasted into the field: Enter goes there, F2 chooses it.
         terminal.addInput(KeyStroke(KeyType.ReverseTab)) // to the field

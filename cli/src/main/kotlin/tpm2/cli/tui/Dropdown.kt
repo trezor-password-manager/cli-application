@@ -14,8 +14,8 @@ internal class DropdownItem(val label: String, val color: TextColor? = null, val
 
 /**
  * A field showing the current choice, drawn like an editable text field with ▼ at its right edge.
- * Enter, Space or ↓ opens the list below it; every item can have its own color. Choosing an item
- * runs its action after the list has closed.
+ * Enter, Space, Alt+↓ or a click opens the list below it; ↓ and ↑ move on, like in a text field.
+ * Every item can have its own color. Choosing an item runs its action after the list has closed.
  */
 internal class Dropdown : AbstractInteractableComponent<Dropdown>() {
     /** What the field shows. */
@@ -88,7 +88,7 @@ internal class Dropdown : AbstractInteractableComponent<Dropdown>() {
             }
             Interactable.Result.HANDLED
         }
-        key.keyType == KeyType.Enter || key.keyType == KeyType.ArrowDown ||
+        key.keyType == KeyType.Enter || (key.keyType == KeyType.ArrowDown && key.isAltDown) ||
             (key.keyType == KeyType.Character && key.character == ' ') -> {
             open()
             Interactable.Result.HANDLED

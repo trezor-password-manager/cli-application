@@ -111,41 +111,54 @@ class SettingsDialogTest {
     }
 
     @Test
-    fun addsGoogleAccountsAndFoldersAndChoosesWhatTheVaultSyncsTo() {
-        val existing = SyncTarget("gdrive", SyncTarget.GOOGLE_DRIVE, "Google Drive (shared@example.com)", account = "shared@example.com", vaults = listOf("v2"))
+    fun listsOnlyThePlacesAndAddsGoogleAccountsAndFolders() {
+        val existing = SyncTarget("gdrive", SyncTarget.GOOGLE_DRIVE, "Google Drive (b@example.com)", account = "b@example.com", vaults = listOf("v2"))
         val (terminal, result) = show(setup(targets = listOf(existing)))
         waitFor(terminal) { "Privacy mode" in it }
         terminal.addInput(KeyStroke('3', false, true))
-        waitFor(terminal) { "shared@example.com" in it && "+1 vault" in it }
+        val tab = waitFor(terminal) { "b@example.com" in it }
+        // Places only: no per-vault checkbox, no vault counts, no talk of sharing.
+        assertTrue("[x]" !in tab && "[ ]" !in tab && "vault" !in tab.lines().first { "b@example.com" in it }, tab)
+        assertTrue("shared" !in tab && "family" !in tab, tab)
+        assertTrue("Every vault is synced to every place" in tab, tab)
         terminal.addInput(KeyStroke(KeyType.F5))
-        val added = waitFor(terminal) { "a@example.com" in it }
-        assertTrue(added.lines().any { "[x]" in it && "a@example.com" in it }, "the open vault syncs to the new account: $added")
+        waitFor(terminal) { "a@example.com" in it }
         terminal.addInput(KeyStroke(KeyType.F6))
         waitFor(terminal) { "Folder ${dir.toString().take(20)}" in it }
-        // The shared account too, for this vault.
-        val rows = waitFor(terminal) { true }.lines()
-        val shared = rows.indexOfFirst { "shared@example.com" in it }
-        val at = TerminalPosition(rows[shared].indexOf("Google"), shared)
-        repeat(2) { // a double click
-            terminal.addInput(MouseAction(MouseActionType.CLICK_DOWN, 1, at))
-            terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 0, at))
-        }
-        waitFor(terminal) { it.lines().any { l -> "[x]" in l && "shared@example.com" in l } }
-        // The keyboard too: Space toggles the selected row.
-        terminal.addInput(KeyStroke(' ', false, false))
-        waitFor(terminal) { it.lines().any { l -> "[ ]" in l && "shared@example.com" in l } }
-        terminal.addInput(KeyStroke(KeyType.Enter))
-        waitFor(terminal) { it.lines().any { l -> "[x]" in l && "shared@example.com" in l } }
         terminal.addInput(KeyStroke(KeyType.F2))
         val saved = assertNotNull(result())
         val targets = assertNotNull(saved.sync)
         assertEquals(listOf("gdrive", "gdrive2", "folder"), targets.map { it.id })
-        assertTrue(targets.all { "v1" in it.vaults }, targets.toString())
-        assertEquals(listOf("v2", "v1"), targets[0].vaults)
         assertEquals("a@example.com", targets[1].account)
         assertEquals(setOf("gdrive2", "folder"), saved.addedTargets)
         assertTrue(Files.exists(dir.resolve("gdrive2.json")), "signed in")
         assertTrue(forgotten.isEmpty())
+    }
+
+    @Test
+    fun browseIsOfferedForPlacesThatCanBeLookedIntoAndOpensTheVaultChosen() {
+        val signedOut = SyncTarget("gdrive", SyncTarget.GOOGLE_DRIVE, "Google Drive (b@example.com)", account = "b@example.com")
+        val folder = SyncTarget("folder", SyncTarget.FOLDER, "Folder $dir", path = dir.toString())
+        val browsed = mutableListOf<String>()
+        val chosen = VaultChoice.Open(tpm2.vault.AppFolder(dir), tpm2.vault.AppFolder(dir).vault("0123456789abcdef0123456789abcdef"))
+        val sync = SyncSetup(
+            "v1", listOf(signedOut, folder),
+            auth = { GoogleAuth("client", null, dir.resolve("${it.id}.json"), endpoints) },
+            browse = { _, t -> browsed += t.id; chosen },
+        )
+        val (terminal, result) = show(sync)
+        waitFor(terminal) { "Privacy mode" in it }
+        terminal.addInput(KeyStroke('3', false, true))
+        val first = waitFor(terminal) { "b@example.com" in it }.replace(Regex(" +"), " ")
+        // Not signed in: no Browse; Sign in instead.
+        assertTrue("F3 Browse" !in first && "F7 Sign in" in first, first)
+        repeat(2) { terminal.addInput(KeyStroke(KeyType.ArrowDown)) } // into the list, then the folder
+        val second = waitFor(terminal) { "F3 Browse" in it.replace(Regex(" +"), " ") }.replace(Regex(" +"), " ")
+        assertTrue("F7 Sign in" !in second, "a folder needs no signing in: $second")
+        terminal.addInput(KeyStroke(KeyType.F3))
+        val saved = assertNotNull(result())
+        assertEquals(listOf("folder"), browsed)
+        assertEquals(chosen, saved.open)
     }
 
     @Test

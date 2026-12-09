@@ -75,19 +75,24 @@ internal class SgrMousePattern : CharacterPattern {
 }
 
 /**
- * A window GUI where a click outside a modal dialog does nothing. (Lanterna makes the window under
- * the mouse the active one even behind a modal dialog, so a click on the main screen and then F10
- * could close it under an open dialog.)
+ * A window GUI where a click goes to the topmost window under the mouse, and never to one below an
+ * open modal dialog. (Lanterna activates, and raises, every window under the mouse from the bottom
+ * up: the full-screen main window always, so a click on a dropdown's list where it hangs out of
+ * its dialog raised the main window over the dialog, which then blocked everything unseen.)
  */
 internal class TuiGui(screen: Screen, background: com.googlecode.lanterna.TextColor) : MultiWindowTextGUI(screen, background) {
     override fun ifMouseDownPossiblyChangeActiveWindow(keyStroke: KeyStroke) {
-        val active = activeWindow
-        if (keyStroke is MouseAction && keyStroke.isMouseDown && active != null &&
-            Window.Hint.MODAL in active.hints && !active.bounds.contains(keyStroke.position)
-        ) return
-        // A message on the bottom line never becomes the active window.
-        if (keyStroke is MouseAction && windows.lastOrNull { it.bounds.contains(keyStroke.position) }?.hints?.contains(Window.Hint.NO_FOCUS) == true) return
-        super.ifMouseDownPossiblyChangeActiveWindow(keyStroke)
+        if (keyStroke !is MouseAction || !keyStroke.isMouseDown) return
+        val prior = activeWindow
+        val stack = windows.toList() // bottom to top
+        // Nothing below the topmost modal dialog takes a click; what's above it (its dropdown list) does.
+        val floor = stack.indexOfLast { Window.Hint.MODAL in it.hints }.coerceAtLeast(0)
+        val target = stack.withIndex().lastOrNull { (i, w) ->
+            i >= floor && Window.Hint.NO_FOCUS !in w.hints && w.bounds.contains(keyStroke.position)
+        }?.value
+        if (target != null && target != prior) activeWindow = target
+        // A dropdown's list closes on a click elsewhere.
+        if (prior != null && Window.Hint.MENU_POPUP in prior.hints && target != prior) prior.close()
     }
 
     override fun handleInput(keyStroke: KeyStroke): Boolean {

@@ -33,6 +33,12 @@ interface SyncProvider {
 
     /** The folder of vault [vaultId] (made when something is first uploaded). */
     fun store(vaultId: String): RemoteStore
+
+    /** Deletes vault [vaultId]'s copy there, everything in its folder; for good. */
+    fun remove(vaultId: String) {
+        val store = store(vaultId)
+        store.list().keys.forEach(store::delete)
+    }
 }
 
 open class SyncException(message: String, cause: Throwable? = null) : Exception(message, cause)

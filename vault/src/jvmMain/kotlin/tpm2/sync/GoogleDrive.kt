@@ -236,6 +236,15 @@ class GoogleDriveProvider(
         return DriveStore(vaultId)
     }
 
+    /** Deletes the vault's folder (with what's in it; tpm2 made all of it). */
+    override fun remove(vaultId: String) {
+        require(vaultId.matches(VAULT_ID)) { "Invalid vault ID" }
+        val root = root(create = false) ?: return
+        for (folder in children(root, foldersOnly = true).filter { it.name == vaultId }) {
+            send({ HttpRequest.newBuilder(URI("${endpoints.api}/files/${folder.id}")).DELETE() }, BodyHandlers.discarding(), allow404 = true)
+        }
+    }
+
     private inner class DriveStore(private val vaultId: String) : RemoteStore {
         private var folderId: String? = null
         private val subfolders = mutableMapOf<String, String>()

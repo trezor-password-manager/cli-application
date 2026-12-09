@@ -175,16 +175,130 @@ class TuiTest {
         waitFor(terminal) { "Open another folder" in it }
         terminal.addInput(KeyStroke(KeyType.ArrowDown)) // the other folder
         terminal.addInput(KeyStroke(KeyType.Enter))
-        val list = waitFor(terminal) { "First" in it && "Second" in it }
-        assertTrue("Home" !in list.lines().filter { "●" in it }.joinToString(), list)
-        terminal.addInput(KeyStroke(KeyType.Tab)) // back to the list
+        waitFor(terminal) { "First" in it && "Second" in it }
+        terminal.addInput(KeyStroke(KeyType.ArrowDown)) // the focus moved on to the vaults
+        // Back to the folder: the list opens, Esc closes it, ↓ moves on to the vaults (not open it again).
+        terminal.addInput(KeyStroke(KeyType.ReverseTab))
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        waitFor(terminal) { "Open another folder" in it }
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Open another folder" !in it }
         terminal.addInput(KeyStroke(KeyType.ArrowDown))
+        Thread.sleep(300)
+        assertTrue("Open another folder" !in waitFor(terminal) { true }, "↓ didn't open the list again")
         terminal.addInput(KeyStroke(KeyType.F2))
         val main = waitFor(terminal) { "Netflix" in it }
         assertTrue(main.lines().first { "tpm2 — passwords" in it }.contains("Second"), main)
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
         assertEquals(key(other), workspace.recentFolders.first().toAbsolutePath().normalize().toString())
+    }
+
+    @Test
+    fun aFolderPickedWithTheMouseKeepsTheDialogOpen() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val home = AppFolder(dir.resolve("home"))
+        val homeVault = home.createVault(trezor, "Home").use { it.id }
+        val other = AppFolder(dir.resolve("other"))
+        other.createVault(trezor, "First").close()
+        other.createVault(trezor, "Second").close()
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        fun key(f: AppFolder) = f.path.toAbsolutePath().normalize().toString()
+        // Enough recent folders that "other", the oldest, is listed below the dialog's bottom edge.
+        val extras = (1..8).map { AppFolder(dir.resolve("extra$it").also { d -> Files.createDirectories(d) }) }
+        var config = AppConfig().opened(key(other), null)
+        for (e in extras) config = config.opened(key(e), null)
+        configFile.save(config.opened(key(home), homeVault))
+        val terminal = DefaultVirtualTerminal(TerminalSize(100, 34))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(home, null, Workspace(configFile))) { trezor } }
+        val dialog = waitFor(terminal) { "Open a vault" in it && "Home" in it }
+        fun click(screen: String, text: String, last: Boolean = false, double: Boolean = false) {
+            val lines = screen.lines()
+            val row = if (last) lines.indexOfLast { text in it } else lines.indexOfFirst { text in it }
+            val at = TerminalPosition(lines[row].indexOf(text) + text.length / 2, row)
+            repeat(if (double) 2 else 1) {
+                terminal.addInput(MouseAction(MouseActionType.CLICK_DOWN, 1, at))
+                terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 0, at))
+            }
+        }
+        click(dialog, "▼")
+        val popup = waitFor(terminal) { "Open another folder" in it }
+        val bottom = dialog.lines().indexOfLast { "F10 Quit" in it } + 1
+        assertTrue(popup.lines().indexOfLast { "/other" in it } > bottom, "the item hangs out of the dialog:\n$popup")
+        click(popup, "/other", last = true)
+        val list = waitFor(terminal) { "First" in it && "Second" in it }
+        Thread.sleep(500)
+        val after = waitFor(terminal) { true }
+        assertTrue("Open a vault" in after && "First" in after, "still open, to choose the vault:\n$after")
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
+    fun changeVaultFromTheSettingsLetsTheFolderAndThenTheVaultBeChosen() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val home = AppFolder(dir.resolve("home"))
+        val homeVault = home.createVault(trezor, "Home").use { it.id }
+        val other = AppFolder(dir.resolve("other"))
+        other.createVault(trezor, "First").close()
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        fun key(f: AppFolder) = f.path.toAbsolutePath().normalize().toString()
+        configFile.save(AppConfig().opened(key(other), null).opened(key(home), homeVault))
+        val terminal = DefaultVirtualTerminal(TerminalSize(110, 34))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(home, null, Workspace(configFile))) { trezor } }
+        openFromDialog(terminal)
+        waitFor(terminal) { "Home" in it && "Open a vault" !in it }
+        fun click(screen: String, text: String, last: Boolean = false) {
+            val lines = screen.lines()
+            val row = if (last) lines.indexOfLast { text in it } else lines.indexOfFirst { text in it }
+            assertTrue(row >= 0, "no “$text” on:\n$screen")
+            val at = TerminalPosition(lines[row].indexOf(text) + text.length / 2, row)
+            terminal.addInput(MouseAction(MouseActionType.CLICK_DOWN, 1, at))
+            terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 0, at))
+        }
+        terminal.addInput(KeyStroke(KeyType.F9))
+        click(waitFor(terminal) { "Change vault…" in it }, "Change vault…")
+        click(waitFor(terminal) { "Open a vault" in it && "▼" in it }, "▼")
+        click(waitFor(terminal) { "Open another folder" in it }, "/other", last = true)
+        waitFor(terminal) { "First" in it }
+        Thread.sleep(4000) // past the "Settings saved" message fading away
+        val after = waitFor(terminal) { true }
+        assertTrue("Open a vault" in after && "First" in after, "still open, to choose the vault:\n$after")
+        terminal.addInput(KeyStroke(KeyType.F10))
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
+    fun anotherFolderChosenWithTheKeyboardKeepsTheDialogOpen() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val home = AppFolder(dir.resolve("home"))
+        val homeVault = home.createVault(trezor, "Home").use { it.id }
+        val other = AppFolder(dir.resolve("other"))
+        other.createVault(trezor, "First").close()
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        configFile.save(AppConfig().opened(home.path.toAbsolutePath().normalize().toString(), homeVault))
+        val terminal = DefaultVirtualTerminal(TerminalSize(100, 30))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(home, null, Workspace(configFile))) { trezor } }
+        waitFor(terminal) { "Open a vault" in it && "Home" in it }
+        terminal.addInput(KeyStroke(KeyType.ReverseTab)) // the folder
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        waitFor(terminal) { "Open another folder" in it }
+        terminal.addInput(KeyStroke(KeyType.ArrowDown)) // "Open another folder…"
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        waitFor(terminal) { "Open a folder with vaults" in it }
+        terminal.addInput(KeyStroke(KeyType.ReverseTab)) // the field
+        terminal.addInput(KeyStroke('a', true, false))
+        dir.resolve("other").toString().forEach { terminal.addInput(KeyStroke(it, false, false)) }
+        terminal.addInput(KeyStroke(KeyType.Enter)) // go there
+        waitFor(terminal) { "vaults/" in it }
+        terminal.addInput(KeyStroke(KeyType.F2)) // choose it
+        waitFor(terminal) { "First" in it && "Open a folder with vaults" !in it }
+        Thread.sleep(500)
+        val after = waitFor(terminal) { true }
+        assertTrue("Open a vault" in after && "First" in after, "still open, to choose the vault:\n$after")
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
     }
 
     @Test
@@ -355,6 +469,8 @@ class TuiTest {
         val cloud = tpm2.sync.FolderProvider(dir.resolve("cloud"))
         val family = elsewhere.createVault(trezor, "Family").use { it.add("Netflix", "fam", "", Secret("pw")); it.id }
         tpm2.sync.VaultSync(elsewhere.vault(family), "cloud", cloud.store(family)).run()
+        val old = elsewhere.createVault(trezor, "Old").use { it.id }
+        tpm2.sync.VaultSync(elsewhere.vault(old), "cloud", cloud.store(old)).run()
         // Here: a vault of its own, and the same place set up.
         val folder = AppFolder(dir.resolve("data"))
         val own = folder.createVault(trezor, "One").use { it.add("GitHub", "pavel", "", Secret("pw")); it.id }
@@ -369,9 +485,11 @@ class TuiTest {
         terminal.addInput(KeyStroke('v', false, true)) // Alt+V: the vault dialog
         waitFor(terminal) { "Get from sync" in it }
         terminal.addInput(KeyStroke(KeyType.F5))
-        val list = waitFor(terminal) { "Get a vault from Folder cloud" in it }
+        val list = waitFor(terminal) { "Vaults in Folder cloud" in it }
         assertTrue(list.lines().any { "Family" in it && family.take(8) in it && "Black belt" in it }, list)
-        terminal.addInput(KeyStroke(KeyType.Enter)) // the only one
+        assertTrue("F2 Check out" in list && "F4 Open" !in list && "F8 Remove" in list, "not on this computer yet: $list")
+        assertTrue(list.lines().any { "Size" in it } && list.lines().any { "Family" in it && Regex("[0-9.]+ kB").containsMatchIn(it) }, "the size there: $list")
+        terminal.addInput(KeyStroke(KeyType.Enter)) // the first: checks it out
         waitFor(terminal) { "Where to keep “Family”" in it }
         // Another folder, typed into the field (it doesn't exist yet: created).
         terminal.addInput(KeyStroke(KeyType.ReverseTab))
@@ -380,10 +498,29 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.F2))
         waitFor(terminal) { "Create the folder" in it }
         terminal.addInput(KeyStroke(KeyType.F2))
-        // Copied, and opened from there.
-        waitFor(terminal) { "Netflix" in it }
+        // Copied; opened from there when asked to.
+        waitFor(terminal) { "Open it?" in it }
         assertEquals(listOf(family), AppFolder(dir.resolve("second")).vaults().map { it.id })
-        assertEquals(listOf(family), AppConfigFile(dir.resolve("config.json")).load().syncTarget("folder")!!.vaults)
+        terminal.addInput(KeyStroke(KeyType.F2))
+        waitFor(terminal) { "Netflix" in it }
+        // Synced with every place, like every vault.
+        assertEquals(listOf("folder"), AppConfigFile(dir.resolve("config.json")).load().syncTargets(family).map { it.id })
+
+        // Browsing again: checked out already, so it opens instead; and it can be removed from there.
+        terminal.addInput(KeyStroke('v', false, true))
+        waitFor(terminal) { "Get from sync" in it }
+        terminal.addInput(KeyStroke(KeyType.F5))
+        val again = waitFor(terminal) { "Vaults in Folder cloud" in it && "The open vault" in it }
+        assertTrue("F2 Check out" !in again && "F8 Remove" !in again, "the open vault: nothing to do: $again")
+        terminal.addInput(KeyStroke(KeyType.ArrowDown)) // "Old"
+        waitFor(terminal) { "F8 Remove" in it }
+        terminal.addInput(KeyStroke(KeyType.F8))
+        waitFor(terminal) { "for good?" in it }
+        terminal.addInput(KeyStroke(KeyType.F2))
+        waitFor(terminal) { "for good?" !in it && old.take(8) !in it }
+        assertTrue(old !in cloud.vaults() && family in cloud.vaults(), cloud.vaults().toString())
+        terminal.addInput(KeyStroke(KeyType.F10)) // closes the list
+        waitFor(terminal) { "Vaults in Folder cloud" !in it }
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
     }

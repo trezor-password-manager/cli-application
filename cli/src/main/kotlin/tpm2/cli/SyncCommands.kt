@@ -48,7 +48,7 @@ internal class SyncAddCommand : CliktCommand("add") {
     private val clientSecret by option("--client-secret", envvar = "TPM2_GOOGLE_CLIENT_SECRET", help = "For gdrive: its client secret")
 
     override fun help(context: Context) =
-        "Sync the vault to Google Drive or to a folder from now on (other vaults can be added to the same place). " +
+        "Sync with Google Drive or a folder from now on: every vault is synced to every place. " +
             "Without a vault here yet (a second computer), it only signs in; then get the vaults with: tpm2 sync clone"
 
     override fun run() {
@@ -89,7 +89,7 @@ internal class SyncAddCommand : CliktCommand("add") {
         }
         place = place.copy(vaults = (place.vaults + folder.id).distinct())
         workspace.saveSyncTarget(place)
-        echo("The vault is synced with ${place.title} (as “${place.id}”) from now on.")
+        echo("Vaults are synced with ${place.title} (as “${place.id}”) from now on.")
         report(syncVault(folder, listOf(place)), quiet = false)
     }
 
@@ -130,7 +130,7 @@ internal class SyncAddCommand : CliktCommand("add") {
 internal class SyncListCommand : CliktCommand("list") {
     private val target by requireObject<Target>()
 
-    override fun help(context: Context) = "Show where vaults are synced to."
+    override fun help(context: Context) = "Show where vaults are synced to (every vault to every place)."
 
     override fun run() {
         val places = target.workspace.config.sync
@@ -138,14 +138,8 @@ internal class SyncListCommand : CliktCommand("list") {
             echo("Nothing is synced yet. Set it up with: tpm2 sync add gdrive (or: tpm2 sync add folder PATH)")
             return
         }
-        val local = target.folder.vaults().associate { v -> v.id to runCatching { v.info().label }.getOrDefault("") }
-        for (p in places) {
-            echo("${p.id}  ${p.title}")
-            for (v in p.vaults) {
-                val label = local[v]?.ifEmpty { "(no name)" } ?: "(not in ${target.folder})"
-                echo("    ${v.take(8)}  $label")
-            }
-        }
+        for (p in places) echo("${p.id}  ${p.title}")
+        echo("The vaults there: tpm2 sync vaults PLACE")
     }
 }
 
@@ -154,21 +148,14 @@ internal class SyncRemoveCommand : CliktCommand("remove") {
     private val id by argument("place", help = "The place's short name (see: tpm2 sync list)")
 
     override fun help(context: Context) =
-        "Stop syncing the vault with a place (what's there is kept). The last vault removed signs out."
+        "Stop syncing with a place, and sign out of it (what's there is kept)."
 
     override fun run() {
         val workspace = target.workspace
         val place = workspace.config.syncTarget(id) ?: throw CliktError("No place is called “$id” (see: tpm2 sync list)")
-        val folder = target.vaultFolder()
-        val left = place.copy(vaults = place.vaults - folder.id)
-        if (left.vaults.isEmpty()) {
-            workspace.removeSyncTarget(place.id)
-            SyncTargets.tokenFile(place).deleteIfExists()
-            echo("Stopped syncing with ${place.title}; signed out.")
-        } else {
-            workspace.saveSyncTarget(left)
-            echo("Stopped syncing the vault with ${place.title}.")
-        }
+        workspace.removeSyncTarget(place.id)
+        SyncTargets.tokenFile(place).deleteIfExists()
+        echo("Stopped syncing with ${place.title}; signed out.")
     }
 }
 

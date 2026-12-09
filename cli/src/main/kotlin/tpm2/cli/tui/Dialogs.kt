@@ -656,6 +656,8 @@ internal data class SettingsResult(
     val removedTargets: List<SyncTarget> = emptyList(),
     /** Change vault… was pressed: the vault dialog opens next. */
     val changeVault: Boolean = false,
+    /** A vault chosen while browsing a place: it opens next. */
+    val open: VaultChoice.Open? = null,
 )
 
 /** Where things are kept, shown in the settings so they can be found (and copied). */
@@ -677,6 +679,8 @@ internal class SyncSetup(
         java.nio.file.Files.move(SyncTargets.tokenFile(from), SyncTargets.tokenFile(to), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
     },
     val chooseFolder: (WindowBasedTextGUI) -> java.nio.file.Path? = { FolderChooserDialog("Folder to sync to", downloadsOrHome().parent ?: downloadsOrHome()).showDialog(it) },
+    /** Lists a place's vaults to check out ([BrowseDialog]); the one to open, if chosen. `null`: no browsing. */
+    val browse: ((WindowBasedTextGUI, SyncTarget) -> VaultChoice.Open?)? = null,
 ) {
     fun signedIn(target: SyncTarget): Boolean = runCatching { auth(target).signedIn }.getOrDefault(false)
 }
@@ -686,8 +690,8 @@ internal data class NewVaultForm(val label: String, val trezor: String?)
 
 /**
  * The settings, in tabs: General (the open vault's name and Trezors, privacy), Generator, and Sync
- * (where vaults are synced: Google Drive accounts and folders, and whether the open vault is synced
- * to each).
+ * (where vaults are synced: Google Drive accounts and folders; every vault goes to every place, and
+ * F3 lists the vaults in one to check them out).
  */
 internal class SettingsDialog(
     current: Settings,
@@ -701,6 +705,7 @@ internal class SettingsDialog(
     private val canChangeVault: Boolean = false,
 ) : ResultDialog<SettingsResult>("Settings") {
     private var changeVault = false
+    private var openVault: VaultChoice.Open? = null
     override val confirmDiscard = true
 
     override val widthPercent = 70
@@ -709,7 +714,7 @@ internal class SettingsDialog(
     private val added = mutableSetOf<String>()
     private val removed = mutableListOf<SyncTarget>()
     private var syncWidth = 0
-    private val syncTable = object : ClickableTable("", "Place", "Status") {
+    private val syncTable = object : ClickableTable("Place", "Status", onMove = { updateSyncKeys() }) {
         // The columns fit the width the dialog gives (known once drawn).
         override fun onBeforeDrawing() {
             super.onBeforeDrawing()
@@ -725,7 +730,11 @@ internal class SettingsDialog(
     private val tabs: TabBar
     private val error = ErrorLabel()
     private val saveKey: Key
-    private val syncKeys: List<Key>
+    private val browseKey: Key
+    private val addGoogleKey: Key
+    private val addFolderKey: Key
+    private val signInKey: Key
+    private val removeKey: Key
 
     init {
         val label = vaultLabel?.let { field(it) }
@@ -780,14 +789,14 @@ internal class SettingsDialog(
             })
             listOf(lowercase, uppercase, digits, symbols, avoidAmbiguous).forEach(::addComponent)
         }
-        syncTable.setSelectAction { toggleVault() }
+        syncTable.setSelectAction { browse() }
         val syncPage = Panel(LinearLayout(Direction.VERTICAL)).apply {
-            addComponent(scopeHeading("Where vaults are synced", "this computer; each vault chooses its places"))
+            addComponent(scopeHeading("Where vaults are synced", "this computer"))
             addComponent(syncTable, FILL)
             addComponent(syncHint)
             addComponent(hint(
-                "Changes are synced right after they're saved, and every minute; copies merge\n" +
-                    "without conflicts. Several Google accounts are fine, e.g. one shared with family.",
+                "Every vault is synced to every place: right after a change is saved, and every\n" +
+                    "minute. Copies merge without conflicts.",
             ))
         }
         pageList = listOf(general, generatorPage, syncPage)
@@ -813,21 +822,22 @@ internal class SettingsDialog(
                         addedTargets = added.toSet(),
                         removedTargets = removed.toList(),
                         changeVault = changeVault,
+                        open = openVault,
                     ),
                 )
             } catch (e: IllegalArgumentException) {
                 changeVault = false
+                openVault = null
                 tabs.select(1)
                 error.text = e.message ?: "Invalid settings"
             }
         }
         saveKey = Key(KeyType.F2, "Save", save)
-        syncKeys = listOf(
-            Key(KeyType.F5, "Add Google Drive") { addGoogle() },
-            Key(KeyType.F6, "Add folder") { addFolder() },
-            Key(KeyType.F7, "Sign in") { signInAgain() },
-            Key(KeyType.F8, "Remove") { remove() },
-        )
+        browseKey = Key(KeyType.F3, "Browse") { browse() }
+        addGoogleKey = Key(KeyType.F5, "Add Google Drive") { addGoogle() }
+        addFolderKey = Key(KeyType.F6, "Add folder") { addFolder() }
+        signInKey = Key(KeyType.F7, "Sign in") { signInAgain() }
+        removeKey = Key(KeyType.F8, "Remove") { remove() }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 addComponent(tabs)
@@ -874,46 +884,57 @@ internal class SettingsDialog(
     private fun showTab(index: Int) {
         pages.show(index)
         error.text = ""
-        if (index == 2) setKeys(saveKey, *syncKeys.toTypedArray(), cancelKey()) else setKeys(saveKey, cancelKey())
+        if (index == 2) updateSyncKeys() else setKeys(saveKey, cancelKey())
     }
 
-    /** Fills the table: whether the open vault is synced there, the place, and its state. */
+    /** Whether [t] can be looked into now: signed in, or the folder is there. */
+    private fun usable(t: SyncTarget): Boolean = when (t.type) {
+        SyncTarget.GOOGLE_DRIVE -> sync.signedIn(t)
+        SyncTarget.FOLDER -> t.path != null && java.nio.file.Files.isDirectory(java.nio.file.Path.of(t.path))
+        else -> false
+    }
+
+    /** The Sync tab's keys, for the highlighted place: Browse when it can be looked into, Sign in for Google. */
+    private fun updateSyncKeys() {
+        if (tabs.selected != 2) return
+        val t = selectedTarget()
+        setKeys(
+            *listOfNotNull(
+                saveKey,
+                browseKey.takeIf { t != null && sync.browse != null && usable(t) },
+                addGoogleKey,
+                addFolderKey,
+                signInKey.takeIf { t?.type == SyncTarget.GOOGLE_DRIVE },
+                removeKey.takeIf { t != null },
+                cancelKey(),
+            ).toTypedArray(),
+        )
+    }
+
+    /** Fills the table: the places and their state. */
     private fun showSync(select: String? = null) {
         val previous = select ?: targets.getOrNull(syncTable.selectedRow)?.id
         syncWidth = syncTable.size.columns.takeIf { it > 0 } ?: syncTable.preferredSize.columns
-        // Every cell padded to its column's width; room for the gaps and a scroll bar.
-        val vaultWidth = if (sync.vaultId != null) 5 else 0
-        val rest = (syncWidth - vaultWidth - 3).coerceAtLeast(30)
-        val placeWidth = rest * 55 / 100
-        val widths = listOf(vaultWidth, placeWidth, rest - placeWidth)
+        // Every cell padded to its column's width; room for the gap and a scroll bar.
+        val rest = (syncWidth - 2).coerceAtLeast(30)
+        val placeWidth = rest * 65 / 100
+        val widths = listOf(placeWidth, rest - placeWidth)
         fun fit(text: String, width: Int) = if (text.length <= width) text.padEnd(width) else text.take(width - 1) + "…"
-        val model = com.googlecode.lanterna.gui2.table.TableModel<String>(
-            fit(if (sync.vaultId != null) "Vault" else "", widths[0]), fit("Place", widths[1]), fit("Status", widths[2]),
-        )
-        fun row(vault: String, place: String, status: String) = model.addRow(fit(vault, widths[0]), fit(place, widths[1]), fit(status, widths[2]))
+        val model = com.googlecode.lanterna.gui2.table.TableModel<String>(fit("Place", widths[0]), fit("Status", widths[1]))
+        fun row(place: String, status: String) = model.addRow(fit(place, widths[0]), fit(status, widths[1]))
         for (t in targets) {
-            val synced = sync.vaultId != null && sync.vaultId in t.vaults
             val state = when (t.type) {
-                SyncTarget.GOOGLE_DRIVE -> if (sync.signedIn(t)) "signed in" else "sign in needed"
-                SyncTarget.FOLDER -> if (t.path != null && java.nio.file.Files.isDirectory(java.nio.file.Path.of(t.path))) "ok" else "folder missing"
+                SyncTarget.GOOGLE_DRIVE -> if (sync.signedIn(t)) "signed in" else "sign in needed (F7)"
+                SyncTarget.FOLDER -> if (usable(t)) "ok" else "folder missing"
                 else -> "unknown kind: update tpm2"
             }
-            row(if (sync.vaultId == null) "" else if (synced) "[x]" else "[ ]", t.title, state + otherVaults(t))
+            row(t.title, state)
         }
-        if (targets.isEmpty()) row("", "Nothing yet: F5 adds Google Drive, F6 a folder.", "")
+        if (targets.isEmpty()) row("Nothing yet: F5 adds Google Drive, F6 a folder.", "")
         syncTable.tableModel = model
         syncTable.selectedRow = targets.indexOfFirst { it.id == previous }.coerceAtLeast(0)
-        syncHint.text = when {
-            sync.vaultId == null -> "Open a vault to choose where it's synced. Vaults already in a place\nare copied here when it's added."
-            targets.isEmpty() -> ""
-            else -> "Enter or Space (or a double click): sync the open vault there, or not.\n\"+N vaults\": other vaults synced there. \"Sign in needed\": F7."
-        }
-    }
-
-    /** The number of other vaults synced there, if any: ", +2 vaults". */
-    private fun otherVaults(t: SyncTarget): String {
-        val others = t.vaults.count { it != sync.vaultId }
-        return if (others == 0) "" else ", +$others vault${if (others == 1) "" else "s"}"
+        syncHint.text = if (targets.isEmpty() || sync.browse == null) "" else "F3 (or Enter) lists the vaults in a place, to check them out on this computer."
+        updateSyncKeys()
     }
 
     private fun selectedTarget(): SyncTarget? = targets.getOrNull(syncTable.selectedRow)
@@ -923,11 +944,18 @@ internal class SettingsDialog(
         if (i >= 0) targets[i] = target else targets += target
     }
 
-    private fun toggleVault() {
-        val vault = sync.vaultId ?: return
+    /** F3: the vaults in the highlighted place; one chosen to open saves the settings and opens it. */
+    private fun browse() {
+        error.text = ""
         val t = selectedTarget() ?: return
-        replace(t.copy(vaults = if (vault in t.vaults) t.vaults - vault else t.vaults + vault))
-        showSync()
+        val browse = sync.browse ?: return
+        if (!usable(t)) {
+            error.text = if (t.type == SyncTarget.GOOGLE_DRIVE) "Sign in first (F7)." else "The folder isn't there."
+            return
+        }
+        val chosen = browse(gui(), t) ?: return
+        openVault = chosen
+        saveKey.action()
     }
 
     private fun gui() = textGUI as WindowBasedTextGUI
@@ -947,10 +975,9 @@ internal class SettingsDialog(
         }
         val account = SignInDialog(auth, sync.openBrowser) { Optional(sync.account(auth)) }.showDialog(gui()) ?: return
         val settled = sync.settle(fresh, account.value, targets)
-        val withVault = sync.vaultId?.let { v -> settled.copy(vaults = (settled.vaults + v).distinct()) } ?: settled
         if (settled.id == fresh.id) added += fresh.id
-        replace(withVault)
-        showSync(select = withVault.id)
+        replace(settled)
+        showSync(select = settled.id)
         syncTable.takeFocus()
         if (settled.id != fresh.id) error.text = "${settled.title} was set up already; signed in to it again."
     }
@@ -959,7 +986,6 @@ internal class SettingsDialog(
         error.text = ""
         val dir = sync.chooseFolder(gui())?.toAbsolutePath()?.normalize()?.toString() ?: return
         targets.find { it.type == SyncTarget.FOLDER && it.path == dir }?.let { t ->
-            sync.vaultId?.let { v -> replace(t.copy(vaults = (t.vaults + v).distinct())) }
             showSync(select = t.id)
             return
         }
@@ -968,7 +994,6 @@ internal class SettingsDialog(
             type = SyncTarget.FOLDER,
             name = "Folder $dir",
             path = dir,
-            vaults = listOfNotNull(sync.vaultId),
         )
         added += t.id
         replace(t)
@@ -999,7 +1024,7 @@ internal class SettingsDialog(
         if (account.value != null && t.account != null && account.value != t.account) {
             sync.forget(scratch)
             appLog.warn { "signing in to ${t.id} as another Google account than ${t.id}'s: kept the old sign-in" }
-            error.text = "Signed in as ${account.value}, not ${t.account}: nothing changed. Another account: add it with F5."
+            error.text = "Signed in as ${account.value}, not ${t.account}: nothing changed. Another account: F5 adds it."
         } else {
             try {
                 sync.adopt(scratch, t)
@@ -1017,9 +1042,7 @@ internal class SettingsDialog(
     private fun remove() {
         error.text = ""
         val t = selectedTarget() ?: return
-        val others = t.vaults.count { it != sync.vaultId }
-        val text = "Stop syncing with ${t.title}" + (if (others > 0) " (also the $others other vault${if (others == 1) "" else "s"} synced there)" else "") +
-            "?\nWhat's there is kept."
+        val text = "Stop syncing with ${t.title}?\nWhat's there is kept."
         if (!confirm(gui(), "Remove", text)) return
         targets.remove(t)
         if (t.id in added) {

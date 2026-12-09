@@ -6,7 +6,10 @@ import java.net.URI
 /** Opens [url] in the browser, if there's a way; never fails. Returns whether it (probably) did. */
 internal fun openBrowser(url: String): Boolean {
     val viaDesktop = runCatching {
-        if (!java.awt.GraphicsEnvironment.isHeadless() && Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+        // Not on Linux: the browser it starts would write to the terminal (Chrome's sandbox notes),
+        // over the full-screen interface; xdg-open below gets no terminal.
+        if (!System.getProperty("os.name").lowercase().contains("linux") &&
+            !java.awt.GraphicsEnvironment.isHeadless() && Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
             Desktop.getDesktop().browse(URI(url))
             true
         } else {

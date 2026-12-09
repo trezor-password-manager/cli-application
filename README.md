@@ -305,36 +305,40 @@ written.
   opening the vault too.
 - Since records are never changed and merging never conflicts (see *Merging* above), two computers
   can change the vault at the same time, even offline, and sync later.
-- A place keeps one folder per vault, named by its ID, laid out as on disk. A vault can be synced to
-  several places; each is synced in turn and a failing one doesn't stop the others.
+- A place keeps one folder per vault, named by its ID, laid out as on disk. Every vault is synced to
+  every place (they're all your own); each is synced in turn and a failing one doesn't stop the others.
 - Which files were deleted on purpose (squashed records, removed files) and which are just new is
   told by the list of files both sides had after the last sync, kept in `.sync/<place>.json`. A
   deletion is followed only after the snapshot that replaces the records is copied. If a place is
   emptied, everything is copied there again.
 
-**Setting it up** in the full-screen interface: F9 Settings → *Sync* tab (or Alt+3). F5 adds a
-Google Drive account, F6 a folder; Enter or Space on a row chooses whether the open vault syncs
-there; F7 signs in again, F8 removes a place. F2 saves.
+**Setting it up** in the full-screen interface: F9 Settings → *Sync* tab (or Alt+3) lists the
+places. F5 adds a Google Drive account, F6 a folder; F7 signs in again (Google), F8 removes a
+place. F2 saves. Several places, of either kind, are fine.
 
-**Getting a vault** that's in a place but not on this computer (a **second computer**, or a vault
-someone shares through a family account): in the vault dialog (at the start, or Alt+V), F5 *Get from sync*. Choose the
-place (if there are several) and the vault, listed by name with the Trezors that open it and
-whether it's on this computer already, then the folder to keep it in. It's copied there, opened
-(with any Trezor that has its seed and passphrase) and synced from then on. Adding a place that
-holds vaults this computer doesn't have offers the same.
+**Browsing a place** (a **second computer**, or a vault not here yet): F3 *Browse* (or Enter), shown
+for a place that's signed in (or whose folder is there), opens a window with the vaults in it: by
+name, with their size there, the Trezors that open them and where they are on this computer.
+- F2 *Check out* (for a vault not here yet) asks for the folder to keep it in: the folder whose
+  content is shown, and F7 there makes a new one. It's copied there, showing how far it is (F10
+  stops it, and what was copied is removed again), then it offers to open the vault (with any Trezor
+  that has its seed and passphrase); it's synced from then on.
+- F4 opens one that's checked out already.
+- F8 deletes a vault's copy in the place, for good, after asking (not the open vault's: its sync
+  would put it back right away). A computer that has the vault puts it back there when it opens it.
 
-Several places of the same kind are fine, e.g. a personal Google account for one vault and a Google
-account shared with the family for another. Each vault chooses its places.
+The vault dialog's F5 *Get from sync* (at the start, or Alt+V) opens the same window, and adding a
+place that holds vaults this computer doesn't have offers it.
 
 Or with commands:
 
 ```sh
-tpm2 sync add gdrive        # sign in to Google; the vault syncs to Google Drive from now on
+tpm2 sync add gdrive        # sign in to Google; vaults sync to Google Drive from now on
 tpm2 sync add gdrive        # again: another Google account (the same one is recognized)
 tpm2 sync add folder ~/Dropbox/tpm2
 tpm2 sync                   # sync now
 tpm2 sync list              # where vaults are synced
-tpm2 sync remove gdrive     # stop syncing this vault there (what's there is kept)
+tpm2 sync remove gdrive     # stop syncing there, and sign out (what's there is kept)
 tpm2 sync vaults gdrive     # the vaults there, by name
 tpm2 sync clone gdrive Family                 # get one of them into the data folder
 tpm2 --dir ~/vaults sync clone gdrive Family  # … into another folder
@@ -354,8 +358,7 @@ OAuth 2.0 for installed apps (the browser, a redirect to a local port, PKCE). Th
 encrypted files, not to the vault.
 
 Because of `drive.file`, a `tpm2` folder that another Google account *shares* with you isn't
-visible to tpm2 (it didn't make those files). To share vaults, sign in to the same account, e.g. one
-made for the family, as an extra place.
+visible to tpm2 (it didn't make those files).
 
 tpm2 signs in with its own Google OAuth client, built in (see [docs/google-oauth.md](docs/google-oauth.md)
 for how it's registered). A build without one, or anyone who prefers their own client, can give one:
@@ -367,14 +370,12 @@ Places are kept in `config.json`:
 
 ```json
 "sync": [
-  { "id": "gdrive", "type": "gdrive", "name": "Google Drive (you@gmail.com)", "account": "you@gmail.com",
-    "vaults": [ "<vault id>" ] },
-  { "id": "gdrive2", "type": "gdrive", "name": "Google Drive (family@gmail.com)", "account": "family@gmail.com",
-    "vaults": [ "<another vault id>" ] },
-  { "id": "folder", "type": "folder", "name": "Folder /home/you/Dropbox/tpm2", "path": "/home/you/Dropbox/tpm2",
-    "vaults": [ "<vault id>" ] }
+  { "id": "gdrive", "type": "gdrive", "name": "Google Drive (you@gmail.com)", "account": "you@gmail.com" },
+  { "id": "folder", "type": "folder", "name": "Folder /home/you/Dropbox/tpm2", "path": "/home/you/Dropbox/tpm2" }
 ]
 ```
+
+(A `vaults` list there, from older versions, is ignored: every vault syncs to every place.)
 
 Other services (Dropbox's and Proton Drive's APIs, WebDAV, S3, IPFS) only need to list, copy and
 delete files (`RemoteStore` in `vault/src/jvmMain/kotlin/tpm2/sync/`).
@@ -535,9 +536,9 @@ tpm2 [--dir FOLDER] [--vault ID] [<command>]
 
   sync                   sync the vault now (no Trezor needed)
   sync add gdrive [--client-id ID --client-secret S] | add folder PATH  [--id NAME]
-                         sync the vault there from now on
+                         sync vaults there from now on (every vault, every place)
   sync list              where vaults are synced
-  sync remove PLACE      stop syncing the vault there
+  sync remove PLACE      stop syncing there, and sign out
   sync vaults PLACE      the vaults a place holds, by name
   sync clone PLACE [VAULT]  get a vault from there (by name or ID start), or every one not here yet
 ```

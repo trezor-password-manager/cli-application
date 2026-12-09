@@ -118,10 +118,14 @@ internal class VaultDialog(
         folderBox.selected = 0
     }
 
+    /** Shows [path]'s vaults (unless it's the folder shown), and moves on to them. */
     private fun changeFolder(path: Path) {
-        if (path.toAbsolutePath().normalize() == folder.path.toAbsolutePath().normalize()) return
-        folder = AppFolder(path)
-        show()
+        if (path.toAbsolutePath().normalize() != folder.path.toAbsolutePath().normalize()) {
+            folder = AppFolder(path)
+            tpm2.cli.appLog.info { "vault dialog: folder ${folder.path}" }
+            show()
+        }
+        table.takeFocus()
     }
 
     /** A connected Trezor's label; the one the vaults remember if it gave none; else its ID. */

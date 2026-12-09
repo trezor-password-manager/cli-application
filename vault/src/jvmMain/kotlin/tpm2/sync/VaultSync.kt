@@ -41,7 +41,18 @@ data class SyncResult(
  * the last sync, kept in `.sync/<target>.json`. Downloads come before deletions, so a squash is
  * only followed once its snapshot is here.
  */
-class VaultSync(private val folder: VaultFolder, private val targetId: String, private val remote: RemoteStore) {
+/** How far a sync's downloads are: files and bytes so far, of the total. */
+data class SyncProgress(val files: Int, val totalFiles: Int, val bytes: Long, val totalBytes: Long)
+
+class VaultSync(
+    private val folder: VaultFolder,
+    private val targetId: String,
+    private val remote: RemoteStore,
+    /** Told before and after each download (from the syncing thread). */
+    private val progress: (SyncProgress) -> Unit = {},
+    /** Checked before each copy: true stops the sync with [SyncCancelledException]. */
+    private val cancelled: () -> Boolean = { false },
+) {
     private val baseFile: Path = folder.path.resolve(SYNC_DIR).resolve("$targetId.json")
 
     private val tag = "sync ${folder.id.take(8)} ⇄ $targetId"
@@ -61,7 +72,11 @@ class VaultSync(private val folder: VaultFolder, private val targetId: String, p
         var result = SyncResult()
 
         val toDownload = (there - local - base).sorted()
-        for (name in toDownload) {
+        val totalBytes = toDownload.sumOf { remoteAll[it] ?: 0L }
+        var bytes = 0L
+        progress(SyncProgress(0, toDownload.size, 0, totalBytes))
+        for ((index, name) in toDownload.withIndex()) {
+            if (cancelled()) throw SyncCancelledException()
             val target = folder.path.resolve(name)
             val tmp = tmpFor(target)
             try {
@@ -71,10 +86,13 @@ class VaultSync(private val folder: VaultFolder, private val targetId: String, p
                 tmp.deleteIfExists()
             }
             result += SyncResult(downloaded = 1)
+            bytes += remoteAll[name] ?: 0L
+            progress(SyncProgress(index + 1, toDownload.size, bytes, totalBytes))
             syncLog.info { "$tag: downloaded $name" }
         }
         val toUpload = (local - there - base).sorted()
         for (name in toUpload) {
+            if (cancelled()) throw SyncCancelledException()
             remote.upload(name, folder.path.resolve(name))
             result += SyncResult(uploaded = 1)
             syncLog.info { "$tag: uploaded $name" }

@@ -78,8 +78,11 @@ fun cloneVaults(folder: AppFolder, targetId: String, provider: SyncProvider, onC
     return remote
 }
 
-/** A vault in a sync place: its ID and what its header tells (name, Trezors), if it could be read. */
-data class RemoteVault(val id: String, val info: tpm2.vault.VaultInfo?) {
+/**
+ * A vault in a sync place: its ID, what its header tells (name, Trezors) if it could be read, and
+ * its size there in bytes (`null`: unknown).
+ */
+data class RemoteVault(val id: String, val info: tpm2.vault.VaultInfo?, val size: Long? = null) {
     val label: String get() = info?.label.orEmpty()
 }
 
@@ -88,10 +91,13 @@ data class RemoteVault(val id: String, val info: tpm2.vault.VaultInfo?) {
  * encrypted, it only names the vault and the Trezors that open it).
  */
 fun remoteVaults(provider: SyncProvider, placeId: String = "there"): List<RemoteVault> = provider.vaults().map { id ->
+    val store = provider.store(id)
+    // The listing gives the sizes (and Google Drive needs it for the download anyway).
+    val size = runCatching { store.list().values.sum() }.getOrNull()
     val info = runCatching {
         val tmp = Files.createTempFile("tpm2-header", ".tmp")
         try {
-            provider.store(id).download(tpm2.vault.Vault.HEADER, tmp)
+            store.download(tpm2.vault.Vault.HEADER, tmp)
             val bytes = Files.readAllBytes(tmp)
             tpm2.vault.Vault.info(object : tpm2.vault.VaultStorage {
                 override fun read(name: String) = bytes.takeIf { name == tpm2.vault.Vault.HEADER }
@@ -103,17 +109,20 @@ fun remoteVaults(provider: SyncProvider, placeId: String = "there"): List<Remote
             Files.deleteIfExists(tmp)
         }
     }.onFailure { syncLog.warn { "can't read the header of vault ${id.take(8)} in $placeId: ${it.message}" } }.getOrNull()
-    RemoteVault(id, info)
+    RemoteVault(id, info, size)
 }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label.ifEmpty { "\uffff" + it.id } })
 
 /**
  * Copies vault [vaultId] from [provider] (place [targetId]) into [folder], or brings the copy
  * there up to date if it's there already. Returns its local folder.
  */
-fun cloneVault(folder: AppFolder, targetId: String, provider: SyncProvider, vaultId: String): Pair<VaultFolder, SyncResult> {
+fun cloneVault(
+    folder: AppFolder, targetId: String, provider: SyncProvider, vaultId: String,
+    progress: (SyncProgress) -> Unit = {}, cancelled: () -> Boolean = { false },
+): Pair<VaultFolder, SyncResult> {
     val vault = folder.vault(vaultId)
     syncLog.info { "getting vault ${vaultId.take(8)} from $targetId into ${folder.path}" }
-    return vault to VaultSync(vault, targetId, provider.store(vaultId)).run()
+    return vault to VaultSync(vault, targetId, provider.store(vaultId), progress, cancelled).run()
 }
 
 /** The outcome of syncing with one target. */

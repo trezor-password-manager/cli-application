@@ -12,10 +12,10 @@ import java.nio.file.Path
 import kotlin.io.path.*
 
 /**
- * Picks a folder. The field at the top holds the folder that F2 chooses: the one shown, or the one
- * highlighted in the list. A path can be typed or pasted into it (`~` is the home folder); Enter
- * there goes to it. In the list, Enter opens a folder and Backspace goes up; files are listed too,
- * to tell folders apart. F7 creates a folder.
+ * Picks a folder: F2 chooses the one whose content is shown (named in the field at the top), not
+ * the one highlighted in the list. A path can be typed or pasted into the field (`~` is the home
+ * folder); Enter there goes to it. In the list, Enter opens a folder and Backspace goes up; files
+ * are listed too, to tell folders apart. F7 creates a folder and goes into it.
  */
 internal class FolderChooserDialog(title: String, start: Path) : ResultDialog<Path>(title) {
     private var dir: Path = start.toAbsolutePath().normalize()
@@ -101,7 +101,7 @@ internal class FolderChooserDialog(title: String, start: Path) : ResultDialog<Pa
         if (entry.isDirectory()) open(entry)
     }
 
-    /** F7: creates a folder in the one shown and highlights it. */
+    /** F7: creates a folder in the one shown and goes into it. */
     private fun newFolder() {
         val name = TextInputDialog("New folder", "Name", hintText = "In ${shortPath(dir, 50)}").showDialog(textGUI as WindowBasedTextGUI)
             ?: return
@@ -111,9 +111,7 @@ internal class FolderChooserDialog(title: String, start: Path) : ResultDialog<Pa
             error.text = "Can't create it: ${e.message ?: e.javaClass.simpleName}"
             return
         }
-        list()
-        shown.indexOf(created).takeIf { it >= 0 }?.let { table.selectedRow = it }
-        showHighlighted()
+        open(created)
         table.takeFocus()
     }
 
@@ -134,18 +132,8 @@ internal class FolderChooserDialog(title: String, start: Path) : ResultDialog<Pa
         }
     }
 
-    /** The field follows the list: the highlighted folder (or the parent for ".."), else the one shown. */
+    /** Moving in the list clears a message; the field keeps naming the folder shown. */
     private fun showHighlighted() {
-        val row = table.selectedRow
-        val entry = if (row in shown.indices) shown[row] else dir
-        val folder = when {
-            row !in shown.indices -> dir
-            entry == null -> dir.parent ?: dir
-            entry.isDirectory() -> entry
-            else -> dir
-        }
-        path.text = folder.toString()
-        path.setCaretPosition(path.text.length)
         error.text = ""
     }
 

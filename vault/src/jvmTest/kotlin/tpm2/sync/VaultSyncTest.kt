@@ -48,6 +48,38 @@ class VaultSyncTest {
     }
 
     @Test
+    fun aCheckOutTellsHowFarItIsAndCanBeStopped() {
+        val id = home.createVault(device, "Big").use { v -> repeat(3) { i -> v.add("Site $i", "u", "", Secret("p$i")) }; v.id }
+        sync(home, id)
+        val listed = remoteVaults(cloud, "cloud").single()
+        assertEquals(cloud.store(id).list().values.sum(), listed.size, "the size there")
+        assertEquals("Big", listed.label)
+
+        // Stopped after the first file: an exception, and the next try starts over.
+        val seen = mutableListOf<SyncProgress>()
+        assertFailsWith<SyncCancelledException> {
+            cloneVault(work, "cloud", cloud, id, progress = { seen += it }, cancelled = { seen.size > 1 })
+        }
+        assertEquals(SyncProgress(0, seen[0].totalFiles, 0, seen[0].totalBytes), seen[0])
+        assertEquals(1, seen[1].files)
+
+        seen.clear()
+        cloneVault(work, "cloud", cloud, id, progress = { seen += it })
+        val last = seen.last()
+        assertEquals(last.totalFiles, last.files)
+        assertEquals(last.totalBytes, last.bytes)
+        open(work, id).use { assertEquals(3, it.entries.size) }
+    }
+
+    @Test
+    fun aVaultIsRemovedFromAPlace() {
+        val (id, _) = shared()
+        cloud.remove(id)
+        assertEquals(emptyList(), cloud.vaults())
+        assertTrue(home.vault(id).path.exists(), "the copies on computers stay")
+    }
+
+    @Test
     fun changesOnBothSidesMeet() {
         val (id, entry) = shared()
         open(home, id).use { it.edit(entry, password = "home") }

@@ -274,7 +274,11 @@ private class TuiApp(
     /** F9: the settings, and the open vault's name. */
     private fun editSettings(tab: Int = 0) {
         val vault = vault
-        val setup = SyncSetup(vault?.id, workspace.config.sync, chooseFolder = { FolderChooserDialog("Folder to sync to", folder.path).showDialog(it) })
+        val setup = SyncSetup(
+            vault?.id, workspace.config.sync,
+            chooseFolder = { FolderChooserDialog("Folder to sync to", folder.path).showDialog(it) },
+            browse = { g, place -> browse(g, place) },
+        )
         val paths = SettingsPaths(workspace.configPath, tpm2.cli.AppLog.file, folder.path)
         val result = SettingsDialog(settings, vault?.label, vault?.devices.orEmpty(), setup, paths, tab, canChangeVault = true).showDialog(gui) ?: return
         if (attempt { workspace.saveSettings(result.settings) } == null) return
@@ -298,10 +302,20 @@ private class TuiApp(
                 stopSync()
                 startSync(target, vault)
             }
-            fetchVaults(targets.filter { it.id in result.addedTargets })
+            if (result.open == null) fetchVaults(targets.filter { it.id in result.addedTargets })
         }
         message("Settings saved")
+        result.open?.let { openChosen(it) }
         if (result.changeVault) chooseVault()
+    }
+
+    /** Opens a vault chosen while browsing a place (it may be in another folder); whether it opened. */
+    private fun openChosen(choice: VaultChoice.Open): Boolean {
+        val previous = folder
+        folder = choice.folder
+        if (unlock(choice.vault)) return true
+        folder = previous
+        return false
     }
 
     /** Offers the vaults in newly added places that this computer doesn't have yet. */
@@ -310,8 +324,8 @@ private class TuiApp(
             val remote = attempt { worker.run("Looking for vaults in ${place.title}…") { remoteVaults(SyncTargets.provider(place), place.id) } } ?: continue
             val missing = remote.filter { localCopy(it.id) == null }
             if (missing.isEmpty()) continue
-            val text = "${place.title} has ${missing.size} vault${if (missing.size == 1) "" else "s"} this computer doesn't have.\n\nGet one now?"
-            if (confirm(gui, "Vaults found", text)) getVault(place, remote)
+            val text = "${place.title} has ${missing.size} vault${if (missing.size == 1) "" else "s"} this computer doesn't have.\n\nSee them, to check one out?"
+            if (confirm(gui, "Vaults found", text)) browse(gui, place, remote)?.let { openChosen(it) }
         }
     }
 
@@ -322,11 +336,10 @@ private class TuiApp(
         }
 
     /**
-     * Gets a vault from a sync place: chooses the place (if there are several), lists its vaults by
-     * name, asks where to keep the chosen one on this computer, copies it there and opens it.
-     * Returns whether it opened.
+     * Gets a vault from a sync place: chooses the place (if there are several), then lists its
+     * vaults to check one out ([browse]) and opens the one chosen. Returns whether it opened.
      */
-    private fun getVault(given: SyncTarget? = null, known: List<RemoteVault>? = null): Boolean {
+    private fun getVault(): Boolean {
         val places = workspace.config.sync
         if (places.isEmpty()) {
             if (confirm(gui, "No sync places", "Vaults are got from a sync place (Google Drive, a folder),\nand none is set up yet.\n\nSet one up now (Settings → Sync)?")) {
@@ -334,45 +347,71 @@ private class TuiApp(
             }
             return false
         }
-        val place = given ?: places.singleOrNull() ?: ChooseDialog(
-            "Get a vault", "Which place to get it from?", listOf("Place", "Vaults synced"), places,
-            cells = { listOf(it.title, it.vaults.size.toString()) },
+        val place = places.singleOrNull() ?: ChooseDialog(
+            "Get a vault", "Which place to look in?", listOf("Place"), places,
+            cells = { listOf(it.title) },
         ).showDialog(gui) ?: return false
-        val provider = attempt { SyncTargets.provider(place) } ?: return false
-        val remote = known ?: attempt { worker.run("Looking for vaults in ${place.title}…") { remoteVaults(provider, place.id) } } ?: return false
-        if (remote.isEmpty()) {
-            message("There are no vaults in ${place.title} yet")
-            return false
-        }
-        val chosen = ChooseDialog(
-            "Get a vault from ${place.title}",
-            "Choose the vault to copy to this computer. It opens with any Trezor that has its seed.",
-            listOf("Vault", "ID", "Trezors", "On this computer"),
-            remote,
-            cells = { v ->
-                listOf(
-                    v.label.ifEmpty { "(no name)" },
-                    v.id.take(8),
-                    v.info?.devices?.joinToString { it.label.ifEmpty { it.id.take(8) } }.orEmpty().ifEmpty { "-" },
-                    localCopy(v.id)?.let { shortPath(it, 30) } ?: "",
-                )
+        val chosen = browse(gui, place) ?: return false
+        return openChosen(chosen)
+    }
+
+    /**
+     * The vaults in [place] ([known] if already listed), to check out: F2 asks where to keep one on
+     * this computer and copies it there. Returns the vault chosen to open.
+     */
+    private fun browse(gui: WindowBasedTextGUI, place: SyncTarget, known: List<RemoteVault>? = null): VaultChoice.Open? {
+        val provider = attempt { SyncTargets.provider(place) } ?: return null
+        val remote = known ?: attempt { worker.run("Looking for vaults in ${place.title}…") { remoteVaults(provider, place.id) } } ?: return null
+        appLog.info { "browsing ${place.id}: ${remote.size} vaults" }
+        return BrowseDialog(
+            place.title, remote, ::localCopy,
+            checkout = { v -> checkout(gui, place, provider, v) },
+            remove = { v ->
+                val removed = attempt { worker.run("Removing “${v.label.ifEmpty { v.id.take(8) }}” from ${place.title}…") { provider.remove(v.id) } } != null
+                if (removed) appLog.info { "vault ${v.id.take(8)} removed from ${place.id}" }
+                removed
             },
-            hintFor = { v -> localCopy(v.id)?.let { "Already in $it: getting it again only syncs it." } ?: "" },
-            chooseLabel = "Get",
-        ).showDialog(gui) ?: return false
-        val name = chosen.label.ifEmpty { chosen.id.take(8) }
-        val start = localCopy(chosen.id) ?: folder.path
-        val destination = FolderChooserDialog("Where to keep “$name” on this computer", start).showDialog(gui) ?: return false
+            openVault = vault?.id,
+        ).showDialog(gui)
+    }
+
+    /**
+     * Copies vault [v] from [place] into a folder the user chooses, showing how far it is; F10
+     * stops it (what was copied so far is removed again). The folder, or `null` if not copied.
+     */
+    private fun checkout(gui: WindowBasedTextGUI, place: SyncTarget, provider: tpm2.sync.SyncProvider, v: RemoteVault): java.nio.file.Path? {
+        val name = v.label.ifEmpty { v.id.take(8) }
+        val destination = FolderChooserDialog("Where to keep “$name” on this computer", folder.path).showDialog(gui) ?: return null
         val target = AppFolder(destination)
-        attempt { worker.run("Copying “$name” from ${place.title}…") { cloneVault(target, place.id, provider, chosen.id) } } ?: return false
-        // Synced with this place from now on.
-        workspace.config.syncTarget(place.id)?.let { attempt { workspace.saveSyncTarget(it.copy(vaults = (it.vaults + chosen.id).distinct())) } }
-        appLog.info { "vault ${chosen.id.take(8)} got from ${place.id} into ${target.path}" }
-        val previous = folder
-        folder = target
-        if (unlock(target.vault(chosen.id))) return true
-        folder = previous
-        return false
+        val vaultDir = target.vault(v.id).path
+        val existed = java.nio.file.Files.exists(vaultDir)
+        return try {
+            worker.run("Checking out “$name” from ${place.title}…") {
+                worker.status("Starting…", cancellable = true)
+                cloneVault(
+                    target, place.id, provider, v.id,
+                    progress = { p ->
+                        worker.status(
+                            "${p.files} of ${p.totalFiles} files, ${formatSize(p.bytes)} of ${formatSize(p.totalBytes)}",
+                            cancellable = true,
+                        )
+                    },
+                    cancelled = { worker.isCancelled },
+                )
+            }
+            appLog.info { "vault ${v.id.take(8)} checked out from ${place.id} into $destination" }
+            destination
+        } catch (e: tpm2.sync.SyncCancelledException) {
+            // Half a vault would look like one: away with it (unless it was there before).
+            if (!existed) runCatching { vaultDir.toFile().deleteRecursively() }
+            appLog.info { "checking out vault ${v.id.take(8)} from ${place.id} cancelled" }
+            message("Check-out cancelled")
+            null
+        } catch (e: Exception) {
+            if (!existed) runCatching { vaultDir.toFile().deleteRecursively() }
+            showError(gui, e)
+            null
+        }
     }
 
     /**
@@ -393,7 +432,9 @@ private class TuiApp(
                 if (startup && vault == null) window.close()
                 return
             }
-            if (choice is VaultChoice.Open && choice.vault.id == open) return
+            appLog.info { "vault dialog: ${choice.javaClass.simpleName.lowercase()} in ${choice.folder.path}" + ((choice as? VaultChoice.Open)?.let { " vault ${it.vault.id.take(8)}" } ?: "") }
+            // The open vault itself (not another copy of it, in another folder): nothing to do.
+            if (choice is VaultChoice.Open && choice.vault.id == open && choice.folder.path.toAbsolutePath().normalize() == openIn) return
             val previous = folder
             folder = choice.folder
             val done = when (choice) {
@@ -658,7 +699,7 @@ private class TuiApp(
         if (mode == Mode.PASSWORDS) {
             val e = selected()
             detailTitle.text = e?.title ?: when {
-                vault == null -> "No vault open. Choose one in the Vault list above (Alt+V)."
+                vault == null -> "No vault open: Alt+V opens one."
                 vault?.entries?.isEmpty() == true -> "The vault is empty. Press F7 to add an entry."
                 else -> "No entry selected."
             }
@@ -670,7 +711,7 @@ private class TuiApp(
         } else {
             val f = selectedFile()
             fileName.text = f?.name ?: when {
-                vault == null -> "No vault open. Choose one in the Vault list above (Alt+V)."
+                vault == null -> "No vault open: Alt+V opens one."
                 vault?.files?.isEmpty() == true -> "No encrypted files yet. Press F7 to add one."
                 else -> "No file selected."
             }
