@@ -28,7 +28,7 @@ class FolderChooserTest {
     }
 
     @Test
-    fun listsEverythingByNameAndCreatesAndChoosesFolders() {
+    fun listsFoldersFirstAndCreatesAndChoosesFolders() {
         dir.resolve("beta").createDirectories()
         dir.resolve("Alpha").createDirectories()
         dir.resolve("charlie.txt").writeText("x")
@@ -50,13 +50,12 @@ class FolderChooserTest {
 
         val first = waitFor(terminal) { "charlie.txt" in it || failure != null }
         failure?.let { throw it }
-        println(first)
         assertTrue("Folder" in first && dir.toString() in first, "the field shows the folder")
         assertTrue("Enter opens" !in first)
         val header = first.lines().first { "Modified" in it }
         assertTrue(header.indexOf("Modified") < header.indexOf("Size") && header.indexOf("Size") < header.indexOf("Name"), header)
-        val names = listOf("Alpha/", "beta/", "charlie.txt", "other/").map { first.indexOf(it) }
-        assertEquals(names.sorted(), names, "by name, ignoring case, files among folders")
+        val names = listOf("Alpha/", "beta/", "other/", "charlie.txt").map { first.indexOf(it) }
+        assertEquals(names.sorted(), names, "folders first, then files, each by name ignoring case")
 
         // F7 creates a folder and highlights it; the field follows.
         terminal.addInput(KeyStroke(KeyType.F7))

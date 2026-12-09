@@ -73,5 +73,8 @@ internal class FileList(onMove: () -> Unit, private val label: (Path) -> String 
 
         /** How every selector orders a folder's content: by name, ignoring case, folders and files together. */
         val BY_NAME: Comparator<Path> = compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+
+        /** Folders first, then files, each by name. */
+        val FOLDERS_FIRST: Comparator<Path> = compareBy<Path> { !it.isDirectory() }.then(BY_NAME)
     }
 }

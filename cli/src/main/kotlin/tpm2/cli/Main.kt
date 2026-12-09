@@ -302,7 +302,7 @@ private class EditCommand : VaultCommand("edit") {
     private val totp by option("--totp", help = "Ask for a new 2FA key (TOTP); empty removes it").flag()
 
     override fun help(context: Context) =
-        "Change an entry. Changing the title or username re-seals the secret (confirm on the Trezor)."
+        "Change an entry. Needs no confirmation on the Trezor (a new title or username shows on it from the next reveal)."
 
     override fun run() {
         if (listOf(title, username, url, publicNote).all { it == null } && !password && !generate && !note && !totp) {

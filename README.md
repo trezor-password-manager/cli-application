@@ -81,11 +81,12 @@ someone who has both the unlocked vault *and* your connected, unlocked Trezor co
 guesses against the fingerprints without confirming on the device. Long random passwords (like the
 generator's) aren't affected in practice.
 
-**Renaming.** The label the Trezor shows is fixed when the private key is wrapped. Renaming an entry
-(title or username) re-wraps the key under the new label, which needs the private key: no extra
-confirmation right after a reveal (e.g. F4 in the edit form), one otherwise. Imports never re-wrap,
-so after an import that renamed an entry the Trezor shows the name it had before until you rename it
-yourself.
+**Renaming.** The label the Trezor shows is fixed when the private key is wrapped. Editing an entry
+never needs a confirmation: the secrets you don't change stay sealed as they are. A new title or
+username is re-wrapped into the label right away if the entry was just revealed (F4 in the edit
+form); otherwise the next reveal, which unwraps the key anyway, shows the old name once and
+re-wraps it under the new one, with no extra confirmation. The same goes for entries an import
+renamed.
 
 ### Vault format (version 4)
 
@@ -492,7 +493,7 @@ device.
 
 **Settings** (F9):
 - *Vault*: the open vault's name, and the Trezors known to open it.
-- *Privacy mode* (on by default): passwords are masked, typed twice in the entry form and shown
+- *Privacy mode* (on by default): passwords are masked, typed twice in the entry form while hidden (once after a reveal shows them) and shown
   only after pressing Show. Turn it off to type a password once in plain sight and see it as soon as
   it's revealed.
 - *Password generator*: length and which characters to use (lowercase, uppercase, digits, symbols,

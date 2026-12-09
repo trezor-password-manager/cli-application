@@ -42,12 +42,16 @@ class FileChooserTest {
         dir.resolve("docs/export.json").writeText("{}")
         dir.resolve("a.txt").writeText("a")
         val (terminal, result) = show { FileChooserDialog("Import", dir) }
-        val first = waitFor(terminal) { "a.txt" in it }
+        dir.resolve("b").createDirectories()
+        val first = waitFor(terminal) { "a.txt" in it && "docs/" in it }
         val fieldRow = first.lines().indexOfFirst { "File" in it && dir.toString() in it }
-        val tableRow = first.lines().indexOfFirst { "a.txt" in it && "File " !in it }
-        assertTrue(fieldRow in 0 until tableRow, "the field is above the list")
-        assertTrue(dir.resolve("a.txt").toString() in first, "the highlighted file")
-        val header = first.lines()[tableRow - 2]
+        val rows = first.lines()
+        val folderRows = listOf("b/", "docs/").map { name -> rows.indexOfFirst { name in it && "File " !in it } }
+        val fileRow = rows.indexOfFirst { "a.txt" in it && "File " !in it }
+        assertTrue(fieldRow in 0 until folderRows.first(), "the field is above the list")
+        assertTrue(folderRows[0] < folderRows[1] && folderRows[1] < fileRow, "folders first, each by name:\n$first")
+        assertTrue(dir.resolve("b").toString() in first, "the first folder is highlighted")
+        val header = rows[folderRows.first() - 2]
         assertTrue(header.indexOf("Modified") < header.indexOf("Size") && header.indexOf("Size") < header.indexOf("Name"), header)
 
         terminal.addInput(KeyStroke(KeyType.ArrowDown))

@@ -52,15 +52,21 @@ class VaultTest {
     }
 
     @Test
-    fun renameRelabelsTheKey() {
+    fun renameNeedsNoConfirmationAndTheNextRevealRelabelsTheKey() {
         val id = Vault.create(storage, device).use { it.add("Old", "user", "", Secret("pw", "n")).id }
         reopen().use { vault ->
             val before = device.confirmations
             vault.edit(id, title = "New")
-            assertEquals(before + 1, device.confirmations, "re-wrapping the key needs it unwrapped once")
+            assertEquals(before, device.confirmations, "the secrets stay sealed as they are")
         }
         reopen().use { vault ->
             assertEquals("New", vault.entry(id).title)
+            val before = device.confirmations
+            assertEquals(Secret("pw", "n"), vault.reveal(id).latest.secret)
+            assertEquals("Unlock Old for user?", device.asked.last(), "the key was still wrapped under the old name")
+            assertEquals(before + 1, device.confirmations, "re-wrapping took no second confirmation")
+        }
+        reopen().use { vault ->
             assertEquals(Secret("pw", "n"), vault.reveal(id).latest.secret)
             assertEquals("Unlock New for user?", device.asked.last())
         }
@@ -78,18 +84,6 @@ class VaultTest {
         }
         reopen().use { vault -> assertEquals("pw", vault.reveal(id).latest.secret.password) }
         assertEquals("Unlock New for user?", device.asked.last())
-    }
-
-    @Test
-    fun renameWithoutRelabelKeepsTheDeviceLabel() {
-        val id = Vault.create(storage, device).use { it.add("Old", "user", "", Secret("pw")).id }
-        reopen().use { vault ->
-            val before = device.confirmations
-            vault.edit(id, title = "New", relabel = false)
-            assertEquals(before, device.confirmations)
-            vault.reveal(id)
-            assertEquals("Unlock Old for user?", device.asked.last())
-        }
     }
 
     @Test

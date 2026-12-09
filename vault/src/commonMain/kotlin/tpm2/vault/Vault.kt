@@ -87,6 +87,11 @@ class Vault private constructor(
                     ),
                 )
             }
+            // Renamed since the key was wrapped: re-wrapped under the new name now (no extra confirmation).
+            if (entry.key.label != entryLabel(entry.current.title, entry.current.username)) {
+                runCatching { commit(VaultContent(entries = listOf(relabeled(entry, Revealed(id, versions, privateKey)).delta()))) }
+                    .onFailure { vaultLog.warn { "vault ${this.id.take(8)}: couldn't re-wrap the key of ${Changes.ref(id, entry.current.title)}: ${it.message}" } }
+            }
             return Revealed(id, versions, privateKey)
         } catch (e: Exception) {
             privateKey.fill(0)
@@ -124,10 +129,10 @@ class Vault private constructor(
 
     /**
      * Changes an entry by adding a version; `null` arguments keep the current value, and if nothing
-     * actually changes no version is added. Needs no confirmation on the device, except that a new
-     * title or username is shown by the device from then on (the key is re-wrapped under the new
-     * label), which needs the entry's private key: from [revealed] if given, otherwise the device
-     * asks once. With [relabel] false the device keeps showing the old label.
+     * actually changes no version is added. The secrets not given are kept sealed as they are: no
+     * confirmation on the device. A new title or username is what the device shows from then on:
+     * the key is re-wrapped under it right away if [revealed] holds it, otherwise at the next reveal
+     * (which unwraps it anyway, so it costs no extra confirmation).
      */
     fun edit(
         id: String,
@@ -138,13 +143,12 @@ class Vault private constructor(
         note: String? = null,
         publicNote: String? = null,
         revealed: Revealed? = null,
-        relabel: Boolean = true,
         totp: String? = null,
     ): Entry {
         totp?.let { require(Totp.isValid(it)) { "That's not a TOTP key (an otpauth:// address or a base32 secret)" } }
         val old = stored(id)
         val updated = changed(old, title, username, url, publicNote, password, note, now(), totp?.trim())
-            ?.let { if (relabel) relabeled(it, revealed) else it }
+            ?.let { relabeled(it, revealed) }
             ?: return old.toEntry()
         commit(VaultContent(entries = listOf(updated.delta())))
         return stored(id).toEntry()
@@ -470,11 +474,11 @@ class Vault private constructor(
         )
     }
 
-    /** Re-wraps the private key if the device label (title or username) changed. */
+    /** Re-wraps the private key if the device label (title or username) changed and [revealed] holds the key. */
     private fun relabeled(entry: StoredEntry, revealed: Revealed?): StoredEntry {
         val label = entryLabel(entry.current.title, entry.current.username)
         if (label == entry.key.label) return entry
-        val privateKey = revealed?.takeIf { it.entryId == entry.id }?.privateKey?.copyOf() ?: unwrap(entry)
+        val privateKey = revealed?.takeIf { it.entryId == entry.id }?.privateKey?.copyOf() ?: return entry
         try {
             return entry.copy(key = wrap(privateKey, label), keyAt = entry.current.modified)
         } finally {

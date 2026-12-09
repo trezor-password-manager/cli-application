@@ -316,7 +316,8 @@ internal class EntryDialog(
             note(EmptySpace())
             if (passwordOpen) {
                 row("Password", Colors.secret, password)
-                if (privacy) row("Repeat", Colors.secret, repeat)
+                // Typed twice only while hidden: a shown password can be checked by eye.
+                if (privacy && password.mask != null) row("Repeat", Colors.secret, repeat)
                 note(generated)
             } else {
                 row("Password", Colors.secret, closed("saved", "Change") { openPassword() })
@@ -373,7 +374,7 @@ internal class EntryDialog(
             error.text = when {
                 title.text.isBlank() -> "The title must not be empty."
                 existing == null && password.text.isEmpty() -> "Enter a password."
-                privacy && passwordOpen && password.text != repeat.text -> "The passwords don't match."
+                privacy && passwordOpen && password.mask != null && password.text != repeat.text -> "The passwords don't match."
                 totpOpen && !tpm2.vault.Totp.isValid(totp.text) -> "The 2FA key isn't one: paste the otpauth:// address or the secret the site shows."
                 else -> {
                     // Unchanged values are fine to pass on: the vault adds a version only if something differs.
@@ -444,8 +445,11 @@ internal class EntryDialog(
                 }
                 // Revealed: in privacy mode F4 hides and shows the password again.
                 privacy -> Key(KeyType.F4, if (password.mask == null) "Hide" else "Show") {
-                    setMasked(password.mask == null)
-                    setKeys(*keys())
+                    val hide = password.mask == null
+                    // It was in plain sight: hidden again, it needs no second typing.
+                    if (hide) repeat.text = password.text
+                    setMasked(hide)
+                    reopen(password)
                 }
                 else -> null
             }

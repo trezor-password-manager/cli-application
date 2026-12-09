@@ -160,7 +160,7 @@ internal class FolderChooserDialog(title: String, start: Path) : ResultDialog<Pa
         error.text = ""
         val visible = entries
             .filter { showHidden || !it.name.startsWith(".") }
-            .sortedWith(FileList.BY_NAME)
+            .sortedWith(FileList.FOLDERS_FIRST)
         shown = (if (dir.parent != null) listOf<Path?>(null) else emptyList()) + visible
         table.show(shown)
         path.text = dir.toString()

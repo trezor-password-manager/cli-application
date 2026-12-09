@@ -270,7 +270,8 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.F4)) // reveal: everything opens
         val open = waitFor(terminal) { "authenticator app" in it }
         assertTrue("revealed" !in open, open)
-        repeat(2) { terminal.addInput(KeyStroke(KeyType.Tab)) } // password, repeat, the key
+        assertTrue("Repeat" !in open, "shown in plain sight: typed once\n$open")
+        terminal.addInput(KeyStroke(KeyType.Tab)) // from the password to the key
         key.forEach { terminal.addInput(KeyStroke(it, false, false)) }
         val coded = waitFor(terminal) { Regex("""\d{3} \d{3} · \d+ s""").containsMatchIn(it) }
         // On the key's line: the code, right-aligned; F5 copies it, said on the bottom line.

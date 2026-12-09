@@ -69,7 +69,7 @@ class MergeTest {
     fun aRunningVaultPicksUpSyncedRecords() {
         val (id, work) = twoCopies()
         open(home).use { vault ->
-            open(work).use { it.edit(id, title = "GitHub (work)", relabel = false) }
+            open(work).use { it.edit(id, title = "GitHub (work)") }
             assertFalse(vault.refresh(), "nothing synced yet")
             home.exchange(work)
             assertTrue(vault.refresh())
@@ -154,7 +154,7 @@ class MergeTest {
     @Test
     fun recordsCantBeMovedToAnotherName() {
         val (id, _) = twoCopies()
-        open(home).use { it.edit(id, title = "Renamed", relabel = false) }
+        open(home).use { it.edit(id, title = "Renamed") }
         val name = home.list(Vault.CHANGES).last()
         home.blobs["${Vault.CHANGES}/zz$name"] = home.blobs.getValue("${Vault.CHANGES}/$name")
         open(home).use { assertEquals(listOf("${Vault.CHANGES}/zz$name"), it.damaged) }

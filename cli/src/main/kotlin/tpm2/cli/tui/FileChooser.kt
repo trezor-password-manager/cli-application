@@ -147,7 +147,7 @@ internal class FileChooserDialog(
         error.text = ""
         val visible = entries
             .filter { showHidden || !it.name.startsWith(".") }
-            .sortedWith(FileList.BY_NAME)
+            .sortedWith(FileList.FOLDERS_FIRST)
         shown = (if (dir.parent != null) listOf<Path?>(null) else emptyList()) + visible
         // Start on the first real entry rather than "..".
         table.show(shown, selected = if (shown.firstOrNull() == null && shown.size > 1) 1 else 0)
