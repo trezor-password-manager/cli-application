@@ -654,6 +654,8 @@ internal data class SettingsResult(
     val addedTargets: Set<String> = emptySet(),
     /** The targets removed (to sign out of). */
     val removedTargets: List<SyncTarget> = emptyList(),
+    /** Change vault… was pressed: the vault dialog opens next. */
+    val changeVault: Boolean = false,
 )
 
 /** Where things are kept, shown in the settings so they can be found (and copied). */
@@ -695,7 +697,10 @@ internal class SettingsDialog(
     private val paths: SettingsPaths? = null,
     /** The tab to start on: 0 General, 1 Generator, 2 Sync. */
     private val initialTab: Int = 0,
+    /** Whether to offer Change vault… (which saves, then opens the vault dialog). */
+    private val canChangeVault: Boolean = false,
 ) : ResultDialog<SettingsResult>("Settings") {
+    private var changeVault = false
     override val confirmDiscard = true
 
     override val widthPercent = 70
@@ -738,6 +743,13 @@ internal class SettingsDialog(
             if (label != null) {
                 addComponent(scopeHeading("Vault", "kept in the vault: the same on every computer"))
                 addComponent(Form().apply {
+                    if (canChangeVault) {
+                        // Another vault, folder or Trezor (also Alt+V); saves the settings first.
+                        row("Open", null, Panel(LinearLayout(Direction.HORIZONTAL)).apply {
+                            addComponent(Button("Change vault…") { changeVault = true; saveKey.action() })
+                            addComponent(hint(" another vault, folder or Trezor (Alt+V)"))
+                        })
+                    }
                     row("Name", Colors.title, label)
                     note(hint("Shown in the vault list; not secret."))
                     row("Trezors", null, Label(devices.joinToString("\n") { Vault.describe(it) }.ifEmpty { "-" }))
@@ -800,9 +812,11 @@ internal class SettingsDialog(
                         sync = targets.toList().takeIf { otherChanges() },
                         addedTargets = added.toSet(),
                         removedTargets = removed.toList(),
+                        changeVault = changeVault,
                     ),
                 )
             } catch (e: IllegalArgumentException) {
+                changeVault = false
                 tabs.select(1)
                 error.text = e.message ?: "Invalid settings"
             }
@@ -1086,7 +1100,7 @@ internal class TextInputDialog(title: String, label: String, initial: String = "
 }
 
 /** Read-only text, closed with F10, Enter or Esc. */
-private class TextDialog(title: String, body: Component) : ResultDialog<Unit>(title) {
+internal class TextDialog(title: String, body: Component) : ResultDialog<Unit>(title) {
     override val widthPercent = 0
 
     init {
@@ -1144,10 +1158,9 @@ internal fun showHelp(gui: WindowBasedTextGUI, files: Boolean) {
             "F9" to "settings: vault name, privacy mode, password generator",
             "F10, ^Q" to "quit",
             "/, Esc" to "search (or just type in the list); clear it",
-            "Alt+F" to "choose the folder (recent ones or another)",
-            "Alt+V" to "choose a vault in the folder, or create one",
+            "Alt+V" to "another vault, folder or Trezor (also Settings › Change vault…)",
         ))
-        addComponent(hint("Vault list: green ● a connected Trezor opens it, red: its Trezor isn't connected."))
+        addComponent(hint("Vault list: ● a connected Trezor is known to open it."))
         addComponent(EmptySpace())
         addComponent(heading("Search"))
         addComponent(Label(

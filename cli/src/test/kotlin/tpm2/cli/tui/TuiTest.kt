@@ -42,6 +42,7 @@ class TuiTest {
         override fun deviceHint() = hint
         override fun current() = hint
         override fun connectedIds() = listOf(hint.id)
+        override fun connectedTrezors() = listOf(ConnectedTrezor(DeviceHint(hint.id), unlocked = true)) // no label: the vaults know it
         override fun disconnect() {}
         override fun close() {}
     }
@@ -54,7 +55,7 @@ class TuiTest {
     }
 
     @Test
-    fun opensTheLastVaultAndListsTheOthers() {
+    fun startsWithTheVaultDialogAndShowsTheVaultInTheTitle() {
         val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
         val folder = AppFolder(dir.resolve("data"))
         val personal = folder.createVault(trezor, "Personal").use { it.add("GitHub", "pavel", "https://github.com", Secret("pw")); it.id }
@@ -64,14 +65,40 @@ class TuiTest {
         configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), personal))
         val workspace = Workspace(configFile)
 
-        val terminal = DefaultVirtualTerminal(TerminalSize(100, 24))
+        val terminal = DefaultVirtualTerminal(TerminalSize(100, 34))
         val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, workspace)) { trezor } }
 
+        // At the start: the vault dialog, the one opened last highlighted, those the Trezor opens first.
+        val dialog = waitFor(terminal) { "Open a vault" in it && "Work" in it }
+        assertTrue(dialog.indexOf("Personal") < dialog.lastIndexOf("Work"), "available vaults come first")
+        assertTrue("●" !in dialog && "opens it" !in dialog, dialog)
+        // The connected Trezors first, then the folder, then the vaults.
+        val lines = dialog.lines()
+        val heading = lines.indexOfFirst { it.trim('│', ' ') == "Trezors" }
+        assertTrue(heading >= 0 && "1: Black belt" in lines[heading + 1], "Trezors, then one per line:\n$dialog")
+        assertEquals(Colors.available, cellAt(terminal, dialog, "1: Black belt").foregroundColor, "unlocked: green")
+        val folderRow = lines.indexOfFirst { "Folder" in it && "▼" in it }
+        assertTrue(lines[heading + 2].trim('│', ' ').isEmpty() && folderRow == heading + 3, dialog)
+        assertTrue(folderRow < lines.indexOfLast { "Personal" in it }, dialog)
+        assertTrue("F10 Quit" in dialog && "F1 Help" in dialog, dialog)
+        // The vault's name in green: the connected Trezor opens it (highlighted now: move to see its own color).
+        terminal.addInput(KeyStroke(KeyType.ArrowDown))
+        val moved = waitFor(terminal) { cellAt(terminal, it, "Personal", last = true).foregroundColor == Colors.available }
+        assertEquals(Colors.available, cellAt(terminal, moved, "Personal", last = true).foregroundColor)
+        assertTrue(cellAt(terminal, moved, "Work", last = true).foregroundColor != Colors.available)
+        terminal.addInput(KeyStroke(KeyType.ArrowUp))
+        terminal.addInput(KeyStroke(KeyType.F1))
+        val help = waitFor(terminal) { "same seed" in it }
+        assertTrue("same seed" in help && "passphrase" in help, help)
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "same seed" !in it }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+
         val main = waitFor(terminal) { "GitHub" in it }
-        println(main)
-        assertTrue("Personal" in main && "Black belt" in main, main)
-        assertEquals(Colors.fieldBackground, cellAt(terminal, main, "Personal").backgroundColor, "the field looks editable")
-        assertEquals(Colors.fieldBackground, cellAt(terminal, main, "▼").backgroundColor)
+        // No folder and vault line any more: the vault and its Trezor are in the title.
+        assertTrue("Folder:" !in main, main)
+        val title = main.lines().first { "tpm2 — passwords" in it }
+        assertTrue("Personal" in title && "Black belt" in title, title)
         // The key bar: compact keys in the menu colors, F10 at the right edge after a gap.
         val bar = main.lines().first()
         assertTrue(bar.trimEnd().endsWith("F10 Quit"), bar)
@@ -96,7 +123,7 @@ class TuiTest {
         // Settings: the check box looks like a field.
         terminal.addInput(KeyStroke(KeyType.F9))
         val settings = waitFor(terminal) { "Privacy" in it || "privacy" in it }
-        println(settings)
+        assertTrue("Change vault…" in settings, settings)
         val box = settings.lines().indexOfFirst { "[" in it && ("rivacy" in it) }
         if (box >= 0) {
             val col = settings.lines()[box].indexOf("[")
@@ -108,18 +135,11 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { "rivacy" !in it }
 
-        terminal.addInput(KeyStroke('v', false, true)) // Alt+V
-        val list = waitFor(terminal) { "New vault" in it }
-        println(list)
-        assertTrue("● Personal" in list, "the connected Trezor opens Personal")
-        assertTrue("  Work" in list && "● Work" !in list, list)
-        assertTrue(list.indexOf("● Personal") < list.indexOf("  Work"), "available vaults come first")
-        assertEquals(Colors.unavailable, cellAt(terminal, list, "  Work", offset = 2).foregroundColor, "its Trezor isn't connected")
-        terminal.addInput(KeyStroke(KeyType.ArrowDown)) // the open vault is highlighted; moving on shows its own color
-        val moved = waitFor(terminal) { cellAt(terminal, it, "● Personal", last = true).foregroundColor == Colors.available }
-        assertEquals(Colors.available, cellAt(terminal, moved, "● Personal", last = true).foregroundColor, "a connected Trezor opens it")
-
+        terminal.addInput(KeyStroke('v', false, true)) // Alt+V: the dialog again, to change
+        val again = waitFor(terminal) { "Open a vault" in it }
+        assertTrue("F10 Cancel" in again, "a vault is open: cancelling keeps it\n$again")
         terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Open a vault" !in it }
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
         assertEquals(personal, workspace.config.lastVault(folder.path.toAbsolutePath().normalize().toString()))
@@ -134,37 +154,37 @@ class TuiTest {
     }
 
     @Test
-    fun switchingToAFolderWithSeveralVaultsOpensTheVaultList() {
+    fun theDialogSwitchesFoldersAndOpensTheChosenVault() {
         val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
         val home = AppFolder(dir.resolve("home"))
         val homeVault = home.createVault(trezor, "Home").use { it.id }
         val other = AppFolder(dir.resolve("other"))
-        val first = other.createVault(trezor, "First").use { it.id }
-        other.createVault(trezor, "Second").close()
+        other.createVault(trezor, "First").close()
+        other.createVault(trezor, "Second").use { it.add("Netflix", "", "", Secret("pw")) }
 
-        // The other folder remembers a vault: switching there still asks which one.
         val configFile = AppConfigFile(dir.resolve("config.json"))
         fun key(f: AppFolder) = f.path.toAbsolutePath().normalize().toString()
-        configFile.save(AppConfig().opened(key(other), first).opened(key(home), homeVault))
+        configFile.save(AppConfig().opened(key(other), null).opened(key(home), homeVault))
         val workspace = Workspace(configFile)
 
         val terminal = DefaultVirtualTerminal(TerminalSize(100, 24))
         val ui = thread { runTui(TerminalScreen(terminal), Target(home, null, workspace)) { trezor } }
-        waitFor(terminal) { "Vault: Home" in it }
-
-        terminal.addInput(KeyStroke('f', false, true)) // Alt+F
+        waitFor(terminal) { "Open a vault" in it && "Home" in it }
+        terminal.addInput(KeyStroke(KeyType.ReverseTab)) // the folder
+        terminal.addInput(KeyStroke(KeyType.Enter))
         waitFor(terminal) { "Open another folder" in it }
         terminal.addInput(KeyStroke(KeyType.ArrowDown)) // the other folder
         terminal.addInput(KeyStroke(KeyType.Enter))
-        val list = waitFor(terminal) { "First" in it && "Second" in it && "New vault" in it }
-        println(list)
-        assertTrue("(choose a vault)" in list, "no vault opened: $list")
-        assertTrue("First" in list && "Second" in list && "New vault" in list, "the vault list is open")
-
-        terminal.addInput(KeyStroke(KeyType.Escape))
-        terminal.addInput(KeyStroke(KeyType.Escape))
+        val list = waitFor(terminal) { "First" in it && "Second" in it }
+        assertTrue("Home" !in list.lines().filter { "●" in it }.joinToString(), list)
+        terminal.addInput(KeyStroke(KeyType.Tab)) // back to the list
+        terminal.addInput(KeyStroke(KeyType.ArrowDown))
+        terminal.addInput(KeyStroke(KeyType.F2))
+        val main = waitFor(terminal) { "Netflix" in it }
+        assertTrue(main.lines().first { "tpm2 — passwords" in it }.contains("Second"), main)
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
+        assertEquals(key(other), workspace.recentFolders.first().toAbsolutePath().normalize().toString())
     }
 
     @Test
@@ -184,6 +204,7 @@ class TuiTest {
         configFile.save(AppConfig(sync = listOf(cloud)).opened(home.path.toAbsolutePath().normalize().toString(), id))
         val terminal = DefaultVirtualTerminal(TerminalSize(100, 24))
         val ui = thread { runTui(TerminalScreen(terminal), Target(home, null, Workspace(configFile))) { trezor } }
+        openFromDialog(terminal)
         val screen = waitFor(terminal) { "Bank" in it && "⇅" in it }
         println(screen)
         assertTrue("GitHub" in screen && "Bank" in screen, screen)
@@ -204,6 +225,7 @@ class TuiTest {
         configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
         val terminal = DefaultVirtualTerminal(TerminalSize(100, 24))
         val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
+        openFromDialog(terminal)
         fun click(screen: String, text: String, offset: Int = 0) {
             val lines = screen.lines()
             val row = lines.indexOfFirst { text in it }
@@ -238,11 +260,10 @@ class TuiTest {
         Thread.sleep(300)
         assertTrue(ui.isAlive, "the app is still running")
 
-        // A click on the vault field opens its list.
-        val back = waitFor(terminal) { "Alt+V" !in it }
-        click(back, "Vault:", 8)
-        val list = waitFor(terminal) { "New vault" in it }
-        assertTrue("● Mouse" in list, list)
+        // A double click in the vault dialog opens the vault.
+        terminal.addInput(KeyStroke('v', false, true))
+        val dialog = waitFor(terminal) { "Open a vault" in it }
+        assertTrue("Mouse" in dialog, dialog)
         terminal.addInput(KeyStroke(KeyType.Escape))
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
@@ -256,6 +277,7 @@ class TuiTest {
         configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
         val terminal = DefaultVirtualTerminal(TerminalSize(100, rows))
         val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
+        openFromDialog(terminal)
         return terminal to ui
     }
 
@@ -316,6 +338,7 @@ class TuiTest {
         configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
         val terminal = DefaultVirtualTerminal(TerminalSize(120, 30))
         val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { FakeTrezor(1, DeviceHint("dev1", "Black belt")) } }
+        openFromDialog(terminal)
         val screen = waitFor(terminal) { "Site 39" in it }
         val header = screen.lines().first { "Modified" in it && "Title" in it }
         assertTrue("Note" in header, header)
@@ -340,12 +363,12 @@ class TuiTest {
         configFile.save(AppConfig(sync = listOf(place)).opened(folder.path.toAbsolutePath().normalize().toString(), own))
         val terminal = DefaultVirtualTerminal(TerminalSize(110, 30))
         val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
+        openFromDialog(terminal)
         waitFor(terminal) { "GitHub" in it }
 
-        terminal.addInput(KeyStroke('v', false, true)) // Alt+V: the vault list
-        waitFor(terminal) { "Get a vault from a sync place" in it }
-        repeat(2) { terminal.addInput(KeyStroke(KeyType.ArrowDown)) }
-        terminal.addInput(KeyStroke(KeyType.Enter))
+        terminal.addInput(KeyStroke('v', false, true)) // Alt+V: the vault dialog
+        waitFor(terminal) { "Get from sync" in it }
+        terminal.addInput(KeyStroke(KeyType.F5))
         val list = waitFor(terminal) { "Get a vault from Folder cloud" in it }
         assertTrue(list.lines().any { "Family" in it && family.take(8) in it && "Black belt" in it }, list)
         terminal.addInput(KeyStroke(KeyType.Enter)) // the only one
@@ -422,13 +445,19 @@ class TuiTest {
             }
         }
         val (terminal, ui) = start(cancelling)
-        val screen = waitFor(terminal) { "No vault open" in it }
-        Thread.sleep(300)
-        val after = waitFor(terminal) { true }
+        Thread.sleep(500)
+        val after = waitFor(terminal) { "Open a vault" in it }
+        assertTrue("Open a vault" in after, "back in the vault dialog\n$after")
         assertTrue("Error" !in after && "Cancelled" !in after && "Try again" !in after, after)
-        terminal.addInput(KeyStroke(KeyType.F10))
+        terminal.addInput(KeyStroke(KeyType.F10)) // Quit
         ui.join(5000)
-        assertTrue("No vault open" in screen)
+        assertTrue(!ui.isAlive, "quitting the dialog at the start ends the app")
+    }
+
+    /** At the start the vault dialog asks: Enter opens the highlighted vault (the one opened last). */
+    private fun openFromDialog(terminal: DefaultVirtualTerminal) {
+        waitFor(terminal) { "Open a vault" in it }
+        terminal.addInput(KeyStroke(KeyType.Enter))
     }
 
     private fun waitFor(terminal: DefaultVirtualTerminal, condition: (String) -> Boolean): String {

@@ -1,5 +1,6 @@
 package tpm2.cli.tui
 
+import tpm2.cli.appLog
 import com.satoshilabs.trezor.lib.protobuf.ButtonRequest
 import com.satoshilabs.trezor.lib.protobuf.PinMatrixRequest
 import tpm2.cli.hint
@@ -32,12 +33,28 @@ internal class TuiDevice(private val worker: Worker) : SessionDevice, TrezorUi {
      * The connected Trezors with their labels. Reading a label needs no PIN; the Trezor in use keeps
      * its session, the others are opened briefly.
      */
-    override fun connectedDevices(): List<DeviceHint> = connectedIds().map { id ->
-        client?.features?.takeIf { it.device_id == id }?.hint()
-            ?: runCatching {
-                TrezorClient(UsbLink.open(listOf(id)), this).use { it.initialize().hint() }
-            }.getOrNull()
-            ?: DeviceHint(id)
+    override fun connectedDevices(): List<DeviceHint> = connectedTrezors().map { it.hint }
+
+    /** Also whether each is unlocked: the Trezor tells it without a PIN, with its label. */
+    override fun connectedTrezors(): List<ConnectedTrezor> {
+        val started = System.currentTimeMillis()
+        val found = connectedIds().map { id ->
+            var problem: Throwable? = null
+            // One that was just plugged in may still be starting: a second try a moment later.
+            val features = client?.features?.takeIf { it.device_id == id } ?: (1..2).firstNotNullOfOrNull { attempt ->
+                if (attempt > 1) Thread.sleep(400)
+                runCatching { TrezorClient(UsbLink.open(listOf(id)), this).use { it.initialize() } }
+                    .onFailure { e -> problem = e; appLog.warn { "can't read Trezor $id (attempt $attempt): ${e.message ?: e.javaClass.simpleName}" } }
+                    .getOrNull()
+            }
+            if (features == null) ConnectedTrezor(DeviceHint(id), problem = problem?.message ?: problem?.javaClass?.simpleName ?: "no answer")
+            else ConnectedTrezor(features.hint() ?: DeviceHint(id), if (features.pin_protection == false) true else features.unlocked)
+        }
+        appLog.info {
+            "connected Trezors: " + found.joinToString { t -> "${t.hint.label.ifEmpty { t.hint.id }} (${t.problem ?: when (t.unlocked) { true -> "unlocked"; false -> "locked"; null -> "?" }})" }
+                .ifEmpty { "none" } + " (${System.currentTimeMillis() - started} ms)"
+        }
+        return found
     }
 
     override fun cipherKeyValue(

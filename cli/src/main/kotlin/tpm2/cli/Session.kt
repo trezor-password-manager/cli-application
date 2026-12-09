@@ -24,6 +24,8 @@ private const val CONNECT_TIMEOUT_MS = 30_000L
  * opened last there (or the only one).
  */
 class Target(val folder: AppFolder, vault: String?, val workspace: Workspace) {
+    /** The vault asked for (--vault), if any. */
+    val requested: String? = vault
     val vault: String? = vault ?: workspace.lastVault(folder)
 }
 

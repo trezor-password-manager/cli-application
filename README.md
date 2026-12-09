@@ -220,8 +220,8 @@ vaults/<vault id>/
     .sync/<place>.json    what was synced where (not synced itself)
 ```
 
-In the full-screen interface, the lists at the top choose the folder (recent ones, or another one)
-and the vault in it (or create one). On the command line, `--dir` chooses the folder and
+In the full-screen interface, the vault dialog at the start chooses the folder (recent ones, or
+another one) and the vault in it (or creates one). On the command line, `--dir` chooses the folder and
 `--vault <label or ID prefix>` the vault (or `TPM2_DIR` / `TPM2_VAULT`); without them, the ones used
 last are used. `tpm2 vaults` lists a folder's vaults.
 
@@ -301,7 +301,7 @@ written.
 
 - Every change is synced **right after it's saved**: in the full-screen interface in the background,
   after a command when it's done. The full-screen interface also syncs every minute while a vault is
-  open, to pick up changes made elsewhere (shown at the top: `⇅ 14:02`). Commands sync before
+  open, to pick up changes made elsewhere (shown in the title: `⇅ 14:02`). Commands sync before
   opening the vault too.
 - Since records are never changed and merging never conflicts (see *Merging* above), two computers
   can change the vault at the same time, even offline, and sync later.
@@ -317,7 +317,7 @@ Google Drive account, F6 a folder; Enter or Space on a row chooses whether the o
 there; F7 signs in again, F8 removes a place. F2 saves.
 
 **Getting a vault** that's in a place but not on this computer (a **second computer**, or a vault
-someone shares through a family account): Alt+V → *Get a vault from a sync place…*. Choose the
+someone shares through a family account): in the vault dialog (at the start, or Alt+V), F5 *Get from sync*. Choose the
 place (if there are several) and the vault, listed by name with the Trezors that open it and
 whether it's on this computer already, then the folder to keep it in. It's copied there, opened
 (with any Trezor that has its seed and passphrase) and synced from then on. Adding a place that
@@ -392,16 +392,15 @@ delete files (`RemoteStore` in `vault/src/jvmMain/kotlin/tpm2/sync/`).
 
 ### Full-screen interface
 
-Run `tpm2` without a command (or `tpm2 tui`) for a Midnight Commander–style interface. It connects to
-the Trezor and unlocks the vault once (PIN, passphrase and one confirmation), then keeps the session
-open: browsing and searching need nothing more, and each reveal is one confirmation on the device. If
-there's no vault yet, it offers to create one.
+Run `tpm2` without a command (or `tpm2 tui`) for a Midnight Commander–style interface. It starts
+with the vault dialog (the one used last highlighted: Enter), connects to the Trezor and unlocks the
+vault once (PIN, passphrase and one confirmation), then keeps the session open: browsing and
+searching need nothing more, and each reveal is one confirmation on the device. If there's no vault
+yet, F7 in the dialog creates one.
 
 ```
 F1 Help F2 Reveal F3 Copy password F4 Edit F5 Import F6 Files F7 New F8 Delete F9 Settings  F10 Quit
-┌tpm2 — passwords──────────────────────────────────────────────────────────────┐
-│Folder: ~/.local/share/tpm2         ▼  Vault: Personal          ▼  Trezor “Black│
-├──────────────────────────────────────────────────────────────────────────────┤
+┌tpm2 — passwords · Personal · Trezor “Black belt” · ⇅ 14:02───────────────────┐
 │Search: github                                                        2 of 3 │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │Modified   Title       Ver Username   URL                       Note          │
@@ -419,7 +418,7 @@ input, light blue (cyan) is the focus: the focused field and the selected row of
 (gray without the focus); the function keys are on white.
 
 The **mouse** works too: click a key in the bar at the top, a row to select it (double-click to
-reveal), the Folder and Vault fields to open their lists, fields and buttons in dialogs; the wheel
+reveal), fields and buttons in dialogs; the wheel
 scrolls lists. While tpm2 has the mouse, most terminals select text with **Shift** held down.
 
 In text fields, **Shift+arrows** (and Shift+Home/End) select, **Ctrl+A** selects everything,
@@ -437,21 +436,24 @@ password can't be copied; a shown password or secret note is cleared from the cl
 | F6 | switch to encrypted files (and back) |
 | `/` or just start typing | search (same syntax as `list`, below); Esc clears it |
 | F9 | settings, in tabs (Alt+1…3, ←/→ on the tabs, or a click): General (the vault's name, privacy mode), Generator, Sync (where vaults are synced) |
-| Alt+F | choose the folder: a recent one, or another one (see below) |
-| Alt+V | choose a vault in the folder, or create one |
+| Alt+V | the vault dialog: another vault, folder or Trezor (also Settings › *Change vault…*) |
 | F1 | help |
 | F10, Ctrl+Q | quit |
 
 The list shows the most recently changed entries first.
 
-**Folders and vaults** (the lists at the top; Alt+F, Alt+V, or Tab to them and Enter). The vault list
-shows the vaults' names; `●` marks the ones a connected Trezor is known to open. Choosing a vault
-unlocks it (one confirmation); if that fails, the open one stays open. With several Trezors
-connected, tpm2 uses one known to open the vault, or else finds one by its seed (each may ask for its
-PIN). A Trezor that doesn't open the vault is told before any confirmation. Choosing another folder
-locks the open vault; if the folder holds one vault, it's opened, if several, the vault list opens to
-choose one, and if none, tpm2 offers to create one. (At start, the vault used last is opened.)
-*New vault…* asks for a name and, with several Trezors connected, which one it belongs to.
+**Folders and vaults.** The vault dialog opens at the start (and with Alt+V or Settings › *Change
+vault…*). On top, the connected Trezors, numbered: green when unlocked (PIN entered), gray when
+locked (F3 looks again after plugging one in); then the *Folder* (a recent one, or *Open another
+folder…*); then the folder's vaults, the one used last highlighted, their names in green when a
+connected Trezor is known to open them.
+Enter or F2 unlocks the vault (one confirmation); if that fails or is cancelled, the dialog asks
+again and the open vault stays open. Any Trezor with the vault's seed and passphrase opens it, and is
+remembered from then on; with several connected, tpm2 uses one known to open the vault, or else
+finds one by its seed (each may ask for its PIN). F1 explains this. F7 creates a vault (a name and,
+with several Trezors, which one it belongs to), F5 gets one from a sync place. F10 quits at the
+start, and cancels later. `tpm2 --vault NAME` skips the dialog. The open vault, its Trezor and the
+sync state are shown in the frame's title.
 
 *Open another folder…* shows a folder selector. The field at the top holds the folder that F2
 chooses: the folder shown, or the one highlighted in the list. Type or paste a path there and press

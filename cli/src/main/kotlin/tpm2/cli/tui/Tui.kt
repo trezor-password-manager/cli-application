@@ -53,7 +53,16 @@ internal interface SessionDevice : DeviceCipher, AutoCloseable {
 
     /** The connected Trezors with their labels. */
     fun connectedDevices(): List<DeviceHint> = connectedIds().map { DeviceHint(it) }
+
+    /** The connected Trezors with whether each is unlocked (its PIN entered; `null`: unknown). */
+    fun connectedTrezors(): List<ConnectedTrezor> = connectedDevices().map { ConnectedTrezor(it) }
 }
+
+/**
+ * A connected Trezor, and whether it's unlocked (its PIN entered); `null`: it didn't say.
+ * [problem]: why it couldn't be read (e.g. still starting, or in use by another app).
+ */
+internal data class ConnectedTrezor(val hint: DeviceHint, val unlocked: Boolean? = null, val problem: String? = null)
 
 /** Runs the full-screen interface until the user quits, starting with [target]'s folder and vault. */
 fun runTui(target: Target) = runTui(target, ::TuiDevice)
@@ -77,7 +86,7 @@ internal fun runTui(screen: Screen, target: Target, newDevice: (Worker) -> Sessi
     try {
         val gui = TuiGui(screen, TextColor.ANSI.DEFAULT)
         gui.theme = tuiTheme()
-        TuiApp(gui, target.workspace, target.folder, target.vault, newDevice).use { it.run() }
+        TuiApp(gui, target.workspace, target.folder, target.requested, newDevice).use { it.run() }
     } finally {
         screen.stopScreen()
     }
@@ -106,12 +115,10 @@ private class TuiApp(
     private var lastDir: Path = downloadsOrHome()
 
     private val window = BasicWindow()
-    private val folderBox = Dropdown()
-    private val vaultBox = Dropdown()
-    /** The Trezor in use; shown only while a vault is open. */
-    private val trezorLabel = Label("").setForegroundColor(Colors.date)
-    /** How syncing goes, while the open vault is synced somewhere. */
-    private val syncLabel = Label("")
+    /** The Trezor in use, for the title; only while a vault is open. */
+    private var trezorText = ""
+    /** How syncing goes, for the title, while the open vault is synced somewhere. */
+    private var syncText = ""
     private var sync: SyncService? = null
     private val search = EditField(TerminalSize(30, 1))
     private val count = Label("")
@@ -211,25 +218,13 @@ private class TuiApp(
         }
         detailsHolder.addComponent(entryDetails, FILL)
 
-        // Fresh lists every time one opens: Trezors may have been plugged in or out.
-        folderBox.onOpen = ::updateChoosers
-        vaultBox.onOpen = ::updateChoosers
-        val chooserRow = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
-            addComponent(Label("Folder:").setForegroundColor(Colors.heading).addStyle(SGR.BOLD))
-            addComponent(folderBox)
-            addComponent(Label(" Vault:").setForegroundColor(Colors.heading).addStyle(SGR.BOLD))
-            addComponent(vaultBox)
-            addComponent(trezorLabel)
-            addComponent(syncLabel)
-        }
         val searchRow = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
             addComponent(Label("Search:").setForegroundColor(Colors.heading).addStyle(SGR.BOLD))
             addComponent(search, LinearLayout.createLayoutData(LinearLayout.Alignment.Fill, LinearLayout.GrowPolicy.CanGrow))
             addComponent(count)
         }
         // One frame around search, list and details; neighbouring sections share a single line.
-        frame = FramePanel(listOf(frameTitle(), null, null, "Entry"))
-            .section(chooserRow)
+        frame = FramePanel(listOf(frameTitle(), null, "Entry"))
             .section(searchRow)
             .section(table, grow = true)
             .section(detailsHolder)
@@ -244,7 +239,6 @@ private class TuiApp(
             }
 
             override fun onResized(window: Window, oldSize: TerminalSize?, newSize: TerminalSize?) {
-                updateChoosers()
                 refresh()
             }
         })
@@ -255,7 +249,8 @@ private class TuiApp(
         workspace.error?.let { showError(gui, Exception("$it\n\nUsing the default settings; changes aren't saved until the file is fixed.")) }
         settings = workspace.settings
         table.takeFocus()
-        openFolder(folder, selector, startup = true)
+        // A vault named on the command line opens right away; otherwise the vault dialog asks.
+        if (selector != null) openFolder(folder, selector) else chooseVault(startup = true)
         refresh()
         gui.waitForWindowToClose(window)
     }
@@ -281,13 +276,13 @@ private class TuiApp(
         val vault = vault
         val setup = SyncSetup(vault?.id, workspace.config.sync, chooseFolder = { FolderChooserDialog("Folder to sync to", folder.path).showDialog(it) })
         val paths = SettingsPaths(workspace.configPath, tpm2.cli.AppLog.file, folder.path)
-        val result = SettingsDialog(settings, vault?.label, vault?.devices.orEmpty(), setup, paths, tab).showDialog(gui) ?: return
+        val result = SettingsDialog(settings, vault?.label, vault?.devices.orEmpty(), setup, paths, tab, canChangeVault = true).showDialog(gui) ?: return
         if (attempt { workspace.saveSettings(result.settings) } == null) return
         if (result.settings != settings) appLog.info { "settings saved: privacy mode ${if (result.settings.privacyMode) "on" else "off"}, generator ${result.settings.generator}" }
         settings = result.settings
         if (vault != null && result.vaultLabel != null && result.vaultLabel != vault.label) {
             attempt { vault.rename(result.vaultLabel) } ?: return
-            updateChoosers()
+            updateTitle()
         }
         result.sync?.let { targets ->
             if (attempt { workspace.saveSyncTargets(targets) } == null) return
@@ -306,6 +301,7 @@ private class TuiApp(
             fetchVaults(targets.filter { it.id in result.addedTargets })
         }
         message("Settings saved")
+        if (result.changeVault) chooseVault()
     }
 
     /** Offers the vaults in newly added places that this computer doesn't have yet. */
@@ -328,24 +324,25 @@ private class TuiApp(
     /**
      * Gets a vault from a sync place: chooses the place (if there are several), lists its vaults by
      * name, asks where to keep the chosen one on this computer, copies it there and opens it.
+     * Returns whether it opened.
      */
-    private fun getVault(given: SyncTarget? = null, known: List<RemoteVault>? = null) {
+    private fun getVault(given: SyncTarget? = null, known: List<RemoteVault>? = null): Boolean {
         val places = workspace.config.sync
         if (places.isEmpty()) {
             if (confirm(gui, "No sync places", "Vaults are got from a sync place (Google Drive, a folder),\nand none is set up yet.\n\nSet one up now (Settings → Sync)?")) {
                 editSettings(tab = 2)
             }
-            return
+            return false
         }
         val place = given ?: places.singleOrNull() ?: ChooseDialog(
             "Get a vault", "Which place to get it from?", listOf("Place", "Vaults synced"), places,
             cells = { listOf(it.title, it.vaults.size.toString()) },
-        ).showDialog(gui) ?: return
-        val provider = attempt { SyncTargets.provider(place) } ?: return
-        val remote = known ?: attempt { worker.run("Looking for vaults in ${place.title}…") { remoteVaults(provider, place.id) } } ?: return
+        ).showDialog(gui) ?: return false
+        val provider = attempt { SyncTargets.provider(place) } ?: return false
+        val remote = known ?: attempt { worker.run("Looking for vaults in ${place.title}…") { remoteVaults(provider, place.id) } } ?: return false
         if (remote.isEmpty()) {
             message("There are no vaults in ${place.title} yet")
-            return
+            return false
         }
         val chosen = ChooseDialog(
             "Get a vault from ${place.title}",
@@ -362,41 +359,74 @@ private class TuiApp(
             },
             hintFor = { v -> localCopy(v.id)?.let { "Already in $it: getting it again only syncs it." } ?: "" },
             chooseLabel = "Get",
-        ).showDialog(gui) ?: return
+        ).showDialog(gui) ?: return false
         val name = chosen.label.ifEmpty { chosen.id.take(8) }
         val start = localCopy(chosen.id) ?: folder.path
-        val destination = FolderChooserDialog("Where to keep “$name” on this computer", start).showDialog(gui) ?: return
+        val destination = FolderChooserDialog("Where to keep “$name” on this computer", start).showDialog(gui) ?: return false
         val target = AppFolder(destination)
-        attempt { worker.run("Copying “$name” from ${place.title}…") { cloneVault(target, place.id, provider, chosen.id) } } ?: return
+        attempt { worker.run("Copying “$name” from ${place.title}…") { cloneVault(target, place.id, provider, chosen.id) } } ?: return false
         // Synced with this place from now on.
         workspace.config.syncTarget(place.id)?.let { attempt { workspace.saveSyncTarget(it.copy(vaults = (it.vaults + chosen.id).distinct())) } }
         appLog.info { "vault ${chosen.id.take(8)} got from ${place.id} into ${target.path}" }
-        openFolder(target, chosen.id)
+        val previous = folder
+        folder = target
+        if (unlock(target.vault(chosen.id))) return true
+        folder = previous
+        return false
     }
 
     /**
-     * Shows [newFolder] and opens a vault in it: the one [selector] names, else (at [startup] only)
-     * the one opened there last, else the only one. With several, the vault list opens to choose;
-     * with none, it offers to create one. The vault open so far is locked.
+     * The vault dialog: the folder, the vault and the Trezor. Opens, creates or gets the vault
+     * chosen; asks again if that fails. Cancelling at [startup] (no vault open yet) quits.
      */
-    private fun openFolder(newFolder: AppFolder, selector: String?, startup: Boolean = false) {
-        if (!startup) lock()
-        folder = newFolder
-        workspace.opened(newFolder, null)
-        updateChoosers()
+    private fun chooseVault(startup: Boolean = false) {
+        while (true) {
+            val open = vaultFolder?.id
+            val openIn = folder.path.toAbsolutePath().normalize()
+            val choice = VaultDialog(
+                folder, workspace.recentFolders,
+                highlight = { f -> if (f.path.toAbsolutePath().normalize() == openIn && open != null) open else workspace.lastVault(f) },
+                trezors = { device.connectedTrezors() },
+                cancelLabel = if (startup && vault == null) "Quit" else "Cancel",
+            ).showDialog(gui)
+            if (choice == null) {
+                if (startup && vault == null) window.close()
+                return
+            }
+            if (choice is VaultChoice.Open && choice.vault.id == open) return
+            val previous = folder
+            folder = choice.folder
+            val done = when (choice) {
+                is VaultChoice.Open -> unlock(choice.vault, choice.trezor)
+                is VaultChoice.Create -> createVault()
+                is VaultChoice.Get -> getVault()
+            }
+            if (done) return
+            folder = previous // nothing opened: the open vault's folder stays
+        }
+    }
+
+    /**
+     * Opens the vault [selector] names in [newFolder] (e.g. --vault, or one just got from a sync
+     * place); the vault dialog if it isn't there.
+     */
+    private fun openFolder(newFolder: AppFolder, selector: String?) {
         val location = try {
-            newFolder.locate(selector ?: if (startup) workspace.lastVault(newFolder) else null)
+            newFolder.locate(selector)
         } catch (e: VaultException) {
-            if (selector != null) showError(gui, e)
-            message("Choose a vault")
-            openChooser(vaultBox)
-            return
+            showError(gui, e)
+            return chooseVault(startup = vault == null)
         }
         when (location) {
-            VaultLocation.None -> {
-                if (confirm(gui, "No vault", "There is no vault in\n${newFolder.path}\n\nCreate one?")) createVault()
+            VaultLocation.None -> chooseVault(startup = vault == null)
+            is VaultLocation.Found -> {
+                val previous = folder
+                folder = newFolder
+                if (!unlock(location.folder)) {
+                    folder = previous
+                    if (vault == null) chooseVault(startup = true)
+                }
             }
-            is VaultLocation.Found -> unlock(location.folder)
         }
     }
 
@@ -404,13 +434,13 @@ private class TuiApp(
      * Opens the vault in [target] (one confirmation on the Trezor), replacing the open one. If
      * opening fails, the open one stays open. Returns whether it opened.
      */
-    private fun unlock(target: VaultFolder): Boolean {
+    private fun unlock(target: VaultFolder, trezor: String? = null): Boolean {
         val info = runCatching { target.info() }.getOrNull()
         val name = info?.label?.takeIf { it.isNotEmpty() }?.let { "“$it”" } ?: "the vault"
         while (true) {
             try {
                 val (opened, trezor) = worker.run("Unlocking $name…") {
-                    chooseDevice(info)
+                    if (trezor != null) device.prefer(listOf(trezor)) else chooseDevice(info)
                     folder.open(VaultLocation.Found(target), device) to device.current()
                 }
                 install(target, opened, trezor)
@@ -455,19 +485,20 @@ private class TuiApp(
         throw WrongDeviceException("None of the connected Trezors opens this vault (a different seed or passphrase).", info.devices)
     }
 
-    /** Asks for a name and the Trezor to use, and creates a vault in the current folder. */
-    private fun createVault() {
-        val trezors = attempt { worker.run("Looking for Trezors…") { device.connectedDevices() } } ?: return
-        val form = NewVaultDialog(folder.path, trezors).showDialog(gui) ?: return
+    /** Asks for a name and the Trezor to use, and creates a vault in the current folder. Returns whether it did. */
+    private fun createVault(): Boolean {
+        val trezors = attempt { worker.run("Looking for Trezors…") { device.connectedDevices() } } ?: return false
+        val form = NewVaultDialog(folder.path, trezors).showDialog(gui) ?: return false
         val target = folder
         val (created, trezor) = attempt {
             worker.run("Creating the vault…") {
                 form.trezor?.let { device.prefer(listOf(it)) }
                 target.createVault(device, form.label) to device.current()
             }
-        } ?: return
+        } ?: return false
         install(target.vault(created.id), created, trezor)
         message("Created the vault${created.label.takeIf { it.isNotEmpty() }?.let { " “$it”" } ?: ""}")
+        return true
     }
 
     /** Makes [opened] the open vault, locking the previous one. */
@@ -476,10 +507,10 @@ private class TuiApp(
         vault = opened
         vaultFolder = target
         attempt { workspace.opened(folder, opened.id) }
-        trezorLabel.text = trezor?.let { "   ${Vault.describe(it)}" } ?: ""
+        trezorText = trezor?.let { Vault.describe(it) } ?: ""
         startSync(target, opened)
         search.text = ""
-        updateChoosers()
+        updateTitle()
         refresh()
         table.takeFocus()
     }
@@ -491,67 +522,16 @@ private class TuiApp(
         vault?.close()
         vault = null
         vaultFolder = null
-        trezorLabel.text = ""
+        trezorText = ""
+        updateTitle()
         refresh()
-    }
-
-    /**
-     * Fills the folder and vault lists at the top. Vaults a connected Trezor is known to open come
-     * first, in green; the others follow in red.
-     */
-    private fun updateChoosers() {
-        val width = gui.screen.terminalSize.columns
-        folderBox.width = (width * 40 / 100).coerceIn(20, 60)
-        vaultBox.width = (width * 30 / 100).coerceIn(16, 40)
-
-        val current = folder.path.toAbsolutePath().normalize()
-        val folders = (listOf(current) + workspace.recentFolders.map { it.toAbsolutePath().normalize() }).distinct()
-        folderBox.text = shortPath(current, folderBox.width - 2)
-        folderBox.items = folders.map { path -> DropdownItem(shortPath(path, folderBox.width), action = { folderChosen(path) }) } +
-            DropdownItem("Open another folder…", Colors.hint) { folderChosen(null) }
-        folderBox.selected = 0
-
-        val connected = device.connectedIds()
-        val vaults = runCatching { folder.vaults() }.getOrDefault(emptyList())
-            .map { it to runCatching { it.info() }.getOrNull() }
-            .map { (vault, info) -> Triple(vault, info?.label?.takeIf { it.isNotEmpty() } ?: "Unnamed ${vault.id.take(8)}", info?.devices?.any { it.id in connected } == true) }
-            .sortedWith(compareByDescending<Triple<VaultFolder, String, Boolean>> { it.third }.thenBy { it.second.lowercase() })
-        val open = vaultFolder?.id
-        vaultBox.text = vaults.firstOrNull { it.first.id == open }?.second
-            ?: if (vaults.isEmpty()) "(no vault)" else "(choose a vault)"
-        // ● also marks them, for terminals without colors.
-        vaultBox.items = vaults.map { (vault, name, available) ->
-            DropdownItem(
-                (if (available) "● " else "  ") + name,
-                if (available) Colors.available else Colors.unavailable,
-            ) { if (vault.id != vaultFolder?.id) unlock(vault) }
-        } + DropdownItem("  New vault…", Colors.hint) { createVault() } +
-            DropdownItem("  Get a vault from a sync place…", Colors.hint) { getVault() }
-        vaultBox.selected = vaults.indexOfFirst { it.first.id == open }.coerceAtLeast(0)
-    }
-
-    /** Opens a list at the top, e.g. with Alt+V. */
-    private fun openChooser(box: Dropdown) {
-        box.takeFocus()
-        box.open()
-    }
-
-    /** A folder from the list, or `null` for "Open another folder…". */
-    private fun folderChosen(path: java.nio.file.Path?) {
-        val chosen = path
-            ?: FolderChooserDialog("Open a folder with vaults", folder.path.parent ?: folder.path).showDialog(gui)
-        if (chosen != null && chosen.toAbsolutePath().normalize() != folder.path.toAbsolutePath().normalize()) {
-            openFolder(AppFolder(chosen), null)
-        }
-        updateChoosers()
     }
 
     private fun handleKey(key: KeyStroke): Boolean {
         val tableFocused = table.isFocused
         when {
             keyBar.handle(key) -> {}
-            key.isAltDown && key.character?.lowercaseChar() == 'f' -> openChooser(folderBox)
-            key.isAltDown && key.character?.lowercaseChar() == 'v' -> openChooser(vaultBox)
+            key.isAltDown && key.character?.lowercaseChar() in setOf('v', 'f') -> chooseVault()
             tableFocused && key.keyType == KeyType.Insert -> if (mode == Mode.PASSWORDS) add() else addFile()
             tableFocused && key.keyType == KeyType.Delete -> if (mode == Mode.PASSWORDS) delete() else deleteFile()
             key.isCtrlDown && key.character?.lowercaseChar() == 'q' -> quit()
@@ -583,13 +563,23 @@ private class TuiApp(
         detailsHolder.removeAllComponents()
         detailsHolder.addComponent(if (mode == Mode.PASSWORDS) entryDetails else fileDetails, FILL)
         frame.setTitle(0, frameTitle())
-        frame.setTitle(3, if (mode == Mode.PASSWORDS) "Entry" else "File")
+        frame.setTitle(2, if (mode == Mode.PASSWORDS) "Entry" else "File")
         search.text = ""
         refresh()
         table.takeFocus()
     }
 
-    private fun frameTitle() = "tpm2 — ${if (mode == Mode.PASSWORDS) "passwords" else "files"}"
+    /** The vault, its Trezor and how syncing goes, in the frame's top line. */
+    private fun frameTitle() = listOfNotNull(
+        "tpm2 — ${if (mode == Mode.PASSWORDS) "passwords" else "files"}",
+        vault?.label?.ifEmpty { "Unnamed ${vault?.id?.take(8)}" },
+        trezorText.ifEmpty { null },
+        syncText.ifEmpty { null },
+    ).joinToString(" · ")
+
+    private fun updateTitle() {
+        frame.setTitle(0, frameTitle())
+    }
 
     private fun columnColors() =
         if (mode == Mode.PASSWORDS) listOf(Colors.date, Colors.title, Colors.date, Colors.username, Colors.url, Colors.note)
@@ -873,8 +863,8 @@ private class TuiApp(
      */
     private fun startSync(target: VaultFolder, opened: Vault) {
         if (workspace.syncTargets(opened.id).isEmpty()) return
-        syncLabel.text = "  ⇅ …"
-        syncLabel.foregroundColor = Colors.date
+        syncText = "⇅ …"
+        updateTitle()
         lateinit var service: SyncService
         service = SyncService(target, { workspace.syncTargets(opened.id) }) { results ->
             gui.guiThread.invokeLater { synced(service, results) }
@@ -888,7 +878,8 @@ private class TuiApp(
         val service = sync ?: return
         sync = null
         vault?.onCommit = null
-        syncLabel.text = ""
+        syncText = ""
+        updateTitle()
         service.close() // pushes a change still waiting
     }
 
@@ -900,7 +891,7 @@ private class TuiApp(
         val changed = runCatching { vault.refresh() }.getOrDefault(false)
         if (changed) {
             runCatching { vault.deleteRemovedFiles(folder) }
-            updateChoosers()
+            updateTitle()
             refresh()
         }
         if (vault.squashDue && service.lock.tryLock()) {
@@ -912,12 +903,12 @@ private class TuiApp(
         }
         val failed = results.filter { it.error != null }
         if (failed.isEmpty()) {
-            syncLabel.text = "  ⇅ " + java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
-            syncLabel.foregroundColor = Colors.date
+            syncText = "⇅ " + java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+            updateTitle()
         } else {
             val first = failed.first()
-            syncLabel.text = "  ⇅ ${first.target.id}: " + (if (first.error is SignInRequiredException) "sign in (tpm2 sync add ${first.target.type})" else "failed")
-            syncLabel.foregroundColor = Colors.secret
+            syncText = "⇅ ${first.target.id}: " + (if (first.error is SignInRequiredException) "sign in (Settings › Sync)" else "failed")
+            updateTitle()
             if (changed.not()) message("Sync with ${first.target.title}: ${first.error?.message ?: first.error?.javaClass?.simpleName}", error = true)
         }
     }

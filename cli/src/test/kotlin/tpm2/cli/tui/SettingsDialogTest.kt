@@ -81,7 +81,7 @@ class SettingsDialogTest {
             val gui = com.googlecode.lanterna.gui2.MultiWindowTextGUI(screen)
             gui.theme = tuiTheme()
             EditField.clipboard = null
-            result = SettingsDialog(Settings(), "Personal", emptyList(), sync, SettingsPaths(dir.resolve("config.json"), dir.resolve("logs/tpm2.log"), dir.resolve("vaults"))).showDialog(gui)
+            result = SettingsDialog(Settings(), "Personal", emptyList(), sync, SettingsPaths(dir.resolve("config.json"), dir.resolve("logs/tpm2.log"), dir.resolve("vaults")), canChangeVault = true).showDialog(gui)
         }
         return terminal to { ui.join(10_000); screen.stopScreen(); result }
     }
@@ -91,6 +91,7 @@ class SettingsDialogTest {
         val (terminal, result) = show(setup())
         val general = waitFor(terminal) { "Privacy mode" in it }
         assertTrue("General" in general && "Generator" in general && "Sync" in general, general)
+        assertTrue(general.lines().any { "Open" in it && "Change vault…" in it }, general)
         // What each setting applies to, and where things are kept.
         assertTrue("(kept in the vault: the same on every computer)" in general && "(this computer)" in general, general)
         assertTrue(general.lines().any { "Log" in it && "logs/tpm2.log" in it }, general)
