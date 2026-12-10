@@ -14,6 +14,9 @@ package tpm2.vault
  * Fields: `title`, `username` (or `user`), `url`, `note` (the public note, and an unprotected entry's
  * secret note).
  *
+ * `unused:N` matches entries not used for N days: not read (see [Entry.readAt]) and not changed in
+ * that time. Entries never read since read times were recorded count from when they last changed.
+ *
  * Matching is by whole words and ignores case. Text is split into words at every character that
  * isn't a letter or a digit, so `https://github.com/pavel` has the words `https`, `github`, `com`
  * and `pavel`; `git` doesn't match it. A term of several words (such as `github.com` or a quoted
@@ -36,30 +39,51 @@ class EntryQuery private constructor(private val terms: List<Term>) {
         }
     }
 
-    private class Term(val field: Field?, val words: List<String>) {
-        fun matches(entry: Entry): Boolean {
+    private interface Term {
+        fun matches(entry: Entry): Boolean
+    }
+
+    /** Neither read nor changed since [cutoff]. */
+    private class UnusedTerm(val cutoff: Long) : Term {
+        override fun matches(entry: Entry) = maxOf(entry.readAt, entry.modified) < cutoff
+    }
+
+    private class WordTerm(val field: Field?, val words: List<String>) : Term {
+        override fun matches(entry: Entry): Boolean {
             val fields = field?.let { listOf(it) } ?: Field.entries
             return fields.any { f -> f.of(entry).any { containsSequence(words(it), words) } }
         }
     }
 
     companion object {
-        /** Parses [query]; throws [IllegalArgumentException] with a readable message if it's malformed. */
-        fun parse(query: String): EntryQuery = EntryQuery(tokenize(query).map(::parseTerm))
+        private const val UNUSED = "unused"
+        private const val DAY = 24 * 60 * 60 * 1000L
 
-        private fun parseTerm(token: String): Term {
+        /**
+         * Parses [query] (`unused:` counts back from [now]); throws [IllegalArgumentException] with a
+         * readable message if it's malformed.
+         */
+        fun parse(query: String, now: Long = currentTimeMillis()): EntryQuery =
+            EntryQuery(tokenize(query).map { parseTerm(it, now) })
+
+        private fun parseTerm(token: String, now: Long): Term {
             val colon = token.indexOf(':')
             val prefix = if (colon > 0) token.substring(0, colon) else null
+            if (prefix?.lowercase() == UNUSED) {
+                val days = token.substring(colon + 1).toIntOrNull()
+                require(days != null && days > 0) { "unused: takes a number of days, e.g. unused:100" }
+                return UnusedTerm(now - days * DAY)
+            }
             val field = prefix?.let { name -> Field.entries.find { name.lowercase() in it.names } }
             // An unknown `name:` is an error (likely a typo), except for things like `https://…`.
             if (prefix != null && field == null && prefix.all { it.isLetter() } && !token.startsWith("$prefix:/")) {
-                val known = Field.entries.joinToString(", ") { it.names.first() }
+                val known = (Field.entries.map { it.names.first() } + UNUSED).joinToString(", ")
                 throw IllegalArgumentException("Unknown search field \"$prefix\" (known: $known)")
             }
             val value = if (field != null) token.substring(colon + 1) else token
             val words = words(value)
             require(words.isNotEmpty()) { "Search term \"$token\" has no letters or digits" }
-            return Term(field, words)
+            return WordTerm(field, words)
         }
 
         /** Splits at whitespace outside double quotes; the quotes themselves are dropped. */

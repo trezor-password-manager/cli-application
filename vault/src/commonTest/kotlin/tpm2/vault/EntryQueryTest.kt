@@ -48,7 +48,28 @@ class EntryQueryTest {
     }
 
     @Test
+    fun unusedMatchesEntriesNeitherReadNorChangedForThatManyDays() {
+        val day = 24 * 60 * 60 * 1000L
+        val now = 1000 * day
+        val entries = listOf(
+            Entry("old", "Old", "", "", "", 0, now - 200 * day),
+            Entry("read", "Read", "", "", "", 0, now - 200 * day, readAt = now - 10 * day),
+            Entry("changed", "Changed", "", "", "", 0, now - 50 * day),
+            Entry("stale", "Stale", "", "", "", 0, now - 300 * day, readAt = now - 150 * day),
+        )
+        fun unused(query: String) = entries.filter(EntryQuery.parse(query, now)::matches).map { it.id }
+        assertEquals(listOf("old", "stale"), unused("unused:100"))
+        assertEquals(listOf("old"), unused("unused:180"))
+        assertEquals(listOf("old", "changed", "stale"), unused("UNUSED:30"))
+        assertEquals(listOf("stale"), unused("unused:100 stale"), "with other terms")
+        assertEquals(emptyList(), unused("unused"), "without a colon it's a word")
+    }
+
+    @Test
     fun malformedQueries() {
+        assertFailsWith<IllegalArgumentException> { EntryQuery.parse("unused:") }
+        assertFailsWith<IllegalArgumentException> { EntryQuery.parse("unused:100d") }
+        assertFailsWith<IllegalArgumentException> { EntryQuery.parse("unused:0") }
         assertFailsWith<IllegalArgumentException> { EntryQuery.parse("usrname:pavel") }
         assertFailsWith<IllegalArgumentException> { EntryQuery.parse("url:") }
         assertFailsWith<IllegalArgumentException> { EntryQuery.parse("note:\"open") }

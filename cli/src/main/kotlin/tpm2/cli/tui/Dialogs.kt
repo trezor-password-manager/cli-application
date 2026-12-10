@@ -1381,7 +1381,7 @@ internal fun showHelp(gui: WindowBasedTextGUI, files: Boolean) {
         )
     } else {
         arrayOf(
-            "Enter, F2" to "reveal the entry and its history (confirm on the Trezor,\nunless the entry is unprotected)",
+            "Enter, F2" to "reveal the entry and its history (confirm, if protected)",
             "F3" to "copy the password; cleared after ${Clipboard.CLEAR_AFTER_SECONDS} s",
             "F4" to "edit the entry (in the form, F4 reveals the password)",
             "F5" to "import from Bitwarden",
@@ -1394,7 +1394,7 @@ internal fun showHelp(gui: WindowBasedTextGUI, files: Boolean) {
         addComponent(heading(if (files) "Encrypted files" else "Passwords"))
         addComponent(keys(
             *own,
-            "F9" to "settings: vault name, protecting new entries, privacy\nmode, password generator",
+            "F9" to "settings: vault name and protection, privacy, generator",
             "F10, ^Q" to "quit",
             "/, Esc" to "search (or just type in the list); clear it",
             "Alt+V" to "another vault, folder or Trezor (also Settings › F6)",
@@ -1406,12 +1406,14 @@ internal fun showHelp(gui: WindowBasedTextGUI, files: Boolean) {
             if (files) {
                 "Every word must match a whole word in the file name or note,\nignoring case. Limit a word with title: (the name) or note:."
             } else {
-                "Every word must match a whole word in the title, username, URL\nor public note (or an unprotected entry's secret note), ignoring\ncase. Limit a word to one field with title:, user:, url: or note:."
+                "Every word must match a whole word in the title, username, URL or public\n" +
+                    "note (or an unprotected entry's secret note), ignoring case. Fields:\n" +
+                    "title:, user:, url:, note:; unused:100: not read nor changed in 100 days."
             },
         ))
         addComponent(Label(
             if (files) "    passport scan   title:passport   note:\"tax 2026\""
-            else "    github pavel   user:pavel url:github   note:\"work account\"",
+            else "  github pavel  user:pavel url:github  note:\"work account\"  unused:100",
         ).setForegroundColor(Colors.url))
     }
     TextDialog("Help", body).showDialog(gui)

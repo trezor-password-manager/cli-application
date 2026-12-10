@@ -197,7 +197,7 @@ private class VaultsCommand : VaultCommand("vaults") {
 }
 
 private class ListCommand : VaultCommand("list") {
-    private val queryWords by argument("query", help = "Search terms, e.g. github pavel or username:pavel url:github")
+    private val queryWords by argument("query", help = "Search terms, e.g. github pavel, username:pavel url:github or unused:100")
         .multiple()
 
     override fun help(context: Context) = """
@@ -206,6 +206,10 @@ private class ListCommand : VaultCommand("list") {
         Every term must match a whole word (case-insensitive) in the title, username, URL or public
         note. Limit a term to one field with title:, username: (user:), url: or note:. Quote a
         phrase inside the query: tpm2 list 'note:"work account"'.
+
+        unused:N lists the entries not used for N days: not read (shown or copied) and not changed,
+        e.g. tpm2 list unused:100. Entries not read since tpm2 started recording it count from
+        their last change.
     """.trimIndent()
 
     override fun run() {

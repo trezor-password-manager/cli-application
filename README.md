@@ -635,10 +635,16 @@ tpm2 list github pavel                  # both words, each in any field
 tpm2 list username:pavel url:github     # each word in the given field
 tpm2 list url:github.com                # consecutive words
 tpm2 list 'note:"work account"'         # a phrase
+tpm2 list unused:100                    # not used for 100 days
 ```
 
 Fields: `title`, `username` (or `user`), `url`, `note` (the public note, and the secret note of
 unprotected entries; plain words search those too).
+
+`unused:N` finds entries not used for N days: neither read (see *Read time*) nor changed in that
+time, e.g. passwords to clean up. Entries not read since tpm2 started recording read times count
+from their last change. It combines with other terms (`unused:100 url:shop`), and works in the
+full-screen interface's search too.
 
 `<entry>` is a prefix of an entry's ID (as printed by `list`) or its exact title (case-insensitive).
 

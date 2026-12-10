@@ -527,6 +527,10 @@ class TuiTest {
         val copied = waitFor(terminal) { "copied" in it.lines().last() && Regex("""Last read +\d{4}-""").containsMatchIn(it) }
         assertTrue(Regex("""Last read +\d{4}-""").containsMatchIn(copied), copied)
         assertEquals(before, trezor.confirmations, "nothing asked the Trezor")
+        // Both just added or read: neither is unused.
+        "unused:1".forEach { terminal.addInput(KeyStroke(it, false, false)) }
+        assertTrue("0 of 2" in waitFor(terminal) { "0 of 2" in it })
+        terminal.addInput(KeyStroke(KeyType.Escape))
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
 
