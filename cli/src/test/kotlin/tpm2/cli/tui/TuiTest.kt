@@ -511,7 +511,8 @@ class TuiTest {
         val saved = waitFor(terminal) { "New entry" !in it && unprotectedRow.containsMatchIn(it) }
         assertTrue(unprotectedRow.containsMatchIn(saved), saved)
 
-        // Shown, copied and edited without a confirmation.
+        // Shown, copied and edited without a confirmation; the read time is recorded.
+        assertTrue(Regex("""Last read +not recorded""").containsMatchIn(saved), saved)
         val before = trezor.confirmations
         terminal.addInput(KeyStroke(KeyType.Enter))
         val shown = waitFor(terminal) { "unprotected" in it && "Version" in it }
@@ -523,7 +524,8 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { "Edit entry" !in it }
         terminal.addInput(KeyStroke(KeyType.F3))
-        waitFor(terminal) { "copied" in it.lines().last() }
+        val copied = waitFor(terminal) { "copied" in it.lines().last() && Regex("""Last read +\d{4}-""").containsMatchIn(it) }
+        assertTrue(Regex("""Last read +\d{4}-""").containsMatchIn(copied), copied)
         assertEquals(before, trezor.confirmations, "nothing asked the Trezor")
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)

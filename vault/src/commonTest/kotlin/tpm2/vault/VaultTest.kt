@@ -539,6 +539,54 @@ class VaultTest {
     }
 
     @Test
+    fun revealingRecordsTheReadTimeOncePerInterval() {
+        val (protectedId, openId) = Vault.create(storage, device).use {
+            it.add("Bank", "pavel", "", Secret("pw")).id to it.add("Forum", "pavel", "", Secret("pw"), protected = false).id
+        }
+        reopen().use { vault ->
+            assertEquals(0, vault.entry(protectedId).readAt, "not read yet")
+            val writes = storage.writes
+            val start = currentTimeMillis()
+            vault.reveal(protectedId).close()
+            vault.reveal(openId).close()
+            assertTrue(vault.entry(protectedId).readAt >= start)
+            assertTrue(vault.entry(openId).readAt >= start, "unprotected entries too")
+            assertEquals(writes + 2, storage.writes, "one record per read")
+            vault.reveal(protectedId).close()
+            vault.reveal(openId).close()
+            assertEquals(writes + 2, storage.writes, "read again soon after: nothing more written")
+        }
+        reopen().use { assertTrue(it.entry(protectedId).readAt > 0, "kept in the vault") }
+    }
+
+    @Test
+    fun theLatestReadWinsAcrossCopies() {
+        val id = Vault.create(storage, device).use { it.add("Bank", "pavel", "", Secret("pw")).id }
+        val other = storage.copy()
+        val first = reopen().use { vault -> vault.reveal(id).close(); vault.entry(id).readAt }
+        val second = Vault.open(other, device).use { vault -> vault.reveal(id).close(); vault.entry(id).readAt }
+        storage.exchange(other)
+        reopen().use { assertEquals(maxOf(first, second), it.entry(id).readAt) }
+        Vault.open(other, device).use { assertEquals(maxOf(first, second), it.entry(id).readAt) }
+    }
+
+    @Test
+    fun aRenamedEntrysRevealRewrapsTheKeyAndRecordsTheReadInOneRecord() {
+        val id = Vault.create(storage, device).use { it.add("Old", "user", "", Secret("pw")).id }
+        reopen().use { vault ->
+            vault.edit(id, title = "New")
+            val writes = storage.writes
+            vault.reveal(id).close()
+            assertEquals(writes + 1, storage.writes)
+            assertTrue(vault.entry(id).readAt > 0)
+        }
+        reopen().use { vault ->
+            vault.reveal(id).close()
+            assertEquals("Unlock New for user?", device.asked.last(), "re-wrapped under the new name")
+        }
+    }
+
+    @Test
     fun createRefusesToOverwrite() {
         Vault.create(storage, device).close()
         assertFailsWith<VaultExistsException> { Vault.create(storage, device) }

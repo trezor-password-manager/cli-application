@@ -87,6 +87,8 @@ class Vault private constructor(
      * once, and every version is decrypted. Except when the latest version is unprotected and [all]
      * is false: then only the unprotected versions are, with no confirmation, and
      * [Revealed.protectedLeftOut] tells how many were left out.
+     *
+     * Records when the entry was read (see [Entry.readAt]), unless it was within [READ_PRECISION].
      */
     fun reveal(id: String, all: Boolean = true): Revealed {
         val entry = stored(id)
@@ -97,6 +99,7 @@ class Vault private constructor(
                 "vault ${this.id.take(8)}: showing unprotected entry ${Changes.ref(id, entry.current.title)} (${open.size} versions" +
                     (if (sealed > 0) ", $sealed protected left out)" else ")")
             }
+            markRead(entry, entry)
             return Revealed(id, open.map { it.toVersion(it.open!!.toSecret()) }, null, protectedLeftOut = sealed)
         }
         vaultLog.info { "vault ${this.id.take(8)}: revealing entry ${Changes.ref(id, entry.current.title)} (${entry.versions.size} versions; confirm on the Trezor)" }
@@ -113,10 +116,14 @@ class Vault private constructor(
                 )
             }
             // Renamed since the key was wrapped: re-wrapped under the new name now (no extra confirmation).
-            if (entry.key.label != entryLabel(entry.current.title, entry.current.username)) {
-                runCatching { commit(VaultContent(entries = listOf(relabeled(entry, Revealed(id, versions, privateKey)).delta()))) }
+            val relabeled = if (entry.key.label != entryLabel(entry.current.title, entry.current.username)) {
+                runCatching { relabeled(entry, Revealed(id, versions, privateKey)) }
                     .onFailure { vaultLog.warn { "vault ${this.id.take(8)}: couldn't re-wrap the key of ${Changes.ref(id, entry.current.title)}: ${it.message}" } }
+                    .getOrDefault(entry)
+            } else {
+                entry
             }
+            markRead(entry, relabeled)
             return Revealed(id, versions, privateKey)
         } catch (e: Exception) {
             privateKey.fill(0)
@@ -324,6 +331,18 @@ class Vault private constructor(
     private fun stored(id: String) = content.entries.find { it.id == id && it.visible } ?: throw EntryNotFoundException(id)
 
     private fun storedFile(id: String) = content.files.find { it.id == id && !it.removed } ?: throw EntryNotFoundException(id)
+
+    /**
+     * Writes that [entry] was read now, with [updated]'s key (re-wrapped under a new name, if it
+     * was), unless it was read within [READ_PRECISION] and there's no new key. Never fails the
+     * reveal: a write that fails is only logged.
+     */
+    private fun markRead(entry: StoredEntry, updated: StoredEntry) {
+        val relabeled = updated.keyAt != entry.keyAt
+        if (!relabeled && currentTimeMillis() - entry.readAt < READ_PRECISION) return
+        runCatching { commit(VaultContent(entries = listOf(updated.copy(versions = emptyList(), removed = emptySet(), readAt = now())))) }
+            .onFailure { vaultLog.warn { "vault ${id.take(8)}: couldn't record that ${Changes.ref(entry.id, entry.current.title)} was read: ${it.message}" } }
+    }
 
     /** Only what [changed] (and [relabeled]) added: the new version, and the key if it was re-wrapped. */
     private fun StoredEntry.delta() = copy(versions = listOf(current), removed = emptySet())
@@ -594,6 +613,8 @@ class Vault private constructor(
         const val SNAPSHOT_SUFFIX = ".tpm2s"
         /** How many change records make a [squash] due. */
         const val SQUASH_AFTER = 32
+        /** Reading an entry again within this long (ms) isn't recorded again: no record per copy. */
+        const val READ_PRECISION = 10 * 60 * 1000L
 
         /** CipherKeyValue on [KEY_PATH]: no confirmation to wrap, one to unwrap. */
         internal const val TREZOR_CKV = "trezor-ckv"

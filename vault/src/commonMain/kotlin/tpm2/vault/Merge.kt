@@ -8,6 +8,7 @@ package tpm2.vault
  * - an entry's versions are a set (by version ID), ordered by time; edits made at the same time on
  *   two devices both become versions, the later one current;
  * - a removal hides the versions it saw: an edit made elsewhere meanwhile brings the entry back;
+ * - when an entry was last revealed: the latest;
  * - the device label (wrapped key), the import ID, file details, the vault's name and whether new
  *   entries are protected are "last writer wins", by time, ties broken by value;
  * - a file removal is final.
@@ -41,7 +42,7 @@ internal fun VaultContent.merge(other: VaultContent): VaultContent {
 /** The latest time anything in here was changed. */
 internal fun VaultContent.latest(): Long = maxOf(
     maxOf(labelAt, protectNewAt),
-    entries.maxOfOrNull { e -> maxOf(e.keyAt, e.importIdAt, e.versions.maxOfOrNull { it.modified } ?: 0) } ?: 0,
+    entries.maxOfOrNull { e -> maxOf(e.keyAt, e.importIdAt, e.readAt, e.versions.maxOfOrNull { it.modified } ?: 0) } ?: 0,
     files.maxOfOrNull { it.at } ?: 0,
 )
 
@@ -59,6 +60,7 @@ internal fun StoredEntry.merge(other: StoredEntry): StoredEntry {
         importId = import.importId, importIdAt = import.importIdAt,
         versions = versions,
         removed = removed,
+        readAt = maxOf(readAt, other.readAt),
     )
 }
 

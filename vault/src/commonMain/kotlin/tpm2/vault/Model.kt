@@ -24,6 +24,11 @@ data class Entry(
     val protected: Boolean = true,
     /** An unprotected entry's secret note (searchable); empty for a protected one. */
     val openNote: String = "",
+    /**
+     * When the entry was last revealed (shown, copied), on any computer; 0: not since read times
+     * were recorded. To the nearest [Vault.READ_PRECISION].
+     */
+    val readAt: Long = 0,
 ) {
     /** Without the note: it may be secret. */
     override fun toString() =
@@ -229,6 +234,8 @@ internal data class StoredEntry(
     val versions: List<StoredVersion>,
     /** IDs of the versions a removal saw: they're gone, versions made meanwhile elsewhere stay. */
     val removed: Set<String> = emptySet(),
+    /** When the entry was last revealed; the latest wins. 0: not recorded. */
+    val readAt: Long = 0,
 ) {
     val current: StoredVersion get() = versions.last()
 
@@ -238,6 +245,7 @@ internal data class StoredEntry(
     fun toEntry() = Entry(
         id, current.title, current.username, current.url, current.publicNote, created, current.modified,
         versions.size, importId, protected = current.open == null, openNote = current.open?.note.orEmpty(),
+        readAt = readAt,
     )
 }
 

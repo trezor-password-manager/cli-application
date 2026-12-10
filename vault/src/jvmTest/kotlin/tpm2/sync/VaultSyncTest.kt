@@ -40,11 +40,12 @@ class VaultSyncTest {
     @Test
     fun aVaultIsCopiedToAnotherComputerBySyncing() {
         val (id, entry) = shared()
+        assertTrue(sync(work, id).nothing, "nothing more to do")
         open(work, id).use { vault ->
             assertEquals("Shared", vault.label)
             assertEquals("one", vault.reveal(entry).latest.secret.password)
         }
-        assertTrue(sync(work, id).nothing, "nothing more to do")
+        assertEquals(1, sync(work, id).uploaded, "the reveal recorded the read time")
     }
 
     @Test

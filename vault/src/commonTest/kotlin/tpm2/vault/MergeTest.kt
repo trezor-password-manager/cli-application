@@ -27,9 +27,10 @@ class MergeTest {
         home.exchange(work)
         val a = open(home).use { v -> v.view().also { assertEquals(3, v.entry(id).versions) } }
         val b = open(work).use { v ->
+            val view = v.view() // before the reveal, which records the read time here only
             val history = v.reveal(id).versions
             assertEquals(listOf("one", "one", "home").sorted(), history.map { it.secret.password }.sorted())
-            v.view()
+            view
         }
         assertEquals(a, b, "both copies agree")
     }

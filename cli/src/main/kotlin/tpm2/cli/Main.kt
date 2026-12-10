@@ -440,6 +440,7 @@ private fun CliktCommand.printEntry(entry: Entry) {
     if (entry.publicNote.isNotEmpty()) echo("Info:      ${entry.publicNote}")
     if (!entry.protected) echo("Protected: no (shown without the Trezor)")
     echo("Modified:  ${time.format(Instant.ofEpochMilli(entry.modified))}")
+    echo("Last read: ${if (entry.readAt == 0L) "not recorded" else time.format(Instant.ofEpochMilli(entry.readAt))}")
     if (entry.versions > 1) echo("Versions:  ${entry.versions} (see them with --history)")
 }
 

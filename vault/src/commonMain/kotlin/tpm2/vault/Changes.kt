@@ -39,6 +39,7 @@ internal class Changes(before: VaultContent, after: VaultContent) {
                     }
                     if (gone.isNotEmpty() && e.visible) out += "entry ${ref(e.id, e.current.title)}: versions marked removed ${gone.joinToString(", ", "[", "]") { it.take(8) }}"
                     if (e.keyAt != was.keyAt) out += "entry ${ref(e.id, e.current.title)}: key re-wrapped"
+                    if (e.readAt != was.readAt && e.visible) out += "entry ${ref(e.id, e.current.title)}: read"
                 }
             }
         }

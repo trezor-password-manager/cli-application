@@ -181,7 +181,8 @@ snapshot holds everything. Both have the same shape:
           "open": { "password": "…", "note": "…", "totp": "…" }
         }
       ],
-      "removed": [ "<IDs of versions a removal saw>" ]
+      "removed": [ "<IDs of versions a removal saw>" ],
+      "readAt": 1764700000000
     }
   ],
   "files": [
@@ -200,6 +201,12 @@ A version is protected (`password`, `note` and `totp` sealed to the entry's key)
 (`open`: the same three in the clear, encrypted only with the record); the entry is as its latest
 version is. `protectNew` is the vault's setting for new entries.
 
+**Read time.** `readAt` is when the entry was last revealed (shown or copied, in either interface,
+protected or not) on any computer, so entries not used for a long time can be found. A reveal writes
+it as a small change record, at most once every 10 minutes per entry (copying a password again and
+again doesn't write a record each time). Entries not revealed since tpm2 started recording it have
+none: *not recorded*.
+
 **Merging.** The vault is all its records merged. Merging gives the same result in any order and
 never conflicts, which is what makes syncing safe:
 
@@ -208,7 +215,7 @@ never conflicts, which is what makes syncing safe:
 - A removal names the versions it saw. They're gone; a version added meanwhile on another computer
   brings the entry back (with just that version), so no edit is lost.
 - The device label (wrapped key), the import ID, a file's name and note, the vault's name and
-  whether new entries are protected: the latest wins.
+  whether new entries are protected: the latest wins. So does when an entry was last read.
 - A file removal is final.
 
 The times come from a hybrid clock: a change is stamped "now", but always later than every change
@@ -281,7 +288,7 @@ notes, keys, PINs, passphrases, sign-in tokens):
   confirmations cancelled;
 - vaults unlocked, opened, created and locked;
 - every change written, and every record merged from elsewhere, with what it brought: entries added,
-  new versions, versions and entries marked removed, files added or removed, a rename. Squashes
+  new versions, versions and entries marked removed, files added or removed, a rename, an entry read. Squashes
   (which records went into which snapshot, and which were deleted);
 - syncs: each file downloaded, uploaded, or deleted on one side because it was deleted on the other,
   header merges, retries, sign-ins and failures;
@@ -513,7 +520,8 @@ when editing, F4 reveals the current password, secret note and 2FA key (one conf
 Trezor) so you can see and change them; renaming the entry afterwards needs no second confirmation.
 *Protect*, before the password on its line, says whether the entry is protected (see *Unprotected
 entries* above); an unprotected entry's secrets are open in the form right away. The details under
-the list say whether the selected entry is protected.
+the list say whether the selected entry is protected and when it was last read (revealed or copied,
+on any computer; see *Read time* above).
 When revealing an entry, F2 shows or hides the password, F3 copies it, F4 copies the 2FA code, F6
 copies the username, and F7 / F8 (or PgUp / PgDn) page through older versions; the header says which
 fields changed.

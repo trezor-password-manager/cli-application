@@ -156,6 +156,7 @@ private class TuiApp(
     private val detailModified = Label("")
     private val detailVersions = Label("")
     private val detailProtected = Label("")
+    private val detailRead = Label("")
     private val fileName = Label("").setForegroundColor(Colors.title).addStyle(SGR.BOLD)
     private val fileSize = Label("").setForegroundColor(Colors.username)
     private val fileNote = Label("").setForegroundColor(Colors.note)
@@ -222,6 +223,7 @@ private class TuiApp(
                 row("Modified", null, detailModified)
                 row("Versions", null, detailVersions)
                 row("Protected", null, detailProtected)
+                row("Last read", null, detailRead)
             }, BorderLayout.Location.RIGHT)
         }
         fileDetails = Panel(BorderLayout()).apply {
@@ -743,6 +745,7 @@ private class TuiApp(
                 true -> "yes"
                 false -> "no"
             }
+            detailRead.text = e?.let { if (it.readAt == 0L) "not recorded" else formatTime(it.readAt) } ?: ""
         } else {
             val f = selectedFile()
             fileName.text = f?.name ?: when {
@@ -795,7 +798,15 @@ private class TuiApp(
         val entry = selected() ?: return
         val vault = vault ?: return
         val doing = if (copy) "Copying the password of “${entry.title}”…" else "Revealing “${entry.title}”…"
-        // An unprotected entry opens without the Trezor (its older, protected versions on request).
+        try {
+            revealLoop(entry, vault, doing, copy)
+        } finally {
+            refresh() // the read time
+        }
+    }
+
+    /** Reveals [entry] to copy or show it; an unprotected one without the Trezor (its older, protected versions on request). */
+    private fun revealLoop(entry: Entry, vault: Vault, doing: String, copy: Boolean) {
         var all = false
         while (true) {
             val revealed = attempt { worker.run(doing) { vault.reveal(entry.id, all) } } ?: return
