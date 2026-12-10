@@ -30,7 +30,7 @@ internal class BrowseDialog(
     private var builtFor = 0
     private val openKey = Key(KeyType.F4, "Open") { open() }
     private val checkoutKey = Key(KeyType.F2, "Check out") { checkOut() }
-    private val removeKey = Key(KeyType.F8, "Remove") { removeSelected() }
+    private val removeKey = Key(KeyType.F8, "Remove") { removeSelected() }.danger()
     private val table = object : ClickableTable(*HEADERS.toTypedArray(), onMove = { update() }) {
         override fun onBeforeDrawing() {
             super.onBeforeDrawing()
@@ -89,7 +89,7 @@ internal class BrowseDialog(
         val text = "Delete “$name” from $placeTitle, for good?" +
             (if (here == null) "\n\nIt isn't on this computer: unless another computer has it, it's gone." else "\n\nThe copy in ${shortPath(here, 50)} stays.") +
             "\nA computer that has it puts it back there when it opens it (every vault syncs\nto every place)."
-        if (!confirm(textGUI as WindowBasedTextGUI, "Remove from $placeTitle", text)) return
+        if (!confirmDelete(textGUI as WindowBasedTextGUI, "Remove from $placeTitle", text, action = "Remove")) return
         if (!remove(v)) return
         vaults.remove(v)
         table.setVisibleRows(vaults.size.coerceIn(3, 12))

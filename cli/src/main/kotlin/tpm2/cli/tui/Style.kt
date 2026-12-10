@@ -11,6 +11,7 @@ import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
 import com.googlecode.lanterna.input.MouseAction
 import com.googlecode.lanterna.input.MouseActionType
+import com.googlecode.lanterna.gui2.table.DefaultTableCellRenderer
 import com.googlecode.lanterna.gui2.table.Table
 
 /** One color per kind of field, used the same way in the list, the details panel and every dialog. */
@@ -69,6 +70,10 @@ internal fun tuiTheme(): SimpleTheme {
                 .setActive(Colors.focused, Colors.focusedBackground)
                 .setSelected(Colors.focused, Colors.focusedBackground)
         }
+        // A path to copy: plain text, like the focus while focused.
+        addOverride(PathField::class.java, base, base)
+            .setActive(Colors.focused, Colors.focusedBackground)
+            .setSelected(Colors.focused, Colors.focusedBackground)
         // A check box's [x] is a field; its label is plain text. (Focused: active for the label, pre-light for the box.)
         addOverride(CheckBox::class.java, base, base)
             .setActive(base, base, SGR.BOLD)
@@ -93,6 +98,16 @@ internal fun tuiTheme(): SimpleTheme {
     }
 }
 
+/** The theme for a dialog showing revealed secrets: like [tuiTheme], with a red frame and title. */
+internal fun secretTheme(): SimpleTheme = tuiTheme().apply {
+    val red = TextColor.ANSI.RED_BRIGHT
+    val base = TextColor.ANSI.DEFAULT
+    addOverride(DefaultWindowDecorationRenderer::class.java, red, base)
+        .setPreLight(red, base)
+        .setActive(red, base, SGR.BOLD)
+        .setInsensitive(red, base)
+}
+
 /**
  * A check box whose "[x]" is a field (the focus color while focused) and whose label is plain text;
  * the space between them is plain too. (Lanterna's own colors the space like the box.)
@@ -112,6 +127,40 @@ internal class FieldCheckBoxRenderer : CheckBox.CheckBoxRenderer() {
         else graphics.setForegroundColor(Colors.field).setBackgroundColor(Colors.fieldBackground)
         graphics.disableModifiers(SGR.BOLD)
         graphics.putString(0, 0, if (component.isChecked) "[x]" else "[ ]")
+    }
+}
+
+/**
+ * Draws a list's cells in their own colors, the selected row too: there the color becomes the
+ * background (black text), so it still shows; cells without a color of their own get the usual
+ * selection colors. [color] gives a cell's color (`null`: the terminal's own); [bold] which
+ * columns are bold.
+ */
+internal class ColoredCellRenderer(
+    private val color: (row: Int, column: Int) -> TextColor?,
+    private val bold: (column: Int) -> Boolean = { false },
+) : DefaultTableCellRenderer<String>() {
+    override fun applyStyle(
+        table: Table<String>, cell: String?, columnIndex: Int, rowIndex: Int, isSelected: Boolean,
+        textGUIGraphics: TextGUIGraphics,
+    ) {
+        super.applyStyle(table, cell, columnIndex, rowIndex, isSelected, textGUIGraphics)
+        val c = color(rowIndex, columnIndex)?.takeIf { it != TextColor.ANSI.DEFAULT }
+        when {
+            !isSelected -> if (c != null) textGUIGraphics.setForegroundColor(c)
+            c == null -> {}
+            table.isFocused -> textGUIGraphics.setForegroundColor(if (c == TextColor.ANSI.BLACK_BRIGHT) TextColor.ANSI.WHITE_BRIGHT else TextColor.ANSI.BLACK)
+                .setBackgroundColor(c)
+            // Without the focus: the color, brighter, on the gray of an unfocused selection.
+            else -> textGUIGraphics.setForegroundColor(brighter(c))
+        }
+        if (bold(columnIndex)) textGUIGraphics.enableModifiers(SGR.BOLD)
+    }
+
+    private fun brighter(c: TextColor): TextColor = when (c) {
+        TextColor.ANSI.BLACK_BRIGHT -> Colors.inactiveSelection
+        is TextColor.ANSI -> runCatching { TextColor.ANSI.valueOf(c.name + "_BRIGHT") }.getOrDefault(c)
+        else -> c
     }
 }
 
@@ -136,7 +185,14 @@ internal class ErrorLabel : Label("") {
 }
 
 /** A function key shown in a [KeyBar]: `name` is e.g. "F2", `label` what it does. */
+/** A function key in a [KeyBar]; a [danger] one (it deletes) is drawn in red. */
 internal class Key(val type: KeyType, val label: String, val action: () -> Unit) {
+    var danger = false
+        private set
+
+    /** Marks it as one that deletes. */
+    fun danger(): Key = apply { danger = true }
+
     val name: String = "F" + (type.ordinal - KeyType.F1.ordinal + 1)
 }
 
@@ -212,7 +268,8 @@ internal class KeyBar(keys: List<Key> = emptyList(), private val hidden: () -> B
             texts.forEachIndexed { i, text ->
                 val key = keys[i]
                 val start = if (i == keys.lastIndex) (width - text.length).coerceAtLeast(x) else x
-                graphics.setForegroundColor(Colors.menu).setBackgroundColor(Colors.menuBackground)
+                if (key.danger) graphics.setForegroundColor(TextColor.ANSI.WHITE_BRIGHT).setBackgroundColor(TextColor.ANSI.RED)
+                else graphics.setForegroundColor(Colors.menu).setBackgroundColor(Colors.menuBackground)
                 graphics.putString(start, 0, text)
                 val nameAt = start + text.indexOf(key.name)
                 if (nameAt >= start) graphics.enableModifiers(SGR.BOLD).putString(nameAt, 0, key.name).disableModifiers(SGR.BOLD)
@@ -333,6 +390,13 @@ internal class FramePanel(titles: List<String?>) : Panel() {
         }
     }
 
+    /** Text at the right end of the bottom line (e.g. that a sync runs); `null`: none. */
+    var footer: String? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     fun setTitle(line: Int, title: String?) {
         while (titles.size <= line) titles += null
         titles[line] = title
@@ -384,6 +448,11 @@ internal class FramePanel(titles: List<String?>) : Panel() {
                 g.enableModifiers(SGR.BOLD).putString(1, y, title)
                 g.disableModifiers(SGR.BOLD)
             }
+        }
+        val footer = footer
+        if (!footer.isNullOrEmpty() && footer.length <= width - 4) {
+            g.setForegroundColor(Colors.selection).setBackgroundColor(Colors.selectionBackground)
+            g.putString(width - 2 - footer.length, height - 1, footer)
         }
     }
 }

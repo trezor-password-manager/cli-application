@@ -13,10 +13,27 @@ data class Settings(
      */
     val privacyMode: Boolean = true,
     val generator: GeneratorSettings = GeneratorSettings(),
+    /** The list shows when entries changed to the minute, not just the day. */
+    val showTime: Boolean = false,
+    /** Seconds after which a copied password (or other secret) is cleared from the clipboard. */
+    val clipboardSeconds: Int = 30,
+    /** The log gets the details too (what TPM2_LOG=debug does; that wins if set). */
+    val debugLog: Boolean = false,
 ) {
     fun encode(): String = json.encodeToString(serializer(), this)
 
+    /** @throws IllegalArgumentException with a message for the user */
+    fun validate() {
+        generator.validate()
+        require(clipboardSeconds in MIN_CLIPBOARD_SECONDS..MAX_CLIPBOARD_SECONDS) {
+            "The clipboard is cleared after $MIN_CLIPBOARD_SECONDS to $MAX_CLIPBOARD_SECONDS seconds."
+        }
+    }
+
     companion object {
+        const val MIN_CLIPBOARD_SECONDS = 5
+        const val MAX_CLIPBOARD_SECONDS = 600
+
         private val json = Json {
             prettyPrint = true
             encodeDefaults = true
@@ -26,7 +43,7 @@ data class Settings(
         /** @throws SettingsException if [text] isn't valid settings JSON */
         fun decode(text: String): Settings =
             try {
-                json.decodeFromString(serializer(), text).also { it.generator.validate() }
+                json.decodeFromString(serializer(), text).also { it.validate() }
             } catch (e: SerializationException) {
                 throw SettingsException("Invalid settings: ${e.message}", e)
             } catch (e: IllegalArgumentException) {

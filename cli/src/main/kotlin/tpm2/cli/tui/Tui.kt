@@ -149,7 +149,7 @@ private class TuiApp(
         Key(KeyType.F5, "Import") { import() },
         Key(KeyType.F6, "Files") { switchMode() },
         Key(KeyType.F7, "New") { add() },
-        Key(KeyType.F8, "Delete") { delete() },
+        Key(KeyType.F8, "Delete") { delete() }.danger(),
         Key(KeyType.F9, "Settings") { editSettings() },
         Key(KeyType.F10, "Quit") { quit() },
     )
@@ -159,7 +159,7 @@ private class TuiApp(
         Key(KeyType.F4, "Edit") { editFile() },
         Key(KeyType.F6, "Passwords") { switchMode() },
         Key(KeyType.F7, "Add") { addFile() },
-        Key(KeyType.F8, "Delete") { deleteFile() },
+        Key(KeyType.F8, "Delete") { deleteFile() }.danger(),
         Key(KeyType.F9, "Settings") { editSettings() },
         Key(KeyType.F10, "Quit") { quit() },
     )
@@ -168,16 +168,8 @@ private class TuiApp(
     init {
         search.setTextChangeListener { _, _ -> refresh() }
         table.setSelectAction { if (mode == Mode.PASSWORDS) reveal(copy = false) else exportFile() }
-        table.tableCellRenderer = object : DefaultTableCellRenderer<String>() {
-            override fun applyStyle(
-                table: Table<String>, cell: String?, columnIndex: Int, rowIndex: Int, isSelected: Boolean,
-                textGUIGraphics: TextGUIGraphics,
-            ) {
-                super.applyStyle(table, cell, columnIndex, rowIndex, isSelected, textGUIGraphics)
-                if (!isSelected) textGUIGraphics.setForegroundColor(columnColors()[columnIndex])
-                if (columnIndex == TITLE_COLUMN) textGUIGraphics.enableModifiers(SGR.BOLD)
-            }
-        }
+        // The selected row keeps the column colors (as its background).
+        table.tableCellRenderer = ColoredCellRenderer({ _, column -> columnColors()[column] }, { it == TITLE_COLUMN })
         table.tableHeaderRenderer = object : TableHeaderRenderer<String> {
             override fun getPreferredSize(table: Table<String>, label: String, columnIndex: Int) = TerminalSize(label.length, 1)
 
@@ -224,7 +216,7 @@ private class TuiApp(
             addComponent(count)
         }
         // One frame around search, list and details; neighbouring sections share a single line.
-        frame = FramePanel(listOf(frameTitle(), null, "Entry"))
+        frame = FramePanel(listOf(frameTitle(), modeTitle(), "Entry"))
             .section(searchRow)
             .section(table, grow = true)
             .section(detailsHolder)
@@ -248,6 +240,8 @@ private class TuiApp(
         gui.addWindow(window)
         workspace.error?.let { showError(gui, Exception("$it\n\nUsing the default settings; changes aren't saved until the file is fixed.")) }
         settings = workspace.settings
+        applySettings()
+        clipboard.onCleared = { message("Clipboard cleared") }
         table.takeFocus()
         // A vault named on the command line opens right away; otherwise the vault dialog asks.
         if (selector != null) openFolder(folder, selector) else chooseVault(startup = true)
@@ -280,10 +274,14 @@ private class TuiApp(
             browse = { g, place -> browse(g, place) },
         )
         val paths = SettingsPaths(workspace.configPath, tpm2.cli.AppLog.file, folder.path)
-        val result = SettingsDialog(settings, vault?.label, vault?.devices.orEmpty(), setup, paths, tab, canChangeVault = true).showDialog(gui) ?: return
+        val result = SettingsDialog(
+            settings, vault?.label, vault?.devices.orEmpty(), setup, paths, tab, canChangeVault = true,
+            trezors = { device.connectedTrezors() },
+        ).showDialog(gui) ?: return
         if (attempt { workspace.saveSettings(result.settings) } == null) return
         if (result.settings != settings) appLog.info { "settings saved: privacy mode ${if (result.settings.privacyMode) "on" else "off"}, generator ${result.settings.generator}" }
         settings = result.settings
+        applySettings()
         if (vault != null && result.vaultLabel != null && result.vaultLabel != vault.label) {
             attempt { vault.rename(result.vaultLabel) } ?: return
             updateTitle()
@@ -343,7 +341,7 @@ private class TuiApp(
         val places = workspace.config.sync
         if (places.isEmpty()) {
             if (confirm(gui, "No sync places", "Vaults are got from a sync place (Google Drive, a folder),\nand none is set up yet.\n\nSet one up now (Settings → Sync)?")) {
-                editSettings(tab = 2)
+                editSettings(tab = SettingsDialog.SYNC)
             }
             return false
         }
@@ -603,16 +601,19 @@ private class TuiApp(
         keyBar.keys = if (mode == Mode.PASSWORDS) passwordKeys else fileKeys
         detailsHolder.removeAllComponents()
         detailsHolder.addComponent(if (mode == Mode.PASSWORDS) entryDetails else fileDetails, FILL)
-        frame.setTitle(0, frameTitle())
+        frame.setTitle(1, modeTitle())
         frame.setTitle(2, if (mode == Mode.PASSWORDS) "Entry" else "File")
         search.text = ""
         refresh()
         table.takeFocus()
     }
 
-    /** The vault, its Trezor and how syncing goes, in the frame's top line. */
+    /** What the list shows, on the line under the search. */
+    private fun modeTitle() = if (mode == Mode.PASSWORDS) "Passwords" else "Files"
+
+    /** The app, the vault, its Trezor and how syncing goes, in the frame's top line. */
     private fun frameTitle() = listOfNotNull(
-        "tpm2 — ${if (mode == Mode.PASSWORDS) "passwords" else "files"}",
+        "Trezor Password Manager",
         vault?.label?.ifEmpty { "Unnamed ${vault?.id?.take(8)}" },
         trezorText.ifEmpty { null },
         syncText.ifEmpty { null },
@@ -665,7 +666,7 @@ private class TuiApp(
             model = TableModel(*PASSWORD_COLUMNS.mapIndexed { i, name -> fit(name, widths[i]) }.toTypedArray())
             for (e in shown) {
                 model.addRow(
-                    listOf(formatDate(e.modified), e.title, e.versions.toString().padStart(VERSIONS_WIDTH), e.username, e.url, e.publicNote)
+                    listOf(listDate(e.modified), e.title, e.versions.toString().padStart(VERSIONS_WIDTH), e.username, e.url, e.publicNote)
                         .mapIndexed { i, cell -> fit(cell, widths[i]) },
                 )
             }
@@ -681,7 +682,7 @@ private class TuiApp(
             val widths = fileWidths(width)
             model = TableModel(*FILE_COLUMNS.mapIndexed { i, name -> fit(name, widths[i]) }.toTypedArray())
             for (f in shownFiles) {
-                model.addRow(listOf(formatDate(f.added), f.name, formatSize(f.size), f.publicNote).mapIndexed { i, cell -> fit(cell, widths[i]) })
+                model.addRow(listOf(listDate(f.added), f.name, formatSize(f.size), f.publicNote).mapIndexed { i, cell -> fit(cell, widths[i]) })
             }
             previousRow = shownFiles.indexOfFirst { it.id == previous }
         }
@@ -725,18 +726,30 @@ private class TuiApp(
      * Splits the width between the columns (the frame takes 2, the gaps 1 each, the scroll bar 1);
      * cells are cut with "…". (Columns that don't fit are dropped whole: with a scroll bar, the last.)
      */
+    /** The settings that take effect outside the dialogs: the list's dates, the clipboard, the log. */
+    private fun applySettings() {
+        clipboard.clearAfterSeconds = settings.clipboardSeconds.toLong()
+        tpm2.cli.AppLog.debug(settings.debugLog)
+        refresh()
+    }
+
+    /** When an entry or file changed, as the list shows it: the day, or (Settings) to the minute. */
+    private fun listDate(millis: Long) = if (settings.showTime) formatTime(millis) else formatDate(millis)
+
+    private fun dateWidth() = if (settings.showTime) DATE_TIME_WIDTH else DATE_WIDTH
+
     private fun passwordWidths(width: Int): List<Int> {
-        val available = (width - 3 - (PASSWORD_COLUMNS.size - 1) - DATE_WIDTH - VERSIONS_WIDTH).coerceAtLeast(40)
+        val available = (width - 3 - (PASSWORD_COLUMNS.size - 1) - dateWidth() - VERSIONS_WIDTH).coerceAtLeast(40)
         val title = available * 24 / 100
         val user = available * 22 / 100
         val url = available * 26 / 100
-        return listOf(DATE_WIDTH, title, VERSIONS_WIDTH, user, url, available - title - user - url)
+        return listOf(dateWidth(), title, VERSIONS_WIDTH, user, url, available - title - user - url)
     }
 
     private fun fileWidths(width: Int): List<Int> {
-        val available = (width - 3 - (FILE_COLUMNS.size - 1) - DATE_WIDTH - SIZE_WIDTH).coerceAtLeast(40)
+        val available = (width - 3 - (FILE_COLUMNS.size - 1) - dateWidth() - SIZE_WIDTH).coerceAtLeast(40)
         val name = available * 55 / 100
-        return listOf(DATE_WIDTH, name, SIZE_WIDTH, available - name)
+        return listOf(dateWidth(), name, SIZE_WIDTH, available - name)
     }
 
     private fun fit(text: String, width: Int): String {
@@ -834,7 +847,7 @@ private class TuiApp(
         val vault = vault ?: return
         val entry = selected() ?: return
         val who = if (entry.username.isEmpty()) "" else " (${entry.username})"
-        if (!confirm(gui, "Delete", "Delete “${entry.title}”$who?\nThis cannot be undone.")) return
+        if (!confirmDelete(gui, "Delete", "Delete “${entry.title}”$who?\nThis cannot be undone.")) return
         attempt { vault.remove(entry.id) }
         refresh()
     }
@@ -880,7 +893,7 @@ private class TuiApp(
     private fun deleteFile() {
         val vault = vault ?: return
         val file = selectedFile() ?: return
-        if (!confirm(gui, "Delete", "Delete the encrypted “${file.name}”?\nThis cannot be undone.")) return
+        if (!confirmDelete(gui, "Delete", "Delete the encrypted “${file.name}”?\nThis cannot be undone.")) return
         attempt { vault.deleteFile(vaultFolder!!, file.id) }
         refresh()
     }
@@ -907,7 +920,10 @@ private class TuiApp(
         syncText = "⇅ …"
         updateTitle()
         lateinit var service: SyncService
-        service = SyncService(target, { workspace.syncTargets(opened.id) }) { results ->
+        service = SyncService(
+            target, { workspace.syncTargets(opened.id) },
+            onStart = { gui.guiThread.invokeLater { if (service === sync) frame.footer = SYNCING } },
+        ) { results ->
             gui.guiThread.invokeLater { synced(service, results) }
         }
         sync = service
@@ -919,6 +935,7 @@ private class TuiApp(
         val service = sync ?: return
         sync = null
         vault?.onCommit = null
+        frame.footer = null
         syncText = ""
         updateTitle()
         service.close() // pushes a change still waiting
@@ -927,6 +944,7 @@ private class TuiApp(
     /** After a sync (on the GUI thread): shows what came in, squashes now and then, and the status. */
     private fun synced(service: SyncService, results: List<TargetResult>) {
         if (service !== sync) return // the vault was locked meanwhile
+        frame.footer = null
         val vault = vault ?: return
         val folder = vaultFolder ?: return
         val changed = runCatching { vault.refresh() }.getOrDefault(false)
@@ -971,6 +989,8 @@ private class TuiApp(
         val FILE_COLUMNS = arrayOf("Added", "Name", "Size", "Note")
         const val TITLE_COLUMN = 1
         const val DATE_WIDTH = 10 // yyyy-MM-dd
+        const val DATE_TIME_WIDTH = 16 // yyyy-MM-dd HH:mm
+        const val SYNCING = " ⇅ Syncing… "
         /** The number of versions, right-aligned under "Ver". */
         const val VERSIONS_WIDTH = 3
         const val SIZE_WIDTH = 9

@@ -266,7 +266,8 @@ notes, keys, PINs, passphrases, sign-in tokens):
 - reveals and copies of a password, files decrypted, imports, settings saved, errors shown.
 
 Entries and files are named by the start of their ID. Titles, file names and paths, encrypted in the
-vault, are only written at the debug level: `TPM2_LOG=debug tpm2` (also `trace`, `warn`, `error`).
+vault, are only written at the debug level: Settings › This computer › *Debug detail in the log*, or
+`TPM2_LOG=debug tpm2` (also `trace`, `warn`, `error`; it overrides the setting).
 
 ```
 2026-12-06 14:02:11.481 INFO  [tpm2-sync] tpm2.sync - sync 3f9a1c22 ⇄ gdrive: downloaded changes/0194f2a1c3b0-8e1f….tpm2c
@@ -401,9 +402,9 @@ yet, F7 in the dialog creates one.
 
 ```
 F1 Help F2 Reveal F3 Copy password F4 Edit F5 Import F6 Files F7 New F8 Delete F9 Settings  F10 Quit
-┌tpm2 — passwords · Personal · Trezor “Black belt” · ⇅ 14:02───────────────────┐
+┌Trezor Password Manager · Personal · Trezor “Black belt” · ⇅ 14:02───────────┐
 │Search: github                                                        2 of 3 │
-├──────────────────────────────────────────────────────────────────────────────┤
+├Passwords─────────────────────────────────────────────────────────────────────┤
 │Modified   Title       Ver Username   URL                       Note          │
 │2026-12-01 GitHub        2 pavel      https://github.com/login  work account  │
 │2026-11-28 My Bank       1 p123       https://bank.example      savings and … │
@@ -411,12 +412,17 @@ F1 Help F2 Reveal F3 Copy password F4 Edit F5 Import F6 Files F7 New F8 Delete F
 │Title     GitHub                              Modified  2026-12-01 21:35      │
 │Username  pavel                               Versions  2 (F2 shows them)     │
 │URL       https://github.com/login                                            │
-└──────────────────────────────────────────────────────────────────────────────┘
+└──────────────────────────────────────────────────────────────── ⇅ Syncing… ──┘
 ```
+
+The top line names the vault, its Trezor and the last sync (`⇅ 14:02`); while a sync runs, the bottom
+line says so.
 
 `Ver` is the number of versions (1 + the changes). Colors mean one thing each: blue fields take
 input, light blue (cyan) is the focus: the focused field and the selected row of the focused list
-(gray without the focus); the function keys are on white.
+(gray without the focus); the selected row keeps its colors, as their background (a yellow
+username, a green vault name). The function keys are on white. Red warns: a dialog showing revealed
+secrets has a red frame, and deleting asks in red (F2 or y deletes; Enter doesn't).
 
 The **mouse** works too: click a key in the bar at the top, a row to select it (double-click to
 reveal), fields and buttons in dialogs; the wheel
@@ -425,8 +431,8 @@ scrolls lists. While tpm2 has the mouse, most terminals select text with **Shift
 In text fields, **Shift+arrows** (and Shift+Home/End) select, **Ctrl+A** selects everything,
 **Ctrl+C** copies, **Ctrl+X** cuts and **Ctrl+V** pastes; typing replaces the selection. With
 the mouse, drag to select and double-click to select a word. A hidden
-password can't be copied; a shown password or secret note is cleared from the clipboard after
-30 s, like F3's copy.
+password can't be copied; a shown password or secret note is cleared from the clipboard after a
+while, like F3's copy (30 s; Settings › This computer).
 
 | Key | Action |
 |---|---|
@@ -436,8 +442,8 @@ password can't be copied; a shown password or secret note is cleared from the cl
 | F5 | import from Bitwarden (see [Importing](#importing)) |
 | F6 | switch to encrypted files (and back) |
 | `/` or just start typing | search (same syntax as `list`, below); Esc clears it |
-| F9 | settings, in tabs (Alt+1…3, ←/→ on the tabs, or a click): General (the vault's name, privacy mode), Generator, Sync (where vaults are synced) |
-| Alt+V | the vault dialog: another vault, folder or Trezor (also Settings › *Change vault…*) |
+| F9 | settings, in tabs (Alt+1…4, ←/→ on the tabs, or a click): General (the vault), This computer (privacy mode, the list's time, the clipboard, the log), Generator, Sync (where vaults are synced) |
+| Alt+V | the vault dialog: another vault, folder or Trezor (also Settings › F6) |
 | F1 | help |
 | F10, Ctrl+Q | quit |
 
@@ -494,16 +500,23 @@ password, so seeing a code asks the Trezor. Bitwarden imports bring their TOTP k
 a second factor elsewhere too if you want the password and the code not to depend on the same
 device.
 
-**Settings** (F9):
-- *Vault*: the open vault's name, and the Trezors known to open it.
-- *Privacy mode* (on by default): passwords are masked, typed twice in the entry form while hidden (once after a reveal shows them) and shown
-  only after pressing Show. Turn it off to type a password once in plain sight and see it as soon as
-  it's revealed.
-- *Password generator*: length and which characters to use (lowercase, uppercase, digits, symbols,
-  avoiding look-alikes such as `l`, `1`, `O`, `0`). F3 (Generate) in the entry form fills in a
-  new password following these rules.
+**Settings** (F9; F1 there explains each tab):
+- *General*: the open vault's name, its folder, and the Trezors known to open it, each *armed*
+  (connected and unlocked), *locked* or *missing*; F6 changes the vault.
+- *This computer*:
+  - *Privacy mode* (on by default): passwords are masked, typed twice in the entry form while
+    hidden (once after a reveal shows them) and shown only after pressing Show. Turn it off to type
+    a password once in plain sight and see it as soon as it's revealed.
+  - *Show the time in the list*: the Modified column to the minute.
+  - *Clear copied passwords after* 30 s (5–600); a note on the bottom line says when it's done.
+  - *Debug detail in the log*: more detail, to find a problem (never secrets).
+  - where the settings file and the log are.
+- *Generator*: length and which characters to use (lowercase, uppercase, digits, symbols, avoiding
+  look-alikes such as `l`, `1`, `O`, `0`). F3 (Generate) in the entry form fills in a new password
+  following these rules.
+- *Sync*: where vaults are synced (see Sync above).
 
-Copied passwords are removed from the clipboard after 30 seconds and when you quit (if the clipboard
+Copied passwords are removed from the clipboard after 30 seconds (or as set) and when you quit (if the clipboard
 still holds them). Clipboard managers may keep their own copy. The clipboard needs a graphical
 session; over SSH, use reveal instead. If the Trezor is unplugged, the next action reconnects to it.
 

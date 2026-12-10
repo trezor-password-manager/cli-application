@@ -24,6 +24,8 @@ class SyncService(
     private val targets: () -> List<SyncTarget>,
     private val interval: Duration = Duration.ofSeconds(60),
     private val newProvider: (SyncTarget) -> SyncProvider = { SyncTargets.provider(it) },
+    /** Called on the sync thread when a sync starts. */
+    private val onStart: () -> Unit = {},
     private val onResult: (List<TargetResult>) -> Unit,
 ) : AutoCloseable {
     val lock = ReentrantLock()
@@ -48,6 +50,7 @@ class SyncService(
     private fun runOnce() {
         val current = targets()
         if (current.isEmpty()) return
+        runCatching(onStart)
         val results = lock.withLockCatching {
             syncVault(folder, current) { target -> providers.getOrPut(target.id + target.hashCode()) { newProvider(target) } }
         }

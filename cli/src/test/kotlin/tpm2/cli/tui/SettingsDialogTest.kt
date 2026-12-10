@@ -11,6 +11,7 @@ import com.googlecode.lanterna.terminal.virtual.DefaultVirtualTerminal
 import com.sun.net.httpserver.HttpServer
 import tpm2.sync.GoogleAuth
 import tpm2.sync.GoogleEndpoints
+import tpm2.vault.DeviceHint
 import tpm2.vault.Settings
 import tpm2.vault.SyncTarget
 import java.net.InetSocketAddress
@@ -42,6 +43,8 @@ class SettingsDialogTest {
     }
     private val endpoints = GoogleEndpoints(auth = "http://127.0.0.1:1/auth", token = "http://127.0.0.1:${google.address.port}/token")
     private val forgotten = mutableListOf<String>()
+    private var devices = emptyList<DeviceHint>()
+    private var trezors = emptyList<ConnectedTrezor>()
     private val adopted = mutableListOf<String>()
     @Volatile private var hint: String? = null
 
@@ -81,7 +84,10 @@ class SettingsDialogTest {
             val gui = com.googlecode.lanterna.gui2.MultiWindowTextGUI(screen)
             gui.theme = tuiTheme()
             EditField.clipboard = null
-            result = SettingsDialog(Settings(), "Personal", emptyList(), sync, SettingsPaths(dir.resolve("config.json"), dir.resolve("logs/tpm2.log"), dir.resolve("vaults")), canChangeVault = true).showDialog(gui)
+            result = SettingsDialog(
+                Settings(), "Personal", devices, sync, SettingsPaths(dir.resolve("config.json"), dir.resolve("logs/tpm2.log"), dir.resolve("vaults")),
+                canChangeVault = true, trezors = { trezors },
+            ).showDialog(gui)
         }
         return terminal to { ui.join(10_000); screen.stopScreen(); result }
     }
@@ -89,15 +95,34 @@ class SettingsDialogTest {
     @Test
     fun tabsSwitchWithAltNumbersAndClicks() {
         val (terminal, result) = show(setup())
-        val general = waitFor(terminal) { "Privacy mode" in it }
-        assertTrue("General" in general && "Generator" in general && "Sync" in general, general)
-        assertTrue(general.lines().any { "Open" in it && "Change vault…" in it }, general)
-        // What each setting applies to, and where things are kept.
-        assertTrue("(kept in the vault: the same on every computer)" in general && "(this computer)" in general, general)
-        assertTrue(general.lines().any { "Log" in it && "logs/tpm2.log" in it }, general)
-        assertTrue(general.lines().any { "Settings" in it && "config.json" in it }, general)
-        assertTrue("Lowercase" !in general, "one tab at a time")
+        val general = waitFor(terminal) { "F6 Change vault" in it }
+        assertTrue("General" in general && "This computer" in general && "Generator" in general && "Sync" in general, general)
+        assertTrue("Folder" in general && "/vaults" in general && "Privacy mode" !in general, general)
+        assertTrue("(the same on every computer)" !in general, general)
+        // The folder is plain text, not a field.
+        val folderRow = general.lines().indexOfFirst { "Folder" in it }
+        val folderAt = com.googlecode.lanterna.TerminalPosition(general.lines()[folderRow].indexOf("/"), folderRow)
+        assertEquals(com.googlecode.lanterna.TextColor.ANSI.DEFAULT, terminal.getBufferCharacter(folderAt).backgroundColor)
+        terminal.addInput(KeyStroke(KeyType.F1))
+        assertTrue("Armed" in waitFor(terminal) { "Help: General" in it })
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Help: General" !in it }
+        // This computer: names on the left, the boxes and the seconds field lined up on the right.
         terminal.addInput(KeyStroke('2', false, true))
+        val computer = waitFor(terminal) { "Privacy mode" in it }
+        val lines = computer.lines()
+        val column = lines.first { "Clear copied passwords after" in it }.indexOf("30")
+        for (name in listOf("Privacy mode", "Show the time in the list", "Debug detail in the log")) {
+            assertEquals(column, lines.first { name in it }.indexOf("["), computer)
+        }
+        assertTrue(lines.any { "Log" in it && "logs/tpm2.log" in it }, computer)
+        assertTrue(lines.any { "Settings" in it && "config.json" in it }, computer)
+        terminal.addInput(KeyStroke(KeyType.F1))
+        val help = waitFor(terminal) { "Help: This computer" in it }
+        assertTrue("typed twice" in help && "to the minute" in help, help)
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Help: This computer" !in it }
+        terminal.addInput(KeyStroke('3', false, true))
         waitFor(terminal) { "Lowercase" in it && "Privacy mode" !in it }
         // A click on "Sync".
         val screen = waitFor(terminal) { true }
@@ -105,8 +130,49 @@ class SettingsDialogTest {
         terminal.addInput(MouseAction(MouseActionType.CLICK_DOWN, 1, TerminalPosition(screen.lines()[row].indexOf("Sync"), row)))
         terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 0, TerminalPosition(screen.lines()[row].indexOf("Sync"), row)))
         val sync = waitFor(terminal) { "Where vaults are synced" in it }
-        assertTrue("F5 Add Google Drive" in sync.replace(Regex(" +"), " "), sync)
+        assertTrue("F5 Google" in sync.replace(Regex(" +"), " "), sync)
         terminal.addInput(KeyStroke(KeyType.Escape)) // nothing changed: closes
+        assertNull(result())
+    }
+
+    @Test
+    fun savesTheTimeTheClipboardAndTheLogSettings() {
+        val (terminal, result) = show(setup())
+        terminal.addInput(KeyStroke('2', false, true))
+        val general = waitFor(terminal) { "Clear copied passwords after" in it }
+        // The seconds field: out of range is refused, on its tab.
+        val lines = general.lines()
+        val row = lines.indexOfFirst { "Clear copied passwords after" in it }
+        val at = TerminalPosition(lines[row].indexOf("30"), row)
+        terminal.addInput(MouseAction(MouseActionType.CLICK_DOWN, 1, at))
+        terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 0, at))
+        terminal.addInput(KeyStroke('a', true, false))
+        terminal.addInput(KeyStroke('2', false, false))
+        terminal.addInput(KeyStroke(KeyType.F2))
+        waitFor(terminal) { "5 to 600 seconds" in it }
+        terminal.addInput(KeyStroke('a', true, false))
+        "45".forEach { terminal.addInput(KeyStroke(it, false, false)) }
+        terminal.addInput(KeyStroke(KeyType.ReverseTab)) // show the time
+        terminal.addInput(KeyStroke(' ', false, false))
+        repeat(2) { terminal.addInput(KeyStroke(KeyType.Tab)) } // debug detail
+        terminal.addInput(KeyStroke(' ', false, false))
+        waitFor(terminal) { s -> s.lines().any { "Show the time" in it && "[x]" in it } && s.lines().any { "Debug detail" in it && "[x]" in it } }
+        terminal.addInput(KeyStroke(KeyType.F2))
+        val saved = assertNotNull(result()).settings
+        assertEquals(Settings(showTime = true, clipboardSeconds = 45, debugLog = true), saved)
+    }
+
+    @Test
+    fun theVaultsTrezorsShowWhetherTheyAreHere() {
+        devices = listOf(DeviceHint("a", "Black belt"), DeviceHint("b", "Spare"), DeviceHint("c", "Old"))
+        trezors = listOf(ConnectedTrezor(DeviceHint("a", "Black belt"), unlocked = true), ConnectedTrezor(DeviceHint("b", "Spare"), unlocked = false))
+        val (terminal, result) = show(setup())
+        val general = waitFor(terminal) { "Black belt" in it }
+        val line = { name: String -> general.lines().first { name in it }.replace(Regex(" +"), " ") }
+        assertTrue("Trezor “Black belt” armed" in line("Black belt"), general)
+        assertTrue("Trezor “Spare” locked" in line("Spare"), general)
+        assertTrue("Trezor “Old” missing" in line("Old"), general)
+        terminal.addInput(KeyStroke(KeyType.Escape))
         assertNull(result())
     }
 
@@ -114,13 +180,16 @@ class SettingsDialogTest {
     fun listsOnlyThePlacesAndAddsGoogleAccountsAndFolders() {
         val existing = SyncTarget("gdrive", SyncTarget.GOOGLE_DRIVE, "Google Drive (b@example.com)", account = "b@example.com", vaults = listOf("v2"))
         val (terminal, result) = show(setup(targets = listOf(existing)))
-        waitFor(terminal) { "Privacy mode" in it }
-        terminal.addInput(KeyStroke('3', false, true))
+        waitFor(terminal) { "F6 Change vault" in it }
+        terminal.addInput(KeyStroke('4', false, true))
         val tab = waitFor(terminal) { "b@example.com" in it }
         // Places only: no per-vault checkbox, no vault counts, no talk of sharing.
         assertTrue("[x]" !in tab && "[ ]" !in tab && "vault" !in tab.lines().first { "b@example.com" in it }, tab)
         assertTrue("shared" !in tab && "family" !in tab, tab)
-        assertTrue("Every vault is synced to every place" in tab, tab)
+        terminal.addInput(KeyStroke(KeyType.F1))
+        assertTrue("every vault goes to every place" in waitFor(terminal) { "Help: Sync" in it })
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Help: Sync" !in it }
         terminal.addInput(KeyStroke(KeyType.F5))
         waitFor(terminal) { "a@example.com" in it }
         terminal.addInput(KeyStroke(KeyType.F6))
@@ -147,8 +216,8 @@ class SettingsDialogTest {
             browse = { _, t -> browsed += t.id; chosen },
         )
         val (terminal, result) = show(sync)
-        waitFor(terminal) { "Privacy mode" in it }
-        terminal.addInput(KeyStroke('3', false, true))
+        waitFor(terminal) { "F6 Change vault" in it }
+        terminal.addInput(KeyStroke('4', false, true))
         val first = waitFor(terminal) { "b@example.com" in it }.replace(Regex(" +"), " ")
         // Not signed in: no Browse; Sign in instead.
         assertTrue("F3 Browse" !in first && "F7 Sign in" in first, first)
@@ -166,8 +235,8 @@ class SettingsDialogTest {
         // The place is b@example.com's; the browser signs in as a@example.com.
         val place = SyncTarget("gdrive", SyncTarget.GOOGLE_DRIVE, "Google Drive (b@example.com)", account = "b@example.com", vaults = listOf("v1"))
         val (terminal, result) = show(setup(targets = listOf(place)))
-        waitFor(terminal) { "Privacy mode" in it }
-        terminal.addInput(KeyStroke('3', false, true))
+        waitFor(terminal) { "F6 Change vault" in it }
+        terminal.addInput(KeyStroke('4', false, true))
         waitFor(terminal) { "b@example.com" in it }
         terminal.addInput(KeyStroke(KeyType.F7))
         val screen = waitFor(terminal) { "nothing changed" in it }
@@ -183,8 +252,8 @@ class SettingsDialogTest {
     fun signingInAgainAsTheSameAccountReplacesTheSignIn() {
         val place = SyncTarget("gdrive", SyncTarget.GOOGLE_DRIVE, "Google Drive (a@example.com)", account = "a@example.com", vaults = listOf("v1"))
         val (terminal, result) = show(setup(targets = listOf(place)))
-        waitFor(terminal) { "Privacy mode" in it }
-        terminal.addInput(KeyStroke('3', false, true))
+        waitFor(terminal) { "F6 Change vault" in it }
+        terminal.addInput(KeyStroke('4', false, true))
         waitFor(terminal) { "a@example.com" in it }
         terminal.addInput(KeyStroke(KeyType.F7))
         val deadline = System.currentTimeMillis() + 5000
@@ -198,8 +267,8 @@ class SettingsDialogTest {
     @Test
     fun cancellingAfterSigningInAsksAndSignsOut() {
         val (terminal, result) = show(setup())
-        waitFor(terminal) { "Privacy mode" in it }
-        terminal.addInput(KeyStroke('3', false, true))
+        waitFor(terminal) { "F6 Change vault" in it }
+        terminal.addInput(KeyStroke('4', false, true))
         waitFor(terminal) { "Where vaults are synced" in it }
         terminal.addInput(KeyStroke(KeyType.F5))
         waitFor(terminal) { "a@example.com" in it }

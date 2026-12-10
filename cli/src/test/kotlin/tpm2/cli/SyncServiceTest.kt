@@ -50,4 +50,19 @@ class SyncServiceTest {
         assertTrue(Vault.HEADER in remote)
         vault.close()
     }
+
+    @Test
+    fun aSyncSaysWhenItStartsAndWhenItsDone() {
+        val folder = AppFolder(dir.resolve("data"))
+        val vault = folder.createVault(device, "V")
+        val cloud = SyncTarget("cloud", SyncTarget.FOLDER, path = dir.resolve("cloud").toString())
+        val events = LinkedBlockingQueue<String>()
+        SyncService(folder.vault(vault.id), { listOf(cloud) }, Duration.ofHours(1), onStart = { events.put("started") }) {
+            events.put("done")
+        }.start().use {
+            assertEquals("started", events.poll(10, TimeUnit.SECONDS))
+            assertEquals("done", events.poll(10, TimeUnit.SECONDS))
+        }
+        vault.close()
+    }
 }

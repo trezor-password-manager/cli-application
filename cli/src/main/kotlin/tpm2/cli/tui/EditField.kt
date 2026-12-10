@@ -235,3 +235,13 @@ internal open class EditField(
         )
     }
 }
+
+/**
+ * A path to read and copy, not to edit: plain text (no field background) until focused; it can
+ * still be selected (drag, or Ctrl+A) and copied (Ctrl+C).
+ */
+internal class PathField(path: java.nio.file.Path) : EditField(TerminalSize(30, 1), path.toString()) {
+    init {
+        isReadOnly = true
+    }
+}

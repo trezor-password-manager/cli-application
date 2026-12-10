@@ -1,38 +1,34 @@
-please add number of password versions to main table
-for menus use same background for F1 and the text, dont stretch the menu item, put f10 all the way to the right so there is a gap
-use different (unique) color for editable fields (also checkbox in settings) and another for focused field, and another for menus
-cancel on edit with changes should ask for confirmation, also in settings, rename F9 setup to settings
-reveal should have f10 close, esc should work too, when canceled skip canceled dialog, also in initial open
-when importing large file, it should be possible to cancel
-add new line in edit file dialog after name
-rename f3 copy to "copy password"
-use light blue color of focused field, the one from list and dropdown
-when focus lost in main table, white bars are left between columns which looks little ugly
-blue background in settings is one char longer after [X]_
-f3 incorrectly says revealing password change to will copy...
-
-
-
-
-
-when closing dialog with unsaved edits, we should show confirmation (i think we already do jus not sure if everywhere
-
-when showing dialog with revealed secrets, we should use red border
-
-when deleting password, use red text in dialog and F2 menu
-
-add show time checkbox in setting, when on, we show time in main table
-
-add clear clipboard timeout to settings
-
-change tpm2 header to Trezor Password Manager and move - passwords | files below search
-
-
-
-
-
+add right click action to textfields with copy, paste, clear
 
 change F6 to submenus, Record {Passwords| Files| Seeds | Cards}
+
+
+
+
+1.when closing dialog with unsaved edits, we should show confirmation (i think we already do jus not sure if everywhere)
+
+2.when showing dialog with revealed secrets, we should use red border
+
+3.when deleting password, use red text in dialog and F2 menu
+
+4.add show time checkbox in setting, when on, we show time in main table
+
+5.add clear clipboard timeout to settings, show disappearing notification
+
+6.show footer indicator, when there is sync in progress
+
+7.change tpm2 header to Trezor Password Manager and move - "passwords" | "files" below search
+
+8.in settings general, add f1 help, move and review help texts, simplify
+  move line "files Vaults" to selected vault to the top
+
+9. General tab, add debug log checkbox (unless it breaks logic)
+
+
+
+
+
+
 
 
 

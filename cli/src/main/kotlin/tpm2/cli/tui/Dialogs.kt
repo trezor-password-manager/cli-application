@@ -50,6 +50,15 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
     /** Whether cancelling asks before discarding what was changed in the fields. */
     protected open val confirmDiscard = false
 
+    /** Whether revealed secrets are shown: the frame is red then. */
+    protected var showsSecrets = false
+        set(value) {
+            field = value
+            textGUI?.let { gui -> theme = themeFor(gui); invalidate() }
+        }
+
+    private fun themeFor(gui: WindowBasedTextGUI) = if (showsSecrets) SECRET_THEME else gui.theme
+
     /** The fields' values when the dialog opened (or when [rebase] set them). */
     private val baseline = mutableMapOf<Component, Any?>()
 
@@ -155,7 +164,7 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
 
     override fun showDialog(textGUI: WindowBasedTextGUI): T? {
         result = null
-        theme = textGUI.theme // needed to measure the content before the window is shown
+        theme = themeFor(textGUI) // needed to measure the content before the window is shown
         fit(textGUI.screen.terminalSize)
         baseline.clear()
         allFields().forEach { baseline[it] = valueOf(it) }
@@ -166,6 +175,7 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
     private companion object {
         const val MIN_WIDTH = 56
         const val MAX_WIDTH = 120
+        val SECRET_THEME by lazy { secretTheme() }
     }
 }
 
@@ -428,6 +438,7 @@ internal class EntryDialog(
                     val secret = reveal()?.latest?.secret
                     if (secret != null) {
                         revealed = secret
+                        showsSecrets = true
                         passwordOpen = true
                         noteOpen = true
                         totpOpen = true
@@ -499,6 +510,7 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
     private val totpCode = TotpCode { versions[index].secret.totp }
 
     init {
+        showsSecrets = true
         val form = Form().apply {
             row("Version", null, header)
             if (versions.size > 1) note(changes)
@@ -699,10 +711,12 @@ internal class SettingsDialog(
     devices: List<DeviceHint>,
     private val sync: SyncSetup = SyncSetup(null, emptyList()),
     private val paths: SettingsPaths? = null,
-    /** The tab to start on: 0 General, 1 Generator, 2 Sync. */
-    private val initialTab: Int = 0,
+    /** The tab to start on: [GENERAL], [COMPUTER], [GENERATOR] or [SYNC]. */
+    private val initialTab: Int = GENERAL,
     /** Whether to offer Change vault… (which saves, then opens the vault dialog). */
     private val canChangeVault: Boolean = false,
+    /** The connected Trezors, to tell which of the vault's are here (asked only with a vault open). */
+    trezors: () -> List<ConnectedTrezor> = { emptyList() },
 ) : ResultDialog<SettingsResult>("Settings") {
     private var changeVault = false
     private var openVault: VaultChoice.Open? = null
@@ -730,6 +744,9 @@ internal class SettingsDialog(
     private val tabs: TabBar
     private val error = ErrorLabel()
     private val saveKey: Key
+    private val helpKey: Key
+    /** F6 on General: another vault, folder or Trezor (also Alt+V); saves the settings first. */
+    private val changeVaultKey: Key
     private val browseKey: Key
     private val addGoogleKey: Key
     private val addFolderKey: Key
@@ -739,7 +756,12 @@ internal class SettingsDialog(
     init {
         val label = vaultLabel?.let { field(it) }
         val g = current.generator
-        val privacy = CheckBox("Privacy mode").setChecked(current.privacyMode)
+        // The check boxes on the right, lined up with the seconds field.
+        val privacy = CheckBox("").setChecked(current.privacyMode)
+        val showTime = CheckBox("").setChecked(current.showTime)
+        val clipboardSeconds = EditField(TerminalSize(4, 1), current.clipboardSeconds.toString())
+            .setValidationPattern(Regex("[0-9]{0,3}").toPattern())
+        val debugLog = CheckBox("").setChecked(current.debugLog)
         val length = EditField(TerminalSize(5, 1), g.length.toString()).setValidationPattern(Regex("[0-9]{0,3}").toPattern())
         val lowercase = CheckBox("Lowercase letters  a-z").setChecked(g.lowercase)
         val uppercase = CheckBox("Uppercase letters  A-Z").setChecked(g.uppercase)
@@ -748,35 +770,37 @@ internal class SettingsDialog(
         val avoidAmbiguous = CheckBox("Avoid look-alikes  ${GeneratorSettings.AMBIGUOUS.toList().joinToString(" ")}")
             .setChecked(g.avoidAmbiguous)
 
+        // F1 explains; the pages themselves only name things.
         val general = Panel(LinearLayout(Direction.VERTICAL)).apply {
             if (label != null) {
-                addComponent(scopeHeading("Vault", "kept in the vault: the same on every computer"))
+                addComponent(heading("Vault"))
                 addComponent(Form().apply {
-                    if (canChangeVault) {
-                        // Another vault, folder or Trezor (also Alt+V); saves the settings first.
-                        row("Open", null, Panel(LinearLayout(Direction.HORIZONTAL)).apply {
-                            addComponent(Button("Change vault…") { changeVault = true; saveKey.action() })
-                            addComponent(hint(" another vault, folder or Trezor (Alt+V)"))
-                        })
-                    }
                     row("Name", Colors.title, label)
-                    note(hint("Shown in the vault list; not secret."))
-                    row("Trezors", null, Label(devices.joinToString("\n") { Vault.describe(it) }.ifEmpty { "-" }))
-                    note(hint("Every Trezor with the same seed (and passphrase) opens it."))
+                    paths?.vaults?.let { row("Folder", null, PathField(it)) }
+                    row("Trezors", null, trezorStatus(devices, runCatching(trezors).getOrDefault(emptyList())))
                 }, FILL)
-                addComponent(EmptySpace())
+            } else {
+                addComponent(hint("No vault open: Alt+V opens one."))
+                paths?.vaults?.let { addComponent(Form().apply { row("Vaults", null, PathField(it)) }, FILL) }
             }
-            addComponent(scopeHeading("Privacy", "this computer"))
-            addComponent(privacy)
-            addComponent(hint("On: passwords are masked, typed twice and shown only on request.\nOff: typed once and shown right away."))
+        }
+        val computerPage = Panel(LinearLayout(Direction.VERTICAL)).apply {
+            addComponent(heading("This computer"))
+            addComponent(Form().apply {
+                row("Privacy mode", null, privacy)
+                row("Show the time in the list", null, showTime)
+                row("Clear copied passwords after", null, Panel(LinearLayout(Direction.HORIZONTAL).setSpacing(1)).apply {
+                    addComponent(clipboardSeconds)
+                    addComponent(Label("s"))
+                })
+                row("Debug detail in the log", null, debugLog)
+            }, FILL)
+            // The files, in a narrower label column: the paths get the room.
             if (paths != null) {
                 addComponent(EmptySpace())
-                addComponent(scopeHeading("Files", "this computer"))
                 addComponent(Form().apply {
-                    paths.vaults?.let { row("Vaults", null, pathField(it)) }
-                    row("Settings", null, pathField(paths.config))
-                    row("Log", null, pathField(paths.log))
-                    note(hint("What tpm2 did: opening, changes, merges, syncs, reveals; never secrets.\nMore detail: start with TPM2_LOG=debug."))
+                    row("Settings", null, PathField(paths.config))
+                    row("Log", null, PathField(paths.log))
                 }, FILL)
             }
         }
@@ -794,14 +818,10 @@ internal class SettingsDialog(
             addComponent(scopeHeading("Where vaults are synced", "this computer"))
             addComponent(syncTable, FILL)
             addComponent(syncHint)
-            addComponent(hint(
-                "Every vault is synced to every place: right after a change is saved, and every\n" +
-                    "minute. Copies merge without conflicts.",
-            ))
         }
-        pageList = listOf(general, generatorPage, syncPage)
+        pageList = listOf(general, computerPage, generatorPage, syncPage)
         pages = TabPages(pageList)
-        tabs = TabBar(listOf("General", "Generator", "Sync")) { showTab(it) }
+        tabs = TabBar(TAB_NAMES) { showTab(it) }
 
         val save = {
             val generator = GeneratorSettings(
@@ -812,11 +832,24 @@ internal class SettingsDialog(
                 symbols = symbols.isChecked,
                 avoidAmbiguous = avoidAmbiguous.isChecked,
             )
-            try {
-                generator.validate()
+            val settings = current.copy(
+                privacyMode = privacy.isChecked,
+                generator = generator,
+                showTime = showTime.isChecked,
+                clipboardSeconds = clipboardSeconds.text.toIntOrNull() ?: 0,
+                debugLog = debugLog.isChecked,
+            )
+            // A mistake shows on its tab: the generator's, or General.
+            val problem = runCatching { generator.validate() }.exceptionOrNull()?.also { tabs.select(GENERATOR) }
+                ?: runCatching { settings.validate() }.exceptionOrNull()?.also { tabs.select(COMPUTER) }
+            if (problem != null) {
+                changeVault = false
+                openVault = null
+                error.text = problem.message ?: "Invalid settings"
+            } else {
                 finish(
                     SettingsResult(
-                        Settings(privacyMode = privacy.isChecked, generator = generator),
+                        settings,
                         label?.text?.trim(),
                         sync = targets.toList().takeIf { otherChanges() },
                         addedTargets = added.toSet(),
@@ -825,17 +858,14 @@ internal class SettingsDialog(
                         open = openVault,
                     ),
                 )
-            } catch (e: IllegalArgumentException) {
-                changeVault = false
-                openVault = null
-                tabs.select(1)
-                error.text = e.message ?: "Invalid settings"
             }
         }
         saveKey = Key(KeyType.F2, "Save", save)
+        helpKey = Key(KeyType.F1, "Help") { help() }
+        changeVaultKey = Key(KeyType.F6, "Change vault") { changeVault = true; saveKey.action() }
         browseKey = Key(KeyType.F3, "Browse") { browse() }
-        addGoogleKey = Key(KeyType.F5, "Add Google Drive") { addGoogle() }
-        addFolderKey = Key(KeyType.F6, "Add folder") { addFolder() }
+        addGoogleKey = Key(KeyType.F5, "Google") { addGoogle() }
+        addFolderKey = Key(KeyType.F6, "Folder") { addFolder() }
         signInKey = Key(KeyType.F7, "Sign in") { signInAgain() }
         removeKey = Key(KeyType.F8, "Remove") { remove() }
         layout(
@@ -845,30 +875,93 @@ internal class SettingsDialog(
                 addComponent(pages, FILL_GROW)
                 addComponent(error)
             },
-            saveKey,
-            cancelKey(),
+            *generalKeys(),
         )
         showSync()
-        if (initialTab != 0) tabs.select(initialTab)
+        if (initialTab != GENERAL) tabs.select(initialTab)
     }
 
     override fun formParts(): List<Component> = listOf(component) + pageList
 
+    /** F1: what the current tab's settings do. */
+    private fun help() {
+        fun section(title: String, vararg rows: Pair<String, String>) = Panel(LinearLayout(Direction.VERTICAL)).apply {
+            addComponent(heading(title))
+            addComponent(Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpacing(0)).apply {
+                for ((name, what) in rows) {
+                    addComponent(Label(name).addStyle(SGR.BOLD))
+                    addComponent(Label(what))
+                }
+            })
+        }
+        val body = Panel(LinearLayout(Direction.VERTICAL)).apply {
+            when (tabs.selected) {
+                GENERAL -> addComponent(section(
+                    "Vault: kept in the vault, the same on every computer",
+                    "Name" to "shown in the vault list and the title; not secret",
+                    "Folder" to "where the vault is on this computer",
+                    "Trezors" to "the ones that opened it; any with the same seed\nand passphrase does. Armed: connected and unlocked;\nlocked: connected, PIN not entered; missing: not\nconnected",
+                    "F6 Change vault" to "another vault, folder or Trezor (also Alt+V);\nsaves the settings first",
+                ))
+                COMPUTER -> addComponent(section(
+                    "This computer: these settings stay here",
+                    "Privacy mode" to "on: passwords masked, typed twice, shown on request\noff: typed once, shown when revealed",
+                    "Show the time" to "the list's Modified column to the minute",
+                    "Clear copied" to "seconds a copied password stays in the clipboard\n(${Settings.MIN_CLIPBOARD_SECONDS}–${Settings.MAX_CLIPBOARD_SECONDS})",
+                    "Debug detail" to "more in the log, to find a problem; never secrets",
+                    "Settings, Log" to "the files: select and Ctrl+C to copy a path",
+                ))
+                GENERATOR -> addComponent(section(
+                    "Password generator: F3 in the entry dialog",
+                    "Length" to "${GeneratorSettings.MIN_LENGTH}–${GeneratorSettings.MAX_LENGTH} characters",
+                    "Kinds" to "at least one of each kind chosen is used",
+                    "Look-alikes" to "leaves out ${GeneratorSettings.AMBIGUOUS.toList().joinToString(" ")}",
+                ))
+                else -> addComponent(section(
+                    "Sync: where vaults are copied",
+                    "Places" to "every vault goes to every place, right after a change\nis saved and every minute; copies merge without conflicts",
+                    "F3 Browse" to "the vaults in a place: check out, open, remove",
+                    "F5, F6" to "add a Google Drive account, or a folder another app\nsyncs (Dropbox, Proton Drive, a USB stick)",
+                    "F7 Sign in" to "sign in to Google again (the same account)",
+                    "F8 Remove" to "stop syncing there; what's there is kept",
+                ))
+            }
+        }
+        TextDialog("Help: ${TAB_NAMES[tabs.selected]}", body).showDialog(gui())
+    }
+
     /** A section's heading, with what it applies to: the vault (everywhere) or this computer. */
-    private fun scopeHeading(title: String, scope: String) = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
+    private fun scopeHeading(title: String, scope: String?) = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
         addComponent(heading(title))
-        addComponent(hint("($scope)"))
+        if (scope != null) addComponent(hint("($scope)"))
     }
 
     /** A path as a read-only field: it can be selected (drag, or Ctrl+A) and copied (Ctrl+C). */
-    private fun pathField(path: java.nio.file.Path) = EditField(TerminalSize(30, 1), path.toString()).apply { isReadOnly = true }
+    /** The vault's Trezors, each with whether it's here: armed (unlocked), locked, or missing. */
+    private fun trezorStatus(devices: List<DeviceHint>, connected: List<ConnectedTrezor>): Component {
+        if (devices.isEmpty()) return Label("-")
+        return Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpacing(0).setLeftMarginSize(0).setRightMarginSize(0)).apply {
+            for (d in devices) {
+                val here = connected.firstOrNull { it.hint.id == d.id }
+                addComponent(Label(Vault.describe(d)))
+                addComponent(
+                    when {
+                        here == null -> Label("missing").setForegroundColor(Colors.date)
+                        here.problem != null -> Label("can't read it").setForegroundColor(Colors.unavailable)
+                        here.unlocked == false -> Label("locked").setForegroundColor(Colors.date).addStyle(SGR.BOLD)
+                        else -> Label("armed").setForegroundColor(Colors.available).addStyle(SGR.BOLD)
+                    },
+                )
+            }
+        }
+    }
 
     override fun otherChanges(): Boolean = targets != sync.targets
 
     override fun handleInput(key: KeyStroke): Boolean {
-        // Alt+1…3: a tab.
+        // Alt+1…4: a tab.
         val c = key.character
-        if (key.isAltDown && c != null && c in '1'..'3') {
+        if (key.isAltDown && c != null && c in '1'..'0' + TAB_NAMES.size) {
             tabs.select(c - '1')
             return true
         }
@@ -884,8 +977,15 @@ internal class SettingsDialog(
     private fun showTab(index: Int) {
         pages.show(index)
         error.text = ""
-        if (index == 2) updateSyncKeys() else setKeys(saveKey, cancelKey())
+        when (index) {
+            SYNC -> updateSyncKeys()
+            GENERAL -> setKeys(*generalKeys())
+            else -> setKeys(helpKey, saveKey, cancelKey())
+        }
     }
+
+    private fun generalKeys(): Array<Key> =
+        listOfNotNull(helpKey, saveKey, changeVaultKey.takeIf { canChangeVault }, cancelKey()).toTypedArray()
 
     /** Whether [t] can be looked into now: signed in, or the folder is there. */
     private fun usable(t: SyncTarget): Boolean = when (t.type) {
@@ -896,10 +996,11 @@ internal class SettingsDialog(
 
     /** The Sync tab's keys, for the highlighted place: Browse when it can be looked into, Sign in for Google. */
     private fun updateSyncKeys() {
-        if (tabs.selected != 2) return
+        if (tabs.selected != SYNC) return
         val t = selectedTarget()
         setKeys(
             *listOfNotNull(
+                helpKey,
                 saveKey,
                 browseKey.takeIf { t != null && sync.browse != null && usable(t) },
                 addGoogleKey,
@@ -1054,8 +1155,13 @@ internal class SettingsDialog(
         showSync()
     }
 
-    private companion object {
-        const val SYNC_ROWS = 6
+    companion object {
+        const val GENERAL = 0
+        const val COMPUTER = 1
+        const val GENERATOR = 2
+        const val SYNC = 3
+        private val TAB_NAMES = listOf("General", "This computer", "Generator", "Sync")
+        private const val SYNC_ROWS = 6
     }
 
     /** A value that may be `null`, as a dialog's result (which must not be). */
@@ -1063,6 +1169,8 @@ internal class SettingsDialog(
 }
 
 internal class NewVaultDialog(folder: java.nio.file.Path, trezors: List<DeviceHint>) : ResultDialog<NewVaultForm>("New vault") {
+    override val confirmDiscard = true
+
     init {
         val label = field()
         val choice = RadioBoxList<String>().apply {
@@ -1102,6 +1210,7 @@ internal class NewVaultDialog(folder: java.nio.file.Path, trezors: List<DeviceHi
 internal class TextInputDialog(title: String, label: String, initial: String = "", hintText: String = "") :
     ResultDialog<String>(title) {
     override val widthPercent = 0
+    override val confirmDiscard = true
 
     init {
         val text = field(initial)
@@ -1132,12 +1241,15 @@ internal class TextDialog(title: String, body: Component) : ResultDialog<Unit>(t
     }
 }
 
-private class ConfirmDialog(title: String, text: String) : ResultDialog<Boolean>(title) {
+/** Yes (F2, Enter, y) or no; [danger]: it deletes, so the text and F2 [yes] are red, and Enter doesn't say yes. */
+private class ConfirmDialog(title: String, text: String, danger: Boolean = false, yes: String = "Yes") : ResultDialog<Boolean>(title) {
     override val widthPercent = 0
 
     init {
-        layout(Label(text), Key(KeyType.F2, "Yes") { finish(true) }, cancelKey("No"))
-        defaultAction = { finish(true) }
+        val label = Label(text)
+        if (danger) label.setForegroundColor(TextColor.ANSI.RED_BRIGHT).addStyle(SGR.BOLD)
+        layout(label, Key(KeyType.F2, yes) { finish(true) }.apply { if (danger) danger() }, cancelKey("No"))
+        if (!danger) defaultAction = { finish(true) }
     }
 
     override fun handleInput(key: KeyStroke): Boolean = when (key.character?.lowercaseChar()) {
@@ -1181,7 +1293,7 @@ internal fun showHelp(gui: WindowBasedTextGUI, files: Boolean) {
             "F9" to "settings: vault name, privacy mode, password generator",
             "F10, ^Q" to "quit",
             "/, Esc" to "search (or just type in the list); clear it",
-            "Alt+V" to "another vault, folder or Trezor (also Settings › Change vault…)",
+            "Alt+V" to "another vault, folder or Trezor (also Settings › F6)",
         ))
         addComponent(hint("Vault list: ● a connected Trezor is known to open it."))
         addComponent(EmptySpace())
@@ -1203,6 +1315,10 @@ internal fun showHelp(gui: WindowBasedTextGUI, files: Boolean) {
 
 internal fun confirm(gui: WindowBasedTextGUI, title: String, text: String): Boolean =
     ConfirmDialog(title, text).showDialog(gui) == true
+
+/** Asks before deleting something for good: in red, F2 [action] (or y) says yes. */
+internal fun confirmDelete(gui: WindowBasedTextGUI, title: String, text: String, action: String = "Delete"): Boolean =
+    ConfirmDialog(title, text, danger = true, yes = action).showDialog(gui) == true
 
 /** The user stopped a long operation (F10 / Esc while it ran). */
 internal class OperationCancelledException : Exception("Cancelled")

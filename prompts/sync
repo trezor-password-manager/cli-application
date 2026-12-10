@@ -13,6 +13,13 @@ it should be user friendly (open browser if possible) abut also work in cli (cop
 
 
 
+in settings, sync locations list where we add, remove like its now, we dont need the checkbox, it should be only locations
+when we are logged in, show browse button, dont mention shared vaults, we cant really share between people
+browse should open new window, with list of vaults found there and checkout option, which open folder selection dialog with new option
+in add google, error text pops up [2] Sandbox: CanCreateUserNamespace() clone() failure: EPERM
+
+
+
 
 
 

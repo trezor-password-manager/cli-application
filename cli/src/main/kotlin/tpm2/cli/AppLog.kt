@@ -17,7 +17,21 @@ internal object AppLog {
     val file: Path get() = dir.resolve("tpm2.log")
 
     /** The level asked for with TPM2_LOG, if any. */
-    val level: String get() = System.getenv("TPM2_LOG")?.takeIf { it.isNotBlank() }?.uppercase() ?: "INFO"
+    private val asked: String? get() = System.getenv("TPM2_LOG")?.takeIf { it.isNotBlank() }?.uppercase()
+
+    val level: String get() = asked ?: "INFO"
+
+    /** Debug detail in the log, or not (Settings › General); TPM2_LOG, if set, decides instead. */
+    fun debug(on: Boolean) {
+        if (asked != null) return
+        val context = org.slf4j.LoggerFactory.getILoggerFactory() as? ch.qos.logback.classic.LoggerContext ?: return
+        val root = context.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME)
+        val wanted = if (on) ch.qos.logback.classic.Level.DEBUG else ch.qos.logback.classic.Level.INFO
+        if (root.level != wanted) {
+            root.level = wanted
+            appLog.info { "log level: $wanted" }
+        }
+    }
 
     /** Sets the log up; before anything logs. Libraries that log with java.util.logging end up there too. */
     fun init() {

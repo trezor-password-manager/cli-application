@@ -3,8 +3,6 @@ package tpm2.cli.tui
 import com.googlecode.lanterna.SGR
 import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.gui2.*
-import com.googlecode.lanterna.gui2.table.DefaultTableCellRenderer
-import com.googlecode.lanterna.gui2.table.Table
 import com.googlecode.lanterna.gui2.table.TableModel
 import com.googlecode.lanterna.input.KeyType
 import tpm2.vault.AppFolder
@@ -59,18 +57,10 @@ internal class VaultDialog(
     init {
         folderBox.onOpen = ::fillFolders
         table.setSelectAction { open() }
-        table.tableCellRenderer = object : DefaultTableCellRenderer<String>() {
-            override fun applyStyle(
-                table: Table<String>, cell: String?, columnIndex: Int, rowIndex: Int, isSelected: Boolean,
-                textGUIGraphics: TextGUIGraphics,
-            ) {
-                super.applyStyle(table, cell, columnIndex, rowIndex, isSelected, textGUIGraphics)
-                // The name in green: a connected Trezor opens it.
-                if (!isSelected && columnIndex == 0 && vaults.getOrNull(rowIndex)?.available == true) {
-                    textGUIGraphics.setForegroundColor(Colors.available)
-                }
-            }
-        }
+        // The name in green: a connected Trezor opens it (the selected row too, as its background).
+        table.tableCellRenderer = ColoredCellRenderer({ row, column ->
+            Colors.available.takeIf { column == 0 && vaults.getOrNull(row)?.available == true }
+        })
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 addComponent(fieldName("Trezors", Colors.heading))

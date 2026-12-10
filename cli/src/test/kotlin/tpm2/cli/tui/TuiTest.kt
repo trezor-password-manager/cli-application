@@ -2,6 +2,7 @@ package tpm2.cli.tui
 
 import tpm2.vault.Totp
 import com.googlecode.lanterna.TerminalPosition
+import com.googlecode.lanterna.TextColor
 import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
@@ -97,7 +98,7 @@ class TuiTest {
         val main = waitFor(terminal) { "GitHub" in it }
         // No folder and vault line any more: the vault and its Trezor are in the title.
         assertTrue("Folder:" !in main, main)
-        val title = main.lines().first { "tpm2 — passwords" in it }
+        val title = main.lines().first { "Trezor Password Manager" in it }
         assertTrue("Personal" in title && "Black belt" in title, title)
         // The key bar: compact keys in the menu colors, F10 at the right edge after a gap.
         val bar = main.lines().first()
@@ -122,8 +123,9 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.ReverseTab))
         // Settings: the check box looks like a field.
         terminal.addInput(KeyStroke(KeyType.F9))
-        val settings = waitFor(terminal) { "Privacy" in it || "privacy" in it }
-        assertTrue("Change vault…" in settings, settings)
+        waitFor(terminal) { "F6 Change vault" in it }
+        terminal.addInput(KeyStroke('2', false, true)) // This computer
+        val settings = waitFor(terminal) { "Privacy mode" in it }
         val box = settings.lines().indexOfFirst { "[" in it && ("rivacy" in it) }
         if (box >= 0) {
             val col = settings.lines()[box].indexOf("[")
@@ -188,7 +190,7 @@ class TuiTest {
         assertTrue("Open another folder" !in waitFor(terminal) { true }, "↓ didn't open the list again")
         terminal.addInput(KeyStroke(KeyType.F2))
         val main = waitFor(terminal) { "Netflix" in it }
-        assertTrue(main.lines().first { "tpm2 — passwords" in it }.contains("Second"), main)
+        assertTrue(main.lines().first { "Trezor Password Manager" in it }.contains("Second"), main)
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
         assertEquals(key(other), workspace.recentFolders.first().toAbsolutePath().normalize().toString())
@@ -257,7 +259,7 @@ class TuiTest {
             terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 0, at))
         }
         terminal.addInput(KeyStroke(KeyType.F9))
-        click(waitFor(terminal) { "Change vault…" in it }, "Change vault…")
+        click(waitFor(terminal) { "F6 Change vault" in it }, "F6 Change vault")
         click(waitFor(terminal) { "Open a vault" in it && "▼" in it }, "▼")
         click(waitFor(terminal) { "Open another folder" in it }, "/other", last = true)
         waitFor(terminal) { "First" in it }
@@ -384,11 +386,14 @@ class TuiTest {
     }
 
     /** Opens the TUI on a vault with one entry ("GitHub"); returns the terminal and the UI thread. */
-    private fun start(trezor: SessionDevice = FakeTrezor(1, DeviceHint("dev1", "Black belt")), rows: Int = 24): Pair<DefaultVirtualTerminal, Thread> {
+    private fun start(
+        trezor: SessionDevice = FakeTrezor(1, DeviceHint("dev1", "Black belt")), rows: Int = 24,
+        settings: tpm2.vault.Settings = tpm2.vault.Settings(),
+    ): Pair<DefaultVirtualTerminal, Thread> {
         val folder = AppFolder(dir.resolve("data"))
         val id = folder.createVault(FakeTrezor(1, DeviceHint("dev1", "Black belt")), "One").use { it.add("GitHub", "pavel", "", Secret("pw")); it.id }
         val configFile = AppConfigFile(dir.resolve("config.json"))
-        configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
+        configFile.save(AppConfig(settings = settings).opened(folder.path.toAbsolutePath().normalize().toString(), id))
         val terminal = DefaultVirtualTerminal(TerminalSize(100, rows))
         val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
         openFromDialog(terminal)
@@ -430,6 +435,8 @@ class TuiTest {
         val titleLine = lines.drop(versionAt).first { Regex("""Title +GitHub""").containsMatchIn(it) }
         assertEquals(titleLine.indexOf("Title"), versionLine.indexOf("Version"), "labels aligned")
         assertEquals(titleLine.indexOf("GitHub"), versionLine.indexOf("2 of 2"), "values aligned")
+        // Secrets on show: a red frame.
+        assertEquals(TextColor.ANSI.RED_BRIGHT, cellAt(terminal, shown, "┌──GitHub").foregroundColor, shown)
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { "2FA code" !in it }
         terminal.addInput(KeyStroke(KeyType.F10))
@@ -521,6 +528,40 @@ class TuiTest {
         assertTrue(old !in cloud.vaults() && family in cloud.vaults(), cloud.vaults().toString())
         terminal.addInput(KeyStroke(KeyType.F10)) // closes the list
         waitFor(terminal) { "Vaults in Folder cloud" !in it }
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
+    fun deletingAnEntryAsksInRed() {
+        val (terminal, ui) = start()
+        val main = waitFor(terminal) { "GitHub" in it && "Black belt" in it }
+        assertEquals(TextColor.ANSI.RED, cellAt(terminal, main, "F8 Delete", offset = 3).backgroundColor, "a red key")
+        terminal.addInput(KeyStroke(KeyType.F8))
+        val asked = waitFor(terminal) { "Delete “GitHub”" in it }
+        assertEquals(TextColor.ANSI.RED_BRIGHT, cellAt(terminal, asked, "Delete “GitHub”").foregroundColor, asked)
+        assertEquals(TextColor.ANSI.RED, cellAt(terminal, asked, "F2 Delete", offset = 3).backgroundColor, asked)
+        terminal.addInput(KeyStroke(KeyType.Enter)) // not enough to delete
+        Thread.sleep(300)
+        assertTrue("Delete “GitHub”" in waitFor(terminal) { true })
+        terminal.addInput(KeyStroke(KeyType.F2))
+        waitFor(terminal) { "Delete “GitHub”" !in it && "GitHub" !in it }
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
+    fun theListShowsTheTimeWhenSetTo() {
+        val (terminal, ui) = start(settings = tpm2.vault.Settings(showTime = true))
+        val main = waitFor(terminal) { "GitHub" in it && "Black belt" in it }
+        val row = main.lines().first { "GitHub" in it && "pavel" in it }
+        assertTrue(Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2} +GitHub""").containsMatchIn(row), row)
+        // The selected row keeps the column colors, as its background.
+        assertEquals(Colors.username, cellAt(terminal, main, "pavel").backgroundColor, main)
+        assertEquals(Colors.selectionBackground, cellAt(terminal, main, "GitHub").backgroundColor, main)
+        // The new header: the app's name on top, what the list shows under the search.
+        assertTrue(main.lines().first { it.startsWith("┌") }.startsWith("┌Trezor Password Manager · One"), main)
+        assertTrue(main.lines().any { it.startsWith("├Passwords─") }, main)
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
     }

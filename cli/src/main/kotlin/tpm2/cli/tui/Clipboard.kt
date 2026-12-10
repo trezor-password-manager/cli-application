@@ -8,7 +8,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * The desktop clipboard. Secrets are cleared after [CLEAR_AFTER_SECONDS] and on [close], but only if
+ * The desktop clipboard. Secrets are cleared after [clearAfterSeconds] and on [close], but only if
  * the clipboard still holds what we put there. Unavailable without a display (e.g. over SSH).
  *
  * Clipboard managers may still keep a copy in their history.
@@ -30,14 +30,21 @@ internal class Clipboard : TextClipboard, AutoCloseable {
     private var secret: String? = null
     private var pendingClear: ScheduledFuture<*>? = null
 
+    /** How long a copied secret stays (Settings › General). */
+    @Volatile var clearAfterSeconds: Long = CLEAR_AFTER_SECONDS
+
+    /** Told when the timer cleared a secret (from the timer's thread). */
+    @Volatile var onCleared: (() -> Unit)? = null
+
     /** Copies a secret and schedules clearing it. Returns a status message. */
     @Synchronized
     override fun copySecret(text: String, what: String): String {
         if (!put(text)) return UNAVAILABLE
         secret = text
         pendingClear?.cancel(false)
-        pendingClear = timer.schedule(::clearSecret, CLEAR_AFTER_SECONDS, TimeUnit.SECONDS)
-        return "$what copied; the clipboard is cleared in $CLEAR_AFTER_SECONDS s."
+        val seconds = clearAfterSeconds
+        pendingClear = timer.schedule({ if (clearSecret()) onCleared?.invoke() }, seconds, TimeUnit.SECONDS)
+        return "$what copied; the clipboard is cleared in $seconds s."
     }
 
     /** Copies non-secret text. Returns a status message. */
@@ -47,12 +54,13 @@ internal class Clipboard : TextClipboard, AutoCloseable {
     /** The clipboard's text; `null` if it holds none or there's no clipboard. */
     override fun paste(): String? = runCatching { clipboard?.getData(DataFlavor.stringFlavor) as? String }.getOrNull()
 
+    /** Clears the secret copied last, if the clipboard still holds it; whether it did. */
     @Synchronized
-    fun clearSecret() {
-        val copied = secret ?: return
+    fun clearSecret(): Boolean {
+        val copied = secret ?: return false
         secret = null
         val current = runCatching { clipboard?.getData(DataFlavor.stringFlavor) as? String }.getOrNull()
-        if (current == copied) put("")
+        return current == copied && put("")
     }
 
     override fun close() {
