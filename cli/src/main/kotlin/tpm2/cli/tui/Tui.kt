@@ -68,17 +68,40 @@ internal data class ConnectedTrezor(val hint: DeviceHint, val unlocked: Boolean?
 fun runTui(target: Target) = runTui(target, ::TuiDevice)
 
 internal fun runTui(target: Target, newDevice: (Worker) -> SessionDevice) {
-    val terminal = DefaultTerminalFactory()
-        .setUnixTerminalCtrlCBehaviour(UnixLikeTerminal.CtrlCBehaviour.TRAP)
-        .setTerminalEmulatorTitle("tpm2")
-        .setMouseCaptureMode(MouseCaptureMode.CLICK_RELEASE_DRAG)
-        .createTerminal()
+    // On Windows, the console it was started in (Lanterna can't use it on its own).
+    val terminal = WindowsConsoleTerminal.createOrNull(UnixLikeTerminal.CtrlCBehaviour.TRAP)
+        ?.apply { setMouseCaptureMode(MouseCaptureMode.CLICK_RELEASE_DRAG) }
+        ?: DefaultTerminalFactory()
+            .setUnixTerminalCtrlCBehaviour(UnixLikeTerminal.CtrlCBehaviour.TRAP)
+            .setTerminalEmulatorTitle("Trezor Password Manager")
+            // Without a terminal (javaw, a desktop shortcut): Lanterna's own window, in a clear font.
+            .setTerminalEmulatorFontConfiguration(emulatorFonts())
+            .setInitialTerminalSize(TerminalSize(120, 36))
+            .setMouseCaptureMode(MouseCaptureMode.CLICK_RELEASE_DRAG)
+            .createTerminal()
+    appLog.info { "terminal: ${terminal.javaClass.simpleName}" }
     val sgr = enableSgrMouse(terminal)
     try {
         runTui(TerminalScreen(terminal), target, newDevice)
     } finally {
         if (sgr) disableSgrMouse()
     }
+}
+
+/**
+ * Fonts for Lanterna's own window, smoothed: the first one installed of the usual monospaced
+ * ones. (Lanterna's default on Windows is Courier New, unsmoothed.)
+ */
+private fun emulatorFonts(): com.googlecode.lanterna.terminal.swing.SwingTerminalFontConfiguration {
+    val size = 16
+    val fonts = listOf("Cascadia Mono", "Consolas", "JetBrains Mono", "DejaVu Sans Mono", "Menlo", "Lucida Console", "Monospaced")
+        .map { java.awt.Font(it, java.awt.Font.PLAIN, size) }
+    val installed = com.googlecode.lanterna.terminal.swing.AWTTerminalFontConfiguration.filterMonospaced(*fonts.toTypedArray())
+        .filter { it.family == it.name || it.name == "Monospaced" }
+    return com.googlecode.lanterna.terminal.swing.SwingTerminalFontConfiguration(
+        true, com.googlecode.lanterna.terminal.swing.AWTTerminalFontConfiguration.BoldMode.EVERYTHING_BUT_SYMBOLS,
+        *installed.ifEmpty { fonts.takeLast(1) }.toTypedArray(),
+    )
 }
 
 internal fun runTui(screen: Screen, target: Target, newDevice: (Worker) -> SessionDevice) {

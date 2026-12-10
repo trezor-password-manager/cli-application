@@ -624,6 +624,10 @@ java -jar cli/build/libs/tpm2.jar list
 ./gradlew check                            # unit tests (no device needed)
 ```
 
+On **Windows**, run it in a console: `java -jar tpm2.jar` in Windows Terminal (best: the mouse
+works there too), PowerShell or cmd, on Windows 10 or newer. Started without a console (`javaw`,
+a shortcut), it opens a window of its own instead.
+
 On **Linux**, a regular user needs a udev rule to access the Trezor. If Trezor Suite was ever
 installed, the rule is probably there already. Otherwise:
 
