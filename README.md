@@ -436,7 +436,7 @@ while, like F3's copy (30 s; Settings › This computer).
 
 | Key | Action |
 |---|---|
-| Enter, F2 | reveal the entry and its history (confirm on the Trezor) |
+| Enter, F2 | reveal the entry and its history (confirm on the Trezor): the password, the 2FA key and its live code, the secret note; there F4 edits it without another confirmation, F5 copies the code, F7/F8 page through versions |
 | F3, Ctrl+C | copy the password to the clipboard (confirm on the Trezor) |
 | F4 / F7, Ins / F8, Del | edit / new entry / delete |
 | F5 | import from Bitwarden (see [Importing](#importing)) |

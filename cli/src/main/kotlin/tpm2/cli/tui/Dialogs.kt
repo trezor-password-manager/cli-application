@@ -271,6 +271,8 @@ internal class EntryDialog(
     reveal: (() -> Revealed?)? = null,
     hasNote: Boolean = false,
     hasTotp: Boolean = false,
+    /** Open the secrets right away (they're revealed already, e.g. coming from the reveal window). */
+    revealNow: Boolean = false,
 ) : ResultDialog<EntryForm>(if (existing == null) "New entry" else "Edit entry") {
     override val confirmDiscard = true
 
@@ -481,6 +483,7 @@ internal class EntryDialog(
             },
             *keys(),
         )
+        if (revealNow) revealKey()?.action?.invoke()
     }
 
     private companion object {
@@ -493,7 +496,10 @@ internal class EntryDialog(
  * In privacy mode the password stays masked until F2.
  */
 internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: Settings) :
-    ResultDialog<Unit>(revealed.latest.title) {
+    ResultDialog<RevealDialog.Next>(revealed.latest.title) {
+    /** What to do after the window closes: [EDIT] the entry (its latest version). */
+    enum class Next { EDIT }
+
     private val versions = revealed.versions
     private var index = versions.lastIndex
     private var hidden = settings.privacyMode
@@ -504,6 +510,7 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
     private val url = Label("").setForegroundColor(Colors.url)
     private val publicNote = Label("").setForegroundColor(Colors.note)
     private val password = Label("").setForegroundColor(Colors.secret).addStyle(SGR.BOLD)
+    private val totpKey = Label("").setForegroundColor(Colors.secret)
     private val secretNote = field(
         rows = versions.maxOf { it.secret.note.lines().size }.coerceIn(2, 8),
     ).apply { secret = true }.setReadOnly(true)
@@ -521,7 +528,10 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
             if (versions.any { it.publicNote.isNotEmpty() }) row("Public note", Colors.note, publicNote)
             note(EmptySpace())
             row("Password", Colors.secret, password)
-            if (versions.any { it.secret.totp.isNotEmpty() }) row("2FA code", Colors.secret, totpCode)
+            if (versions.any { it.secret.totp.isNotEmpty() }) {
+                row("2FA key", Colors.secret, totpKey)
+                row("2FA code", Colors.secret, totpCode)
+            }
             note(EmptySpace())
             if (versions.any { it.secret.note.isNotEmpty() }) row("Secret note", Colors.secret, secretNote)
         }
@@ -540,7 +550,8 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
                     setKeys(*keys())
                 },
                 Key(KeyType.F3, "Copy password") { toast(clipboard.copySecret(current().secret.password)) },
-                if (versions.any { it.secret.totp.isNotEmpty() }) Key(KeyType.F4, "Copy code") {
+                Key(KeyType.F4, "Edit") { finish(Next.EDIT) },
+                if (versions.any { it.secret.totp.isNotEmpty() }) Key(KeyType.F5, "Copy code") {
                     toast(totpCode.code?.let { clipboard.copySecret(it, "2FA code") } ?: "This version has no 2FA key.")
                 } else null,
                 Key(KeyType.F6, "Copy user") { toast(clipboard.copy(current().username).let { if (it == "Copied.") "Username copied." else it }) },
@@ -592,6 +603,11 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
         url.text = v.url
         publicNote.text = v.publicNote.lines().joinToString(" ")
         password.text = if (hidden) "•".repeat(12) else v.secret.password
+        totpKey.text = when {
+            v.secret.totp.isEmpty() -> "none"
+            hidden -> "•".repeat(12)
+            else -> v.secret.totp
+        }
         secretNote.text = v.secret.note
         totpCode.update()
     }

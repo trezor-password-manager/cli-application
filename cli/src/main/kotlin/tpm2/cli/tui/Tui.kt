@@ -769,7 +769,8 @@ private class TuiApp(
                 message(status)
             } else {
                 appLog.info { "entry ${entry.id.take(8)}: shown (${it.versions.size} versions)" }
-                RevealDialog(it, clipboard, settings).showDialog(gui)
+                // F4 there: edit, with the secrets revealed already (no second confirmation).
+                if (RevealDialog(it, clipboard, settings).showDialog(gui) == RevealDialog.Next.EDIT) edit(already = it)
             }
         }
     }
@@ -788,21 +789,22 @@ private class TuiApp(
         showDetails()
     }
 
-    private fun edit() {
+    /** F4: edits the selected entry; [already] revealed (the caller closes it): its secrets open right away. */
+    private fun edit(already: Revealed? = null) {
         val vault = vault ?: return
         val entry = selected() ?: return
         var revealed: Revealed? = null
         try {
             val revealSecret = {
-                attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id) } }?.also { revealed = it }
+                already ?: attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id) } }?.also { revealed = it }
             }
             val (hasNote, hasTotp) = attempt { worker.run("Opening “${entry.title}”…") { vault.hasSecretNote(entry.id) to vault.hasTotp(entry.id) } } ?: return
-            val form = EntryDialog(entry, settings, revealSecret, hasNote, hasTotp).showDialog(gui) ?: return
+            val form = EntryDialog(entry, settings, revealSecret, hasNote, hasTotp, revealNow = already != null).showDialog(gui) ?: return
             attempt {
                 worker.run("Saving “${form.title}”…") {
                     vault.edit(
                         entry.id, form.title, form.username, form.url, form.password, form.secretNote, form.publicNote,
-                        revealed = revealed,
+                        revealed = revealed ?: already,
                         totp = form.totp,
                     )
                 }

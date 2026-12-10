@@ -437,8 +437,17 @@ class TuiTest {
         assertEquals(titleLine.indexOf("GitHub"), versionLine.indexOf("2 of 2"), "values aligned")
         // Secrets on show: a red frame.
         assertEquals(TextColor.ANSI.RED_BRIGHT, cellAt(terminal, shown, "┌──GitHub").foregroundColor, shown)
+        // The key too, hidden like the password until F2 shows them.
+        assertTrue(lines.any { "2FA key" in it && "••••" in it }, shown)
+        terminal.addInput(KeyStroke(KeyType.F2))
+        assertTrue(waitFor(terminal) { key in it }.lines().any { "2FA key" in it && key in it })
+        // F4: edit, the secrets open already (no Reveal step).
+        terminal.addInput(KeyStroke(KeyType.F4))
+        val editing = waitFor(terminal) { "Edit entry" in it }
+        assertTrue("F4 Reveal" !in editing && "F5 Copy code" in editing, editing)
+        assertTrue(editing.lines().any { "2FA key" in it && Regex("""\d{3} \d{3}""").containsMatchIn(it) }, editing)
         terminal.addInput(KeyStroke(KeyType.Escape))
-        waitFor(terminal) { "2FA code" !in it }
+        waitFor(terminal) { "Edit entry" !in it }
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
         val folder = AppFolder(dir.resolve("data"))
