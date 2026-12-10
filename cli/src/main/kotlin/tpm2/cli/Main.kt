@@ -240,13 +240,14 @@ private class ShowCommand : VaultCommand("show") {
     private val history by option("--history", "-H", help = "Show every version, oldest first").flag()
 
     override fun help(context: Context) =
-        "Reveal an entry's password and note (confirm on the Trezor). Every change is kept as a version."
+        "Reveal an entry's password and note (confirm on the Trezor, unless the entry is unprotected). Every change is kept as a version."
 
     override fun run() = target.withVault { vault ->
         val entry = vault.find(query)
         printEntry(entry)
-        echo("Confirm on the Trezor to reveal the secret…")
-        vault.reveal(entry.id).use { revealed ->
+        // An unprotected entry needs no confirmation, unless its history has protected versions.
+        if (entry.protected || history) echo("Confirm on the Trezor to reveal the secret, if it asks…")
+        vault.reveal(entry.id, all = history).use { revealed ->
             val versions = if (history) revealed.versions else listOf(revealed.latest)
             versions.forEachIndexed { i, v ->
                 if (history) {
@@ -275,6 +276,8 @@ private class AddCommand : VaultCommand("add") {
     private val publicNote by option("--public-note", "-N", help = "Note that isn't secret; searchable").default("")
     private val generate by option("--generate", "-g", help = "Generate the password instead of asking for it").flag()
     private val totp by option("--totp", help = "Ask for a 2FA key (TOTP: the otpauth:// address or the secret a site shows)").flag()
+    private val protect by option(help = "Seal the secrets so that revealing them asks the Trezor (default: the vault's setting)")
+        .switch("--protect" to true, "--no-protect" to false)
 
     override fun help(context: Context) = "Add an entry."
 
@@ -284,7 +287,7 @@ private class AddCommand : VaultCommand("add") {
         val note = Console.readLine("Secret note (optional): ")
         val key = if (totp) readTotp("2FA key: ") else ""
         target.withVault { vault ->
-            val entry = vault.add(title, username, url, tpm2.vault.Secret(password, note, key), publicNote)
+            val entry = vault.add(title, username, url, tpm2.vault.Secret(password, note, key), publicNote, protect ?: vault.protectNew)
             echo("Added ${entry.title} (${entry.id.take(ID_LENGTH)})")
         }
     }
@@ -300,13 +303,15 @@ private class EditCommand : VaultCommand("edit") {
     private val note by option("--note", "-n", help = "Ask for a new secret note").flag()
     private val publicNote by option("--public-note", "-N", help = "New note that isn't secret; searchable")
     private val totp by option("--totp", help = "Ask for a new 2FA key (TOTP); empty removes it").flag()
+    private val protect by option(help = "Seal the secrets so that revealing them asks the Trezor, or not (--no-protect: confirm once on the Trezor)")
+        .switch("--protect" to true, "--no-protect" to false)
 
     override fun help(context: Context) =
-        "Change an entry. Needs no confirmation on the Trezor (a new title or username shows on it from the next reveal)."
+        "Change an entry. Needs no confirmation on the Trezor (a new title or username shows on it from the next reveal), except --no-protect on a protected entry."
 
     override fun run() {
-        if (listOf(title, username, url, publicNote).all { it == null } && !password && !generate && !note && !totp) {
-            throw UsageError("Nothing to change. Use --title, --username, --url, --public-note, --password, --generate, --note or --totp.")
+        if (listOf(title, username, url, publicNote, protect).all { it == null } && !password && !generate && !note && !totp) {
+            throw UsageError("Nothing to change. Use --title, --username, --url, --public-note, --password, --generate, --note, --totp or --(no-)protect.")
         }
         if (password && generate) throw UsageError("Use either --password or --generate, not both.")
         target.requireVault()
@@ -315,7 +320,16 @@ private class EditCommand : VaultCommand("edit") {
         val newTotp = if (totp) readTotp("New 2FA key (empty: none): ") else null
         target.withVault { vault ->
             val entry = vault.find(query)
-            val updated = vault.edit(entry.id, title, username, url, changedPassword, newNote, publicNote, totp = newTotp)
+            // Unprotecting needs the secrets as they are.
+            val revealed = if (protect == false && entry.protected) {
+                echo("Confirm on the Trezor to unprotect the entry…")
+                vault.reveal(entry.id)
+            } else {
+                null
+            }
+            val updated = revealed.use {
+                vault.edit(entry.id, title, username, url, changedPassword, newNote, publicNote, revealed = it, totp = newTotp, protected = protect)
+            }
             echo("Updated ${updated.title} (${updated.id.take(ID_LENGTH)})")
         }
     }
@@ -424,6 +438,7 @@ private fun CliktCommand.printEntry(entry: Entry) {
     echo("Username:  ${entry.username}")
     echo("URL:       ${entry.url}")
     if (entry.publicNote.isNotEmpty()) echo("Info:      ${entry.publicNote}")
+    if (!entry.protected) echo("Protected: no (shown without the Trezor)")
     echo("Modified:  ${time.format(Instant.ofEpochMilli(entry.modified))}")
     if (entry.versions > 1) echo("Versions:  ${entry.versions} (see them with --history)")
 }

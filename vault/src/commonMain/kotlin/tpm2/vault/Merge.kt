@@ -8,8 +8,8 @@ package tpm2.vault
  * - an entry's versions are a set (by version ID), ordered by time; edits made at the same time on
  *   two devices both become versions, the later one current;
  * - a removal hides the versions it saw: an edit made elsewhere meanwhile brings the entry back;
- * - the device label (wrapped key), the import ID, file details and the vault's name are "last
- *   writer wins", by time, ties broken by value;
+ * - the device label (wrapped key), the import ID, file details, the vault's name and whether new
+ *   entries are protected are "last writer wins", by time, ties broken by value;
  * - a file removal is final.
  */
 
@@ -20,6 +20,12 @@ internal fun VaultContent.merge(other: VaultContent): VaultContent {
         other.labelAt > labelAt || (other.labelAt == labelAt && other.label > label) -> other
         else -> this
     }
+    val newerProtect = when {
+        other.protectNew == null -> this
+        protectNew == null -> other
+        other.protectNewAt > protectNewAt || (other.protectNewAt == protectNewAt && other.protectNew > protectNew) -> other
+        else -> this
+    }
     return VaultContent(
         entries = mergeById(entries, other.entries, StoredEntry::id, StoredEntry::merge)
             .sortedWith(compareBy({ it.created }, { it.id })),
@@ -27,12 +33,14 @@ internal fun VaultContent.merge(other: VaultContent): VaultContent {
             .sortedWith(compareBy({ it.added }, { it.id })),
         label = newerLabel.label,
         labelAt = newerLabel.labelAt,
+        protectNew = newerProtect.protectNew,
+        protectNewAt = newerProtect.protectNewAt,
     )
 }
 
 /** The latest time anything in here was changed. */
 internal fun VaultContent.latest(): Long = maxOf(
-    labelAt,
+    maxOf(labelAt, protectNewAt),
     entries.maxOfOrNull { e -> maxOf(e.keyAt, e.importIdAt, e.versions.maxOfOrNull { it.modified } ?: 0) } ?: 0,
     files.maxOfOrNull { it.at } ?: 0,
 )

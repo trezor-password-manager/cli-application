@@ -155,6 +155,7 @@ private class TuiApp(
     private val detailNote = Label("").setForegroundColor(Colors.note)
     private val detailModified = Label("")
     private val detailVersions = Label("")
+    private val detailProtected = Label("")
     private val fileName = Label("").setForegroundColor(Colors.title).addStyle(SGR.BOLD)
     private val fileSize = Label("").setForegroundColor(Colors.username)
     private val fileNote = Label("").setForegroundColor(Colors.note)
@@ -220,6 +221,7 @@ private class TuiApp(
             addComponent(grid().apply {
                 row("Modified", null, detailModified)
                 row("Versions", null, detailVersions)
+                row("Protected", null, detailProtected)
             }, BorderLayout.Location.RIGHT)
         }
         fileDetails = Panel(BorderLayout()).apply {
@@ -300,6 +302,7 @@ private class TuiApp(
         val result = SettingsDialog(
             settings, vault?.label, vault?.devices.orEmpty(), setup, paths, tab, canChangeVault = true,
             trezors = { device.connectedTrezors() },
+            protectNew = vault?.protectNew ?: true,
         ).showDialog(gui) ?: return
         if (attempt { workspace.saveSettings(result.settings) } == null) return
         if (result.settings != settings) appLog.info { "settings saved: privacy mode ${if (result.settings.privacyMode) "on" else "off"}, generator ${result.settings.generator}" }
@@ -308,6 +311,9 @@ private class TuiApp(
         if (vault != null && result.vaultLabel != null && result.vaultLabel != vault.label) {
             attempt { vault.rename(result.vaultLabel) } ?: return
             updateTitle()
+        }
+        if (vault != null && result.protectNew != null && result.protectNew != vault.protectNew) {
+            attempt { vault.setProtectNew(result.protectNew) } ?: return
         }
         result.sync?.let { targets ->
             if (attempt { workspace.saveSyncTargets(targets) } == null) return
@@ -732,6 +738,11 @@ private class TuiApp(
             detailNote.text = e?.publicNote?.lines()?.joinToString(" ") ?: ""
             detailModified.text = e?.let { formatTime(it.modified) } ?: ""
             detailVersions.text = e?.let { if (it.versions == 1) "1" else "${it.versions} (F2 shows them)" } ?: ""
+            detailProtected.text = when (e?.protected) {
+                null -> ""
+                true -> "yes"
+                false -> "no"
+            }
         } else {
             val f = selectedFile()
             fileName.text = f?.name ?: when {
@@ -784,26 +795,37 @@ private class TuiApp(
         val entry = selected() ?: return
         val vault = vault ?: return
         val doing = if (copy) "Copying the password of “${entry.title}”…" else "Revealing “${entry.title}”…"
-        val revealed = attempt { worker.run(doing) { vault.reveal(entry.id) } } ?: return
-        revealed.use {
-            if (copy) {
-                val status = clipboard.copySecret(it.latest.secret.password)
-                appLog.info { "entry ${entry.id.take(8)}: password copied to the clipboard ($status)" }
-                message(status)
-            } else {
+        // An unprotected entry opens without the Trezor (its older, protected versions on request).
+        var all = false
+        while (true) {
+            val revealed = attempt { worker.run(doing) { vault.reveal(entry.id, all) } } ?: return
+            revealed.use {
+                if (copy) {
+                    val status = clipboard.copySecret(it.latest.secret.password)
+                    appLog.info { "entry ${entry.id.take(8)}: password copied to the clipboard ($status)" }
+                    message(status)
+                    return
+                }
                 appLog.info { "entry ${entry.id.take(8)}: shown (${it.versions.size} versions)" }
-                // F4 there: edit, with the secrets revealed already (no second confirmation).
-                if (RevealDialog(it, clipboard, settings).showDialog(gui) == RevealDialog.Next.EDIT) edit(already = it)
+                when (RevealDialog(it, clipboard, settings).showDialog(gui)) {
+                    // F4 there: edit, with the secrets revealed already (no second confirmation).
+                    RevealDialog.Next.EDIT -> return edit(already = it)
+                    RevealDialog.Next.ALL -> all = true
+                    null -> return
+                }
             }
         }
     }
 
     private fun add() {
         val vault = vault ?: return
-        val form = EntryDialog(null, settings).showDialog(gui) ?: return
+        val form = EntryDialog(null, settings, protectNew = vault.protectNew).showDialog(gui) ?: return
         val entry = attempt {
             worker.run("Saving “${form.title}”…") {
-                vault.add(form.title, form.username, form.url, Secret(form.password!!, form.secretNote ?: "", form.totp.orEmpty()), form.publicNote)
+                vault.add(
+                    form.title, form.username, form.url, Secret(form.password!!, form.secretNote ?: "", form.totp.orEmpty()), form.publicNote,
+                    protected = form.protect,
+                )
             }
         } ?: return
         search.text = ""
@@ -819,16 +841,22 @@ private class TuiApp(
         var revealed: Revealed? = null
         try {
             val revealSecret = {
-                already ?: attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id) } }?.also { revealed = it }
+                already ?: revealed ?: attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id, all = false) } }?.also { revealed = it }
             }
             val (hasNote, hasTotp) = attempt { worker.run("Opening “${entry.title}”…") { vault.hasSecretNote(entry.id) to vault.hasTotp(entry.id) } } ?: return
-            val form = EntryDialog(entry, settings, revealSecret, hasNote, hasTotp, revealNow = already != null).showDialog(gui) ?: return
+            // An unprotected entry's secrets open right away: revealing them asks nothing.
+            val form = EntryDialog(
+                entry, settings, revealSecret, hasNote, hasTotp,
+                revealNow = already != null || !entry.protected,
+                revealMasked = already == null,
+            ).showDialog(gui) ?: return
             attempt {
                 worker.run("Saving “${form.title}”…") {
                     vault.edit(
                         entry.id, form.title, form.username, form.url, form.password, form.secretNote, form.publicNote,
                         revealed = revealed ?: already,
                         totp = form.totp,
+                        protected = form.protect,
                     )
                 }
             }

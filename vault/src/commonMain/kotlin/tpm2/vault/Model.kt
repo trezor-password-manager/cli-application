@@ -17,7 +17,18 @@ data class Entry(
     val versions: Int = 1,
     /** Where the entry was imported from, e.g. `bitwarden:<item id>`; used to match later imports. */
     val importId: String? = null,
-)
+    /**
+     * Whether the latest version's secrets are sealed to the entry's key, so that revealing them
+     * asks the device. Unprotected ones are encrypted only with the vault (readable once it's open).
+     */
+    val protected: Boolean = true,
+    /** An unprotected entry's secret note (searchable); empty for a protected one. */
+    val openNote: String = "",
+) {
+    /** Without the note: it may be secret. */
+    override fun toString() =
+        "Entry(id=$id, title=$title, username=$username, url=$url, versions=$versions, protected=$protected)"
+}
 
 /** An entry to be added, e.g. from an import. */
 data class NewEntry(
@@ -27,6 +38,8 @@ data class NewEntry(
     val secret: Secret,
     val publicNote: String = "",
     val importId: String? = null,
+    /** Seal the secrets to the entry's key (see [Entry.protected]); `null`: as [Vault.protectNew] says. */
+    val protected: Boolean? = null,
 )
 
 /** An entry's secret part. Each reveal must be confirmed on the device. */
@@ -58,20 +71,30 @@ data class Version(
     val publicNote: String,
     val modified: Long,
     val secret: Secret,
+    /** Whether this version's secrets were sealed to the entry's key. */
+    val protected: Boolean = true,
 )
 
 /**
- * An entry's revealed history, oldest version first. Holds the entry's private key so that a rename
- * right after the reveal needs no second confirmation; [close] it to wipe the key.
+ * An entry's revealed history, oldest version first. Holds the entry's private key (if the device
+ * unwrapped it) so that a rename right after the reveal needs no second confirmation; [close] it to
+ * wipe the key.
  */
 class Revealed internal constructor(
     val entryId: String,
     val versions: List<Version>,
-    internal val privateKey: ByteArray,
+    internal val privateKey: ByteArray?,
+    /**
+     * How many older, protected versions were left out: revealing only the unprotected versions
+     * needs no confirmation (see [Vault.reveal]).
+     */
+    val protectedLeftOut: Int = 0,
 ) : AutoCloseable {
     val latest: Version get() = versions.last()
 
-    override fun close() = privateKey.fill(0)
+    override fun close() {
+        privateKey?.fill(0)
+    }
 }
 
 /**
@@ -161,6 +184,9 @@ internal data class VaultContent(
     /** The vault's name and when it was set; `null` if this doesn't set it. */
     val label: String? = null,
     val labelAt: Long = 0,
+    /** Whether new entries are protected (see [Entry.protected]) and when that was set; `null`: not set here. */
+    val protectNew: Boolean? = null,
+    val protectNewAt: Long = 0,
 )
 
 /** An encrypted file: its content key is stored only wrapped by the device. */
@@ -211,7 +237,7 @@ internal data class StoredEntry(
 
     fun toEntry() = Entry(
         id, current.title, current.username, current.url, current.publicNote, created, current.modified,
-        versions.size, importId,
+        versions.size, importId, protected = current.open == null, openNote = current.open?.note.orEmpty(),
     )
 }
 
@@ -224,8 +250,9 @@ internal data class StoredVersion(
     val url: String = "",
     val publicNote: String = "",
     val modified: Long,
-    val password: SealedValue,
-    val note: SealedValue,
+    /** Sealed to the entry's key; `null` in an unprotected version (see [open]). */
+    val password: SealedValue? = null,
+    val note: SealedValue? = null,
     /** Keyed fingerprints that tell whether a password or note changed without revealing it; hex. */
     val passwordFingerprint: String,
     val noteFingerprint: String,
@@ -234,4 +261,17 @@ internal data class StoredVersion(
     val totpFingerprint: String? = null,
     /** Device ID of the Trezor in use when the version was made. */
     val author: String? = null,
+    /**
+     * An unprotected version's secrets, encrypted only by the record (the vault key); `null` in a
+     * protected one, whose secrets are sealed in [password], [note] and [totp].
+     */
+    val open: OpenSecret? = null,
 )
+
+/** An unprotected version's secrets; [totp] empty: none. */
+@Serializable
+internal data class OpenSecret(val password: String, val note: String = "", val totp: String = "") {
+    override fun toString() = "OpenSecret(***)"
+
+    fun toSecret() = Secret(password, note, totp)
+}

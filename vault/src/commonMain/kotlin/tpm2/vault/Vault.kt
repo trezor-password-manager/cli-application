@@ -62,6 +62,18 @@ class Vault private constructor(
         writeHeader(header.copy(label = new, labelAt = at))
     }
 
+    /**
+     * Whether new entries are protected (see [Entry.protected]): kept in the vault, the same on every
+     * computer. On unless set otherwise.
+     */
+    val protectNew: Boolean get() = content.protectNew ?: true
+
+    /** Sets [protectNew]. Needs no confirmation on the device. */
+    fun setProtectNew(on: Boolean) {
+        if (on == protectNew && content.protectNew != null) return
+        commit(VaultContent(protectNew = on, protectNewAt = now()))
+    }
+
     val entries: List<Entry>
         get() = liveEntries().map { it.toEntry() }
 
@@ -70,19 +82,32 @@ class Vault private constructor(
     /** Entries matching [query]; see [EntryQuery] for the syntax. */
     fun search(query: EntryQuery): List<Entry> = entries.filter(query::matches)
 
-    /** Decrypts all versions of an entry. The device asks the user to confirm, once. */
-    fun reveal(id: String): Revealed {
+    /**
+     * Decrypts the versions of an entry. If any is protected, the device asks the user to confirm,
+     * once, and every version is decrypted. Except when the latest version is unprotected and [all]
+     * is false: then only the unprotected versions are, with no confirmation, and
+     * [Revealed.protectedLeftOut] tells how many were left out.
+     */
+    fun reveal(id: String, all: Boolean = true): Revealed {
         val entry = stored(id)
+        val sealed = entry.versions.count { it.open == null }
+        if (sealed == 0 || (!all && entry.current.open != null)) {
+            val open = entry.versions.filter { it.open != null }
+            vaultLog.info {
+                "vault ${this.id.take(8)}: showing unprotected entry ${Changes.ref(id, entry.current.title)} (${open.size} versions" +
+                    (if (sealed > 0) ", $sealed protected left out)" else ")")
+            }
+            return Revealed(id, open.map { it.toVersion(it.open!!.toSecret()) }, null, protectedLeftOut = sealed)
+        }
         vaultLog.info { "vault ${this.id.take(8)}: revealing entry ${Changes.ref(id, entry.current.title)} (${entry.versions.size} versions; confirm on the Trezor)" }
         val privateKey = unwrap(entry)
         try {
             val publicKey = entry.publicKey.hexToByteArray()
             val versions = entry.versions.map { v ->
-                Version(
-                    v.title, v.username, v.url, v.publicNote, v.modified,
-                    Secret(
-                        SealedBox.open(privateKey, publicKey, v.password, aad(id, PASSWORD)).decodeToString(),
-                        SealedBox.open(privateKey, publicKey, v.note, aad(id, NOTE)).decodeToString(),
+                v.toVersion(
+                    v.open?.toSecret() ?: Secret(
+                        SealedBox.open(privateKey, publicKey, v.password!!, aad(id, PASSWORD)).decodeToString(),
+                        SealedBox.open(privateKey, publicKey, v.note!!, aad(id, NOTE)).decodeToString(),
                         v.totp?.let { SealedBox.open(privateKey, publicKey, it, aad(id, TOTP)).decodeToString() }.orEmpty(),
                     ),
                 )
@@ -111,9 +136,9 @@ class Vault private constructor(
     /** Whether the entry's latest version has a TOTP key (2-step codes), without revealing it. */
     fun hasTotp(id: String): Boolean = stored(id).current.totpFingerprint.let { it != null && it != fingerprint(id, TOTP, "") }
 
-    /** Adds an entry. Needs no confirmation on the device. */
-    fun add(title: String, username: String, url: String, secret: Secret, publicNote: String = ""): Entry =
-        addAll(listOf(NewEntry(title, username, url, secret, publicNote))).single()
+    /** Adds an entry, protected unless [protected] is false. Needs no confirmation on the device. */
+    fun add(title: String, username: String, url: String, secret: Secret, publicNote: String = "", protected: Boolean = protectNew): Entry =
+        addAll(listOf(NewEntry(title, username, url, secret, publicNote, protected = protected))).single()
 
     /**
      * Adds many entries and writes the vault once. Needs no confirmation on the device.
@@ -133,6 +158,10 @@ class Vault private constructor(
      * confirmation on the device. A new title or username is what the device shows from then on:
      * the key is re-wrapped under it right away if [revealed] holds it, otherwise at the next reveal
      * (which unwraps it anyway, so it costs no extra confirmation).
+     *
+     * [protected] changes whether the new version's secrets are sealed (see [Entry.protected]).
+     * Protecting needs no confirmation. Unprotecting needs the current secrets: those not given are
+     * taken from [revealed], so reveal the entry first (older versions stay as they were stored).
      */
     fun edit(
         id: String,
@@ -144,10 +173,11 @@ class Vault private constructor(
         publicNote: String? = null,
         revealed: Revealed? = null,
         totp: String? = null,
+        protected: Boolean? = null,
     ): Entry {
         totp?.let { require(Totp.isValid(it)) { "That's not a TOTP key (an otpauth:// address or a base32 secret)" } }
         val old = stored(id)
-        val updated = changed(old, title, username, url, publicNote, password, note, now(), totp?.trim())
+        val updated = changed(old, title, username, url, publicNote, password, note, now(), totp?.trim(), protected, revealed)
             ?.let { relabeled(it, revealed) }
             ?: return old.toEntry()
         commit(VaultContent(entries = listOf(updated.delta())))
@@ -416,14 +446,10 @@ class Vault private constructor(
                 url = new.url,
                 publicNote = new.publicNote,
                 modified = now,
-                password = SealedBox.seal(publicKey, new.secret.password.encodeToByteArray(), aad(id, PASSWORD)),
-                note = SealedBox.seal(publicKey, new.secret.note.encodeToByteArray(), aad(id, NOTE)),
-                passwordFingerprint = fingerprint(id, PASSWORD, new.secret.password),
-                noteFingerprint = fingerprint(id, NOTE, new.secret.note),
-                totp = new.secret.totp.trim().takeIf { it.isNotEmpty() }?.let { SealedBox.seal(publicKey, it.encodeToByteArray(), aad(id, TOTP)) },
-                totpFingerprint = new.secret.totp.trim().takeIf { it.isNotEmpty() }?.let { fingerprint(id, TOTP, it) },
+                passwordFingerprint = "",
+                noteFingerprint = "",
                 author = author,
-            )
+            ).withSecrets(id, publicKey, new.secret, new.protected ?: protectNew)
             return StoredEntry(
                 id = id,
                 created = now,
@@ -438,10 +464,14 @@ class Vault private constructor(
         }
     }
 
-    /** [old] with a new version holding the changes, or `null` if nothing differs. */
+    /**
+     * [old] with a new version holding the changes, or `null` if nothing differs. [protect] `null`
+     * keeps the protection; [revealed] gives the current secrets when unprotecting.
+     */
     private fun changed(
         old: StoredEntry, title: String?, username: String?, url: String?, publicNote: String?,
         password: String?, note: String?, now: Long, totp: String? = null,
+        protect: Boolean? = null, revealed: Revealed? = null,
     ): StoredEntry? {
         val current = old.current
         val newTitle = title ?: current.title
@@ -456,9 +486,22 @@ class Vault private constructor(
         )
         val currentTotpPrint = current.totpFingerprint ?: fingerprint(old.id, TOTP, "")
         val totpPrint = totp?.let { fingerprint(old.id, TOTP, it) }?.takeIf { it != currentTotpPrint }
-        if (version == current && passwordPrint == null && notePrint == null && totpPrint == null) return null
+        val wasProtected = current.open == null
+        val protected = protect ?: wasProtected
+        if (version == current && passwordPrint == null && notePrint == null && totpPrint == null && protected == wasProtected) return null
 
         val publicKey = old.publicKey.hexToByteArray()
+        if (!protected || !wasProtected) {
+            // In the clear before or after: all three secrets are needed, given or the current ones.
+            val known = current.open?.toSecret() ?: revealed?.takeIf { it.entryId == old.id && it.latest.protected }?.latest?.secret
+            fun value(given: String?, of: (Secret) -> String) =
+                given ?: known?.let(of) ?: throw IllegalStateException("Reveal the entry first: unprotecting it needs its secrets")
+            val secret = Secret(value(password) { it.password }, value(note) { it.note }, value(totp) { it.totp })
+            return old.copy(
+                versions = old.versions + version.copy(id = newVersionId(), modified = now, author = author)
+                    .withSecrets(old.id, publicKey, secret, protected),
+            )
+        }
         return old.copy(
             versions = old.versions + version.copy(
                 id = newVersionId(),
@@ -472,6 +515,33 @@ class Vault private constructor(
                 totpFingerprint = if (totpPrint == null) current.totpFingerprint else totp!!.takeIf { it.isNotEmpty() }?.let { totpPrint },
             ),
         )
+    }
+
+    /** This version as revealed, with [secret]. */
+    private fun StoredVersion.toVersion(secret: Secret) =
+        Version(title, username, url, publicNote, modified, secret, protected = open == null)
+
+    /**
+     * This version with [secret] stored: sealed to [publicKey] if [protected], otherwise in the clear
+     * (the record's encryption only); with its fingerprints.
+     */
+    private fun StoredVersion.withSecrets(entryId: String, publicKey: ByteArray, secret: Secret, protected: Boolean): StoredVersion {
+        val totp = secret.totp.trim()
+        val prints = copy(
+            passwordFingerprint = fingerprint(entryId, PASSWORD, secret.password),
+            noteFingerprint = fingerprint(entryId, NOTE, secret.note),
+            totpFingerprint = totp.takeIf { it.isNotEmpty() }?.let { fingerprint(entryId, TOTP, it) },
+        )
+        return if (protected) {
+            prints.copy(
+                password = SealedBox.seal(publicKey, secret.password.encodeToByteArray(), aad(entryId, PASSWORD)),
+                note = SealedBox.seal(publicKey, secret.note.encodeToByteArray(), aad(entryId, NOTE)),
+                totp = totp.takeIf { it.isNotEmpty() }?.let { SealedBox.seal(publicKey, it.encodeToByteArray(), aad(entryId, TOTP)) },
+                open = null,
+            )
+        } else {
+            prints.copy(password = null, note = null, totp = null, open = OpenSecret(secret.password, secret.note, totp))
+        }
     }
 
     /** Re-wraps the private key if the device label (title or username) changed and [revealed] holds the key. */

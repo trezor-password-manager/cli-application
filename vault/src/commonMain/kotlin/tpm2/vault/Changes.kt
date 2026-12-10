@@ -19,7 +19,8 @@ internal class Changes(before: VaultContent, after: VaultContent) {
         for (e in after.entries) {
             val was = old[e.id]
             when {
-                was == null && e.visible -> out += "entry added ${ref(e.id, e.current.title)} (${plural(e.versions.size, "version")})"
+                was == null && e.visible -> out += "entry added ${ref(e.id, e.current.title)} (${plural(e.versions.size, "version")}" +
+                    (if (e.current.open != null) ", unprotected)" else ")")
                 was == null -> out += "entry ${ref(e.id, null)} seen removed already"
                 was.visible && !e.visible -> out += "entry removed ${ref(e.id, was.current.title)} (marked removed: ${plural(e.removed.size, "version")})"
                 else -> {
@@ -28,8 +29,13 @@ internal class Changes(before: VaultContent, after: VaultContent) {
                     val gone = e.removed - was.removed
                     if (added.isNotEmpty()) {
                         val current = if (e.current.id != was.versions.lastOrNull()?.id) ", now current: ${e.current.id.take(8)}" else ""
+                        val protection = when {
+                            was.versions.isEmpty() || (e.current.open == null) == (was.current.open == null) -> ""
+                            e.current.open == null -> ", now protected"
+                            else -> ", now unprotected"
+                        }
                         out += "entry changed ${ref(e.id, e.current.title)}: +${plural(added.size, "version")} " +
-                            added.joinToString(", ", "[", "]") { it.id.take(8) } + current
+                            added.joinToString(", ", "[", "]") { it.id.take(8) } + current + protection
                     }
                     if (gone.isNotEmpty() && e.visible) out += "entry ${ref(e.id, e.current.title)}: versions marked removed ${gone.joinToString(", ", "[", "]") { it.take(8) }}"
                     if (e.keyAt != was.keyAt) out += "entry ${ref(e.id, e.current.title)}: key re-wrapped"
@@ -45,6 +51,9 @@ internal class Changes(before: VaultContent, after: VaultContent) {
                 !was.removed && f.removed -> out += "file removed ${ref(f.id, was.name)} (its encrypted content can be deleted)"
                 was.at != f.at -> out += "file details changed ${ref(f.id, f.name)}"
             }
+        }
+        if (before.protectNew != after.protectNew && after.protectNew != null) {
+            out += "new entries ${if (after.protectNew) "protected" else "unprotected"}"
         }
         if (before.label != after.label) out += "vault renamed" + if (vaultLog.isDebugEnabled()) " to “${after.label}”" else ""
         lines = out

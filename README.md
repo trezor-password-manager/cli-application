@@ -36,6 +36,18 @@ records ───(vault key, 1 confirmation on device)──▶ list of entries,
 public key, adding entries and versions (editing, importing) needs **no confirmation**, and one
 reveal decrypts the entry's whole history.
 
+**Unprotected entries.** For passwords that matter less, an entry can skip the entry layer: its
+password, secret note and 2FA key are then kept in the clear *inside* the vault layer (in the
+records encrypted with the vault key), so once the vault is open they're shown and copied without
+asking the Trezor, and the secret note is searchable. Malware that has opened the vault can read
+them. *Protect* in the entry form (`--protect` / `--no-protect` on the command line) chooses, per
+entry; new entries start as the vault's setting says (Settings › General › *Protect new entries*,
+on by default; kept in the vault, the same on every computer, and followed by imports). Protecting
+an entry later needs no confirmation (sealing needs only the public key); unprotecting a protected
+one needs its secrets, so it reveals it first (one confirmation). Either way, the versions made
+before stay as they were stored: protecting doesn't hide an older unprotected version in the
+history, and an unprotected entry's older, protected versions still need a confirmation to be shown.
+
 All keys are random and stored only *wrapped* by the Trezor's
 [`CipherKeyValue`](https://github.com/satoshilabs/slips/blob/master/slip-0011.md) operation:
 wrapped with `CipherKeyValue(encrypt, key)`, recovered with `CipherKeyValue(decrypt, wrapped)`.
@@ -163,6 +175,10 @@ snapshot holds everything. Both have the same shape:
           "passwordFingerprint": "<hex, 16 bytes>",
           "noteFingerprint": "<hex, 16 bytes>",
           "author": "<device ID of the Trezor that made this version>"
+        },
+        {
+          "id": "…", "title": "GitHub", "modified": 1764600000000, "passwordFingerprint": "…", "noteFingerprint": "…",
+          "open": { "password": "…", "note": "…", "totp": "…" }
         }
       ],
       "removed": [ "<IDs of versions a removal saw>" ]
@@ -174,9 +190,15 @@ snapshot holds everything. Both have the same shape:
       "at": 1764500000000, "removed": false }
   ],
   "label": "Personal",
-  "labelAt": 1764500000000
+  "labelAt": 1764500000000,
+  "protectNew": true,
+  "protectNewAt": 1764500000000
 }
 ```
+
+A version is protected (`password`, `note` and `totp` sealed to the entry's key) or unprotected
+(`open`: the same three in the clear, encrypted only with the record); the entry is as its latest
+version is. `protectNew` is the vault's setting for new entries.
 
 **Merging.** The vault is all its records merged. Merging gives the same result in any order and
 never conflicts, which is what makes syncing safe:
@@ -185,8 +207,8 @@ never conflicts, which is what makes syncing safe:
   time both add a version; the later one is current, and the other stays in the history.
 - A removal names the versions it saw. They're gone; a version added meanwhile on another computer
   brings the entry back (with just that version), so no edit is lost.
-- The device label (wrapped key), the import ID, a file's name and note, and the vault's name: the
-  latest wins.
+- The device label (wrapped key), the import ID, a file's name and note, the vault's name and
+  whether new entries are protected: the latest wins.
 - A file removal is final.
 
 The times come from a hybrid clock: a change is stamped "now", but always later than every change
@@ -397,7 +419,8 @@ delete files (`RemoteStore` in `vault/src/jvmMain/kotlin/tpm2/sync/`).
 Run `tpm2` without a command (or `tpm2 tui`) for a Midnight Commander–style interface. It starts
 with the vault dialog (the one used last highlighted: Enter), connects to the Trezor and unlocks the
 vault once (PIN, passphrase and one confirmation), then keeps the session open: browsing and
-searching need nothing more, and each reveal is one confirmation on the device. If there's no vault
+searching need nothing more, and each reveal is one confirmation on the device (none for an
+unprotected entry). If there's no vault
 yet, F7 in the dialog creates one.
 
 ```
@@ -436,8 +459,8 @@ while, like F3's copy (30 s; Settings › This computer).
 
 | Key | Action |
 |---|---|
-| Enter, F2 | reveal the entry and its history (confirm on the Trezor): the password, the 2FA key and its live code, the secret note; there F4 edits it without another confirmation, F5 copies the code, F7/F8 page through versions |
-| F3, Ctrl+C | copy the password to the clipboard (confirm on the Trezor) |
+| Enter, F2 | reveal the entry and its history (confirm on the Trezor, unless the entry is unprotected): the password, the 2FA key and its live code, the secret note; there F4 edits it without another confirmation, F5 copies the code, F7/F8 page through versions, F9 shows an unprotected entry's older, protected versions too (confirm) |
+| F3, Ctrl+C | copy the password to the clipboard (confirm on the Trezor, unless the entry is unprotected) |
 | F4 / F7, Ins / F8, Del | edit / new entry / delete |
 | F5 | import from Bitwarden (see [Importing](#importing)) |
 | F6 | switch to encrypted files (and back) |
@@ -485,9 +508,12 @@ shows hidden files, and you can also type a name or path (`~` is your home folde
 Every dialog has its own key bar in the same style (the main one is hidden while a dialog is open):
 F2 saves or confirms, F10 or Esc cancels or closes. Feedback such as "Password copied" appears on the
 bottom line of the screen and fades after a few seconds (it's in the log too); errors still open a dialog to be
-dismissed. In the entry form F3 generates a password, and
+dismissed. In the entry form F1 explains the fields, F3 generates a password, and
 when editing, F4 reveals the current password, secret note and 2FA key (one confirmation on the
 Trezor) so you can see and change them; renaming the entry afterwards needs no second confirmation.
+*Protect*, before the password on its line, says whether the entry is protected (see *Unprotected
+entries* above); an unprotected entry's secrets are open in the form right away. The details under
+the list say whether the selected entry is protected.
 When revealing an entry, F2 shows or hides the password, F3 copies it, F4 copies the 2FA code, F6
 copies the username, and F7 / F8 (or PgUp / PgDn) page through older versions; the header says which
 fields changed.
@@ -495,14 +521,15 @@ fields changed.
 **2-step codes (TOTP).** An entry can hold the key for the 6-digit codes of an authenticator app:
 in the entry form, *2FA key* takes the `otpauth://totp/…` address (what the site's QR code holds;
 most sites also offer it as text) or the secret shown for typing in (`JBSW Y3DP …`). The live code
-shows next to it (F5 copies it), and in the revealed entry (F4 copies it), with the seconds it has left. The key is sealed like the
-password, so seeing a code asks the Trezor. Bitwarden imports bring their TOTP keys along. Keep
+shows next to it (F5 copies it), and in the revealed entry (F4 copies it), with the seconds it has left. The key is kept like the
+password, so seeing a code asks the Trezor if the entry is protected. Bitwarden imports bring their TOTP keys along. Keep
 a second factor elsewhere too if you want the password and the code not to depend on the same
 device.
 
 **Settings** (F9; F1 there explains each tab):
-- *General*: the open vault's name, its folder, and the Trezors known to open it, each *armed*
-  (connected and unlocked), *locked* or *missing*; F6 changes the vault.
+- *General*: the open vault's name, *Protect new entries* (see *Unprotected entries* above), its
+  folder, and the Trezors known to open it, each *armed* (connected and unlocked), *locked* or
+  *missing*; F6 changes the vault.
 - *This computer*:
   - *Privacy mode* (on by default): passwords are masked, typed twice in the entry form while
     hidden (once after a reveal shows them) and shown only after pressing Show. Turn it off to type
@@ -535,14 +562,17 @@ tpm2 [--dir FOLDER] [--vault ID] [<command>]
   label [NAME]           show or change the vault's name
   list  [QUERY...]       unlock the vault and list entries, optionally only matching ones
   show  <entry> [--history]
-                         reveal an entry's password, 2FA code and note (confirm on device);
-                         --history shows every version
+                         reveal an entry's password, 2FA code and note (confirm on device,
+                         unless it's unprotected); --history shows every version
   add   --title T [--username U] [--url URL] [--public-note TEXT] [--generate] [--totp]
+        [--protect | --no-protect]
                          add an entry; asks for (or generates) the password,
-                         then asks for the secret note (and the 2FA key)
+                         then asks for the secret note (and the 2FA key);
+                         protected or not as the vault's setting says, unless given
   edit  <entry> [--title T] [--username U] [--url URL] [--public-note TEXT]
-                [--password | --generate] [--note] [--totp]
-                         change an entry (--totp: a new 2FA key; empty removes it)
+                [--password | --generate] [--note] [--totp] [--protect | --no-protect]
+                         change an entry (--totp: a new 2FA key; empty removes it;
+                         --no-protect on a protected entry confirms once)
   remove <entry>         delete an entry
   import FILE [--format F] [--dry-run]
                          import entries from another password manager
@@ -599,7 +629,8 @@ tpm2 list url:github.com                # consecutive words
 tpm2 list 'note:"work account"'         # a phrase
 ```
 
-Fields: `title`, `username` (or `user`), `url`, `note` (the public note).
+Fields: `title`, `username` (or `user`), `url`, `note` (the public note, and the secret note of
+unprotected entries; plain words search those too).
 
 `<entry>` is a prefix of an entry's ID (as printed by `list`) or its exact title (case-insensitive).
 

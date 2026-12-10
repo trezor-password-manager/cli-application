@@ -32,10 +32,14 @@ import kotlin.test.assertTrue
 class TuiTest {
     /** A Trezor stand-in like the vault tests' one: deterministic, keyed by its "seed". */
     private class FakeTrezor(private val seed: Int, private val hint: DeviceHint) : SessionDevice {
+        /** How many times it would have asked to confirm. */
+        @Volatile var confirmations = 0
+
         override fun cipherKeyValue(
             path: String, label: String, value: ByteArray,
             encrypt: Boolean, askOnEncrypt: Boolean, askOnDecrypt: Boolean,
         ): ByteArray {
+            if (if (encrypt) askOnEncrypt else askOnDecrypt) confirmations++
             val pad = "$seed|$path|$label|$askOnEncrypt|$askOnDecrypt".hashCode()
             return ByteArray(value.size) { i -> (value[i].toInt() xor (pad shr (i % 4 * 8)) xor i * 31).toByte() }
         }
@@ -409,7 +413,8 @@ class TuiTest {
         val closed = waitFor(terminal) { "Edit entry" in it }
         assertTrue(closed.lines().any { "2FA key" in it && "none" in it && "Add" in it }, closed)
         terminal.addInput(KeyStroke(KeyType.F4)) // reveal: everything opens
-        val open = waitFor(terminal) { "authenticator app" in it }
+        val open = waitFor(terminal) { "F5 Copy code" in it }
+        assertTrue("F5 Copy code" in open, open)
         assertTrue("revealed" !in open, open)
         assertTrue("Repeat" !in open, "shown in plain sight: typed once\n$open")
         terminal.addInput(KeyStroke(KeyType.Tab)) // from the password to the key
@@ -454,6 +459,80 @@ class TuiTest {
         Vault.open(folder.vaults().single().storage(), FakeTrezor(1, DeviceHint("dev1", "Black belt"))).use { vault ->
             val entry = vault.entries.single()
             assertEquals(Secret("pw", "", key), vault.reveal(entry.id).latest.secret)
+        }
+    }
+
+    @Test
+    fun unprotectedEntriesAreShownWithoutTheTrezor() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val (terminal, ui) = start(trezor, rows = 40)
+        waitFor(terminal) { "GitHub" in it && "Black belt" in it }
+        val protectedRow = Regex("""Protected +yes""")
+        assertTrue(protectedRow.containsMatchIn(waitFor(terminal) { protectedRow.containsMatchIn(it) }))
+
+        // The vault's setting: new entries unprotected.
+        terminal.addInput(KeyStroke(KeyType.F9))
+        val settings = waitFor(terminal) { "Protect new entries" in it }
+        assertTrue(settings.lines().any { "Protect new entries" in it && "[x]" in it }, settings)
+        // Tab to the box (it has the focus colors then), Space unchecks it.
+        fun boxFocused(): Boolean {
+            val text = screenText(terminal)
+            val row = text.lines().indexOfFirst { "Protect new entries" in it }
+            val col = text.lines()[row].indexOf("[x]")
+            return col >= 0 && terminal.getBufferCharacter(TerminalPosition(col, row)).backgroundColor == Colors.focusedBackground
+        }
+        repeat(6) {
+            if (!boxFocused()) {
+                terminal.addInput(KeyStroke(KeyType.Tab))
+                Thread.sleep(150)
+            }
+        }
+        assertTrue(boxFocused(), screenText(terminal))
+        terminal.addInput(KeyStroke(' ', false, false))
+        val unchecked = waitFor(terminal) { it.lines().any { l -> "Protect new entries" in l && "[ ]" in l } }
+        assertTrue(unchecked.lines().any { "Protect new entries" in it && "[ ]" in it }, unchecked)
+        terminal.addInput(KeyStroke(KeyType.F2))
+        waitFor(terminal) { "Protect new entries" !in it }
+
+        // F7: Protect on the password's line, as the vault says; F1 explains (the 2FA key too).
+        terminal.addInput(KeyStroke(KeyType.F7))
+        val form = waitFor(terminal) { "New entry" in it }
+        assertTrue(form.lines().any { "Password" in it && "[ ] Protect" in it }, form)
+        assertTrue("authenticator app" !in form, "the hint is in the help now\n$form")
+        terminal.addInput(KeyStroke(KeyType.F1))
+        val help = waitFor(terminal) { "authenticator app" in it }
+        assertTrue("Protect" in help && "without asking" in help && "Fields" in help, "all of it fits\n$help")
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "authenticator app" !in it }
+        "Forum".forEach { terminal.addInput(KeyStroke(it, false, false)) }
+        terminal.addInput(KeyStroke(KeyType.F3)) // generate
+        terminal.addInput(KeyStroke(KeyType.F2))
+        val unprotectedRow = Regex("""Protected +no""")
+        val saved = waitFor(terminal) { "New entry" !in it && unprotectedRow.containsMatchIn(it) }
+        assertTrue(unprotectedRow.containsMatchIn(saved), saved)
+
+        // Shown, copied and edited without a confirmation.
+        val before = trezor.confirmations
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val shown = waitFor(terminal) { "unprotected" in it && "Version" in it }
+        assertTrue(shown.lines().any { "Version" in it && "unprotected" in it }, shown)
+        terminal.addInput(KeyStroke(KeyType.F4))
+        val editing = waitFor(terminal) { "Edit entry" in it }
+        assertTrue(editing.lines().any { "Password" in it && "[ ] Protect" in it }, editing)
+        assertTrue("Change" !in editing, "the secrets are open\n$editing")
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Edit entry" !in it }
+        terminal.addInput(KeyStroke(KeyType.F3))
+        waitFor(terminal) { "copied" in it.lines().last() }
+        assertEquals(before, trezor.confirmations, "nothing asked the Trezor")
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+
+        val folder = AppFolder(dir.resolve("data"))
+        Vault.open(folder.vaults().single().storage(), FakeTrezor(1, DeviceHint("dev1", "Black belt"))).use { vault ->
+            assertTrue(!vault.protectNew)
+            assertTrue(!vault.entries.single { it.title == "Forum" }.protected)
+            assertTrue(vault.entries.single { it.title == "GitHub" }.protected)
         }
     }
 

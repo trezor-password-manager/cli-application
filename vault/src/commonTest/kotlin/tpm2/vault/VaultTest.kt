@@ -432,6 +432,113 @@ class VaultTest {
     }
 
     @Test
+    fun unprotectedEntriesRevealWithoutConfirmationAndTheirNoteIsSearchable() {
+        val id = Vault.create(storage, device).use {
+            it.add("Forum", "pavel", "", Secret("pw", "recovery words", "JBSWY3DPEHPK3PXP"), protected = false).id
+        }
+        assertFalse(storage.blobs.values.any { "recovery" in it.decodeToString() || "pw" == it.decodeToString() }, "still encrypted by the vault")
+        reopen().use { vault ->
+            val before = device.confirmations
+            val entry = vault.entry(id)
+            assertFalse(entry.protected)
+            assertEquals("recovery words", entry.openNote)
+            assertEquals(listOf(id), vault.search(EntryQuery.parse("note:recovery")).map { it.id })
+            assertEquals(listOf(id), vault.search(EntryQuery.parse("words")).map { it.id })
+            vault.reveal(id).use { r ->
+                assertEquals(Secret("pw", "recovery words", "JBSWY3DPEHPK3PXP"), r.latest.secret)
+                assertFalse(r.latest.protected)
+                assertEquals(0, r.protectedLeftOut)
+            }
+            assertTrue(vault.hasSecretNote(id))
+            assertTrue(vault.hasTotp(id))
+            assertEquals(before, device.confirmations, "nothing to confirm")
+        }
+    }
+
+    @Test
+    fun protectedEntriesKeepTheirNoteOutOfTheSearch() {
+        Vault.create(storage, device).use { vault ->
+            val entry = vault.add("Bank", "pavel", "", Secret("pw", "recovery words"))
+            assertTrue(entry.protected)
+            assertEquals("", entry.openNote)
+            assertTrue(vault.search(EntryQuery.parse("recovery")).isEmpty())
+        }
+    }
+
+    @Test
+    fun theDefaultProtectionIsAVaultSetting() {
+        Vault.create(storage, device).use { vault ->
+            assertTrue(vault.protectNew, "protected unless set otherwise")
+            vault.setProtectNew(false)
+            assertFalse(vault.add("A", "", "", Secret("pw")).protected)
+            assertTrue(vault.add("B", "", "", Secret("pw"), protected = true).protected)
+        }
+        val other = storage.copy()
+        reopen().use { vault ->
+            assertFalse(vault.protectNew, "kept in the vault")
+            val plan = vault.planImport(listOf(NewEntry("Imported", "", "", Secret("pw"))))
+            vault.applyImport(plan)
+            assertFalse(vault.entries.single { it.title == "Imported" }.protected, "imports follow the setting")
+        }
+        // Set on two computers: the later wins on both.
+        Vault.open(other, device).use { it.setProtectNew(true) }
+        storage.exchange(other)
+        reopen().use { assertTrue(it.protectNew) }
+        Vault.open(other, device).use { assertTrue(it.protectNew) }
+    }
+
+    @Test
+    fun unprotectingNeedsTheRevealAndKeepsOlderVersionsSealed() {
+        val id = Vault.create(storage, device).use { it.add("Shop", "pavel", "", Secret("old", "n")).id }
+        reopen().use { vault ->
+            assertFailsWith<IllegalStateException> { vault.edit(id, protected = false) }
+            vault.reveal(id).use { revealed -> vault.edit(id, password = "new", protected = false, revealed = revealed) }
+            val entry = vault.entry(id)
+            assertFalse(entry.protected)
+            assertEquals("n", entry.openNote, "the secrets not changed came from the reveal")
+
+            val before = device.confirmations
+            vault.reveal(id, all = false).use { r ->
+                assertEquals(listOf("new"), r.versions.map { it.secret.password })
+                assertEquals(1, r.protectedLeftOut)
+            }
+            assertEquals(before, device.confirmations, "only the unprotected version: no confirmation")
+            vault.reveal(id).use { r -> assertEquals(listOf("old", "new"), r.versions.map { it.secret.password }) }
+            assertEquals(before + 1, device.confirmations, "the whole history confirms once")
+        }
+    }
+
+    @Test
+    fun protectingNeedsNoConfirmationAndThenRevealingDoes() {
+        val id = Vault.create(storage, device).use { it.add("Shop", "pavel", "", Secret("pw", "n", "JBSWY3DPEHPK3PXP"), protected = false).id }
+        reopen().use { vault ->
+            val before = device.confirmations
+            vault.edit(id, protected = true)
+            assertEquals(before, device.confirmations, "sealing needs only the public key")
+            assertTrue(vault.entry(id).protected)
+            assertEquals("", vault.entry(id).openNote)
+            vault.reveal(id).use { r -> assertEquals(Secret("pw", "n", "JBSWY3DPEHPK3PXP"), r.latest.secret) }
+            assertEquals(before + 1, device.confirmations)
+            assertEquals(vault.entry(id).versions, vault.edit(id, protected = true).versions, "no change, no version")
+        }
+    }
+
+    @Test
+    fun editingAnUnprotectedEntryKeepsItUnprotected() {
+        val id = Vault.create(storage, device).use { it.add("Shop", "pavel", "", Secret("pw", "n"), protected = false).id }
+        reopen().use { vault ->
+            vault.edit(id, note = "changed")
+            vault.edit(id, title = "Shop 2")
+            val entry = vault.entry(id)
+            assertFalse(entry.protected)
+            assertEquals(3, entry.versions)
+            assertEquals("changed", entry.openNote)
+            vault.edit(id, password = "pw")
+            assertEquals(3, vault.entry(id).versions, "the same password: nothing changed")
+        }
+    }
+
+    @Test
     fun createRefusesToOverwrite() {
         Vault.create(storage, device).close()
         assertFailsWith<VaultExistsException> { Vault.create(storage, device) }

@@ -1,7 +1,8 @@
 package tpm2.vault
 
 /**
- * A search over the public fields of entries (title, username, URL, public note).
+ * A search over the public fields of entries (title, username, URL, public note), and the secret
+ * note of unprotected entries.
  *
  * The query is a list of terms separated by spaces; an entry matches when **every** term matches.
  * A term is either `word`, which may match any field, or `field:word`, which must match that field:
@@ -10,7 +11,8 @@ package tpm2.vault
  *     username:pavel url:github
  *     note:"two words"
  *
- * Fields: `title`, `username` (or `user`), `url`, `note` (the public note).
+ * Fields: `title`, `username` (or `user`), `url`, `note` (the public note, and an unprotected entry's
+ * secret note).
  *
  * Matching is by whole words and ignores case. Text is split into words at every character that
  * isn't a letter or a digit, so `https://github.com/pavel` has the words `https`, `github`, `com`
@@ -26,18 +28,18 @@ class EntryQuery private constructor(private val terms: List<Term>) {
     enum class Field(vararg val names: String) {
         TITLE("title"), USERNAME("username", "user"), URL("url"), NOTE("note");
 
-        fun of(entry: Entry): String = when (this) {
-            TITLE -> entry.title
-            USERNAME -> entry.username
-            URL -> entry.url
-            NOTE -> entry.publicNote
+        fun of(entry: Entry): List<String> = when (this) {
+            TITLE -> listOf(entry.title)
+            USERNAME -> listOf(entry.username)
+            URL -> listOf(entry.url)
+            NOTE -> listOf(entry.publicNote, entry.openNote)
         }
     }
 
     private class Term(val field: Field?, val words: List<String>) {
         fun matches(entry: Entry): Boolean {
             val fields = field?.let { listOf(it) } ?: Field.entries
-            return fields.any { containsSequence(words(it.of(entry)), words) }
+            return fields.any { f -> f.of(entry).any { containsSequence(words(it), words) } }
         }
     }
 

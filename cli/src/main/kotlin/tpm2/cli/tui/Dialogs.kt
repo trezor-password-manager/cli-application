@@ -254,6 +254,8 @@ internal data class EntryForm(
     val secretNote: String?,
     /** The TOTP key; empty: none. */
     val totp: String? = null,
+    /** Seal the secrets to the entry's key, so revealing them asks the Trezor. */
+    val protect: Boolean = true,
 )
 
 /**
@@ -264,6 +266,10 @@ internal data class EntryForm(
  * (or add a note or key if [hasNote] or [hasTotp] is false). [reveal] (one confirmation on the
  * Trezor) opens them with the current values filled in; it returns `null` if revealing failed (it
  * reports the error). An open 2FA key shows its live code.
+ *
+ * *Protect* (on the password's line) seals the secrets to the entry's key; it starts as the entry
+ * is, or for a new one as [protectNew] says. Unprotecting a protected entry needs its secrets: saving
+ * reveals it first (one confirmation) if it isn't yet.
  */
 internal class EntryDialog(
     existing: Entry?,
@@ -273,10 +279,17 @@ internal class EntryDialog(
     hasTotp: Boolean = false,
     /** Open the secrets right away (they're revealed already, e.g. coming from the reveal window). */
     revealNow: Boolean = false,
+    /** Whether a new entry starts protected (the vault's setting). */
+    protectNew: Boolean = true,
+    /** With [revealNow]: keep the password masked in privacy mode (it wasn't shown before). */
+    revealMasked: Boolean = false,
 ) : ResultDialog<EntryForm>(if (existing == null) "New entry" else "Edit entry") {
     override val confirmDiscard = true
 
     private var revealed: Secret? = null
+
+    /** Set when saving revealed the secrets (to unprotect): the caller holds them. */
+    private var revealedForSave = false
 
     init {
         val privacy = settings.privacyMode
@@ -286,6 +299,12 @@ internal class EntryDialog(
         val publicNote = field(existing?.publicNote ?: "", rows = 3)
         val password = field().apply { if (privacy) setMask('*'); secret = true }
         val repeat = field().apply { setMask('*'); secret = true }
+        val protect = CheckBox(PROTECT).setChecked(existing?.protected ?: protectNew)
+        /** The password (or its closed row) after the Protect box; the repeat lined up with it. */
+        fun afterProtect(component: Component, box: Boolean) = Panel(BorderLayout()).apply {
+            addComponent(if (box) protect else EmptySpace(TerminalSize(4 + PROTECT.length, 1)), BorderLayout.Location.LEFT)
+            addComponent(component, BorderLayout.Location.CENTER)
+        }
         val generated = hint("")
         val secretNote = field(rows = 4).apply { secret = true }
         val noteHint = hint("")
@@ -327,12 +346,12 @@ internal class EntryDialog(
             row("Public note", Colors.note, publicNote)
             note(EmptySpace())
             if (passwordOpen) {
-                row("Password", Colors.secret, password)
+                row("Password", Colors.secret, afterProtect(password, box = true))
                 // Typed twice only while hidden: a shown password can be checked by eye.
-                if (privacy && password.mask != null) row("Repeat", Colors.secret, repeat)
+                if (privacy && password.mask != null) row("Repeat", Colors.secret, afterProtect(repeat, box = false))
                 note(generated)
             } else {
-                row("Password", Colors.secret, closed("saved", "Change") { openPassword() })
+                row("Password", Colors.secret, afterProtect(closed("saved", "Change") { openPassword() }, box = true))
             }
             if (totpOpen) {
                 row("2FA key", Colors.secret, totpRow)
@@ -368,11 +387,10 @@ internal class EntryDialog(
         openTotp = {
             if (!totpOpen) {
                 totpOpen = true
-                totpHint.text = if (hasTotp) "Leave empty to keep the current key." else HINT_TOTP
+                totpHint.text = if (hasTotp) "Leave empty to keep the current key." else ""
                 reopen(totp)
             }
         }
-        if (existing == null) totpHint.text = HINT_TOTP
         openNote = {
             if (!noteOpen) {
                 noteOpen = true
@@ -382,7 +400,15 @@ internal class EntryDialog(
         }
         buildForm()
 
-        val save = {
+        val save: () -> Unit = save@{
+            // Unprotecting needs the secrets as they are: reveal them now if they aren't yet.
+            if (existing?.protected == true && !protect.isChecked && revealed == null && reveal != null && !revealedForSave) {
+                if (reveal() == null) {
+                    error.text = "Unprotecting needs the secrets: confirm on the Trezor, or check Protect again."
+                    return@save
+                }
+                revealedForSave = true
+            }
             error.text = when {
                 title.text.isBlank() -> "The title must not be empty."
                 existing == null && password.text.isEmpty() -> "Enter a password."
@@ -410,6 +436,7 @@ internal class EntryDialog(
                             totp.text.isBlank() && revealed == null -> null
                             else -> totp.text.trim()
                         },
+                        protect = protect.isChecked,
                     ))
                     ""
                 }
@@ -452,7 +479,7 @@ internal class EntryDialog(
                         setMasked(false)
                         generated.text = ""
                         noteHint.text = ""
-                        totpHint.text = if (secret.totp.isEmpty()) HINT_TOTP else ""
+                        totpHint.text = ""
                         reopen(password)
                     }
                 }
@@ -469,6 +496,7 @@ internal class EntryDialog(
         }
         keys = {
             listOfNotNull(
+                Key(KeyType.F1, "Help") { help(existing != null) },
                 Key(KeyType.F2, "Save", save),
                 Key(KeyType.F3, "Generate", generate),
                 revealKey(),
@@ -484,21 +512,63 @@ internal class EntryDialog(
             *keys(),
         )
         if (revealNow) revealKey()?.action?.invoke()
+        if (revealNow && revealMasked && privacy && revealed != null) {
+            // Opened without asking (unprotected): masked, as before it was revealed.
+            repeat.text = password.text
+            setMasked(true)
+            reopen(title)
+        }
+    }
+
+    /** F1: what the fields and keys do. */
+    private fun help(editing: Boolean) {
+        fun table(rows: List<Pair<String, String>>, keys: Boolean) =
+            Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpacing(0)).apply {
+                for ((name, what) in rows) {
+                    addComponent(Label(name).addStyle(SGR.BOLD).let { if (keys) it.setForegroundColor(Colors.heading) else it })
+                    addComponent(Label(what))
+                }
+            }
+        val body = Panel(LinearLayout(Direction.VERTICAL)).apply {
+            addComponent(heading("Fields"))
+            addComponent(table(listOf(
+                "Protect" to "on: the password, 2FA key and secret note are sealed\n" +
+                    "to the entry's key: showing them asks the Trezor.\n" +
+                    "off: for passwords that matter less: encrypted with the\n" +
+                    "vault only, shown and copied without asking; the secret\n" +
+                    "note is searchable. New entries start as Settings ›\n" +
+                    "General says; unprotecting a protected one asks once.",
+                "2FA key" to "for 2-step codes: the key a site shows for an\n" +
+                    "authenticator app (otpauth:// address or secret).",
+                "Secret note" to "recovery codes, PINs, answers to questions…",
+            ), keys = false))
+            addComponent(EmptySpace())
+            addComponent(heading("Keys"))
+            addComponent(table(listOfNotNull(
+                "F2" to "save (a change adds a version; nothing is overwritten)",
+                "F3" to "generate a password",
+                if (editing) "F4" to "reveal the secrets (confirm, if protected); show, hide" else null,
+                "F5" to "copy the 2FA code (it shows next to the key)",
+                "F10, Esc" to "cancel",
+            ), keys = true))
+        }
+        TextDialog("Help: $title", body).showDialog(textGUI as WindowBasedTextGUI)
     }
 
     private companion object {
-        const val HINT_TOTP = "For 2-step codes: the key a site shows when you set up an authenticator app."
+        const val PROTECT = "Protect "
     }
 }
 
 /**
  * Shows a revealed entry, latest version first; F7/F8 (or PgUp/PgDn) page through older versions.
- * In privacy mode the password stays masked until F2.
+ * In privacy mode the password stays masked until F2. An unprotected entry's older, protected
+ * versions, if left out, are shown with F9 (confirm on the Trezor).
  */
 internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: Settings) :
     ResultDialog<RevealDialog.Next>(revealed.latest.title) {
-    /** What to do after the window closes: [EDIT] the entry (its latest version). */
-    enum class Next { EDIT }
+    /** What to do after the window closes: [EDIT] the entry (its latest version), or reveal [ALL] its versions. */
+    enum class Next { EDIT, ALL }
 
     private val versions = revealed.versions
     private var index = versions.lastIndex
@@ -521,6 +591,10 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
         val form = Form().apply {
             row("Version", null, header)
             if (versions.size > 1) note(changes)
+            if (revealed.protectedLeftOut > 0) {
+                val n = revealed.protectedLeftOut
+                note(hint("${if (n == 1) "1 older version is" else "$n older versions are"} protected: F9 shows them too (confirm on the Trezor)."))
+            }
             note(EmptySpace())
             row("Title", Colors.title, title)
             row("Username", Colors.username, username)
@@ -557,6 +631,7 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
                 Key(KeyType.F6, "Copy user") { toast(clipboard.copy(current().username).let { if (it == "Copied.") "Username copied." else it }) },
                 if (versions.size > 1) Key(KeyType.F7, "Older") { page(-1) } else null,
                 if (versions.size > 1) Key(KeyType.F8, "Newer") { page(+1) } else null,
+                if (revealed.protectedLeftOut > 0) Key(KeyType.F9, "All versions") { finish(Next.ALL) } else null,
                 cancelKey("Close"),
             ).toTypedArray()
         }
@@ -584,6 +659,7 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
             append("${index + 1} of ${versions.size}")
             if (index == versions.lastIndex) append(" (latest)")
             append(" · ${formatTime(v.modified)}")
+            if (!v.protected) append(" · unprotected")
         }
         val previous = versions.getOrNull(index - 1)
         changes.text = when {
@@ -596,6 +672,7 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
                 "password".takeIf { v.secret.password != previous.secret.password },
                 "secret note".takeIf { v.secret.note != previous.secret.note },
                 "2FA key".takeIf { v.secret.totp != previous.secret.totp },
+                (if (v.protected) "protected" else "unprotected").takeIf { v.protected != previous.protected },
             ).joinToString(", ").ifEmpty { "nothing" }
         }
         title.text = v.title
@@ -676,6 +753,8 @@ internal class ImportPlanDialog(plan: ImportPlan, skipped: List<String>) : Resul
 internal data class SettingsResult(
     val settings: Settings,
     val vaultLabel: String?,
+    /** Whether the open vault's new entries are protected; `null`: no vault open. */
+    val protectNew: Boolean? = null,
     /** All the sync targets, if they were changed. */
     val sync: List<SyncTarget>? = null,
     /** The targets set up in this dialog (to look there for vaults not here yet). */
@@ -733,6 +812,8 @@ internal class SettingsDialog(
     private val canChangeVault: Boolean = false,
     /** The connected Trezors, to tell which of the vault's are here (asked only with a vault open). */
     trezors: () -> List<ConnectedTrezor> = { emptyList() },
+    /** The open vault's setting: whether new entries are protected. */
+    protectNew: Boolean = true,
 ) : ResultDialog<SettingsResult>("Settings") {
     private var changeVault = false
     private var openVault: VaultChoice.Open? = null
@@ -771,6 +852,7 @@ internal class SettingsDialog(
 
     init {
         val label = vaultLabel?.let { field(it) }
+        val protect = CheckBox("").setChecked(protectNew)
         val g = current.generator
         // The check boxes on the right, lined up with the seconds field.
         val privacy = CheckBox("").setChecked(current.privacyMode)
@@ -792,6 +874,7 @@ internal class SettingsDialog(
                 addComponent(heading("Vault"))
                 addComponent(Form().apply {
                     row("Name", Colors.title, label)
+                    row("Protect new entries", null, protect)
                     paths?.vaults?.let { row("Folder", null, PathField(it)) }
                     row("Trezors", null, trezorStatus(devices, runCatching(trezors).getOrDefault(emptyList())))
                 }, FILL)
@@ -867,6 +950,7 @@ internal class SettingsDialog(
                     SettingsResult(
                         settings,
                         label?.text?.trim(),
+                        protectNew = protect.isChecked.takeIf { label != null },
                         sync = targets.toList().takeIf { otherChanges() },
                         addedTargets = added.toSet(),
                         removedTargets = removed.toList(),
@@ -915,6 +999,10 @@ internal class SettingsDialog(
                 GENERAL -> addComponent(section(
                     "Vault: kept in the vault, the same on every computer",
                     "Name" to "shown in the vault list and the title; not secret",
+                    "Protect new" to "on: new entries' secrets are sealed to their own key;\n" +
+                        "revealing one asks the Trezor. Off: for passwords that\n" +
+                        "matter less: shown without asking. Each entry can be\n" +
+                        "changed in its form (Protect)",
                     "Folder" to "where the vault is on this computer",
                     "Trezors" to "the ones that opened it; any with the same seed\nand passphrase does. Armed: connected and unlocked;\nlocked: connected, PIN not entered; missing: not\nconnected",
                     "F6 Change vault" to "another vault, folder or Trezor (also Alt+V);\nsaves the settings first",
@@ -1293,7 +1381,7 @@ internal fun showHelp(gui: WindowBasedTextGUI, files: Boolean) {
         )
     } else {
         arrayOf(
-            "Enter, F2" to "reveal the entry and its history (confirm on the Trezor)",
+            "Enter, F2" to "reveal the entry and its history (confirm on the Trezor,\nunless the entry is unprotected)",
             "F3" to "copy the password; cleared after ${Clipboard.CLEAR_AFTER_SECONDS} s",
             "F4" to "edit the entry (in the form, F4 reveals the password)",
             "F5" to "import from Bitwarden",
@@ -1306,7 +1394,7 @@ internal fun showHelp(gui: WindowBasedTextGUI, files: Boolean) {
         addComponent(heading(if (files) "Encrypted files" else "Passwords"))
         addComponent(keys(
             *own,
-            "F9" to "settings: vault name, privacy mode, password generator",
+            "F9" to "settings: vault name, protecting new entries, privacy\nmode, password generator",
             "F10, ^Q" to "quit",
             "/, Esc" to "search (or just type in the list); clear it",
             "Alt+V" to "another vault, folder or Trezor (also Settings › F6)",
@@ -1318,7 +1406,7 @@ internal fun showHelp(gui: WindowBasedTextGUI, files: Boolean) {
             if (files) {
                 "Every word must match a whole word in the file name or note,\nignoring case. Limit a word with title: (the name) or note:."
             } else {
-                "Every word must match a whole word in the title, username, URL\nor public note, ignoring case. Limit a word to one field with\ntitle:, user:, url: or note:."
+                "Every word must match a whole word in the title, username, URL\nor public note (or an unprotected entry's secret note), ignoring\ncase. Limit a word to one field with title:, user:, url: or note:."
             },
         ))
         addComponent(Label(
