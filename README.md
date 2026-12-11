@@ -452,7 +452,7 @@ line says so.
 input, light blue (cyan) is the focus: the focused field and the selected row of the focused list
 (gray without the focus); the selected row keeps its colors, as their background (a yellow
 username, a green vault name). The function keys are on white. Red warns: a dialog showing revealed
-secrets has a red frame, and deleting asks in red (F2 or y deletes; Enter doesn't).
+secrets has a red frame, and deleting asks in red (F8 or y deletes; Enter doesn't).
 
 The **mouse** works too: click a key in the bar at the top, a row to select it (double-click to
 reveal), fields and buttons in dialogs; the wheel
@@ -466,7 +466,7 @@ while, like F3's copy (30 s; Settings › This computer).
 
 | Key | Action |
 |---|---|
-| Enter, F2 | reveal the entry and its history (confirm on the Trezor, unless the entry is unprotected): the password, the 2FA key and its live code, the secret note; there F4 edits it without another confirmation, F5 copies the code, F7/F8 page through versions, F9 shows an unprotected entry's older, protected versions too (confirm) |
+| Enter, F2 | reveal the entry and its history (confirm on the Trezor, unless the entry is unprotected): the password, the 2FA key and its live code, the secret note; there F4 edits it without another confirmation, F5 copies the code, PgUp/PgDn page through versions, F8 deletes the entry, F9 shows an unprotected entry's older, protected versions too (confirm) |
 | F3, Ctrl+C | copy the password to the clipboard (confirm on the Trezor, unless the entry is unprotected) |
 | F4 / F7, Ins / F8, Del | edit / new entry / delete |
 | F5 | import from Bitwarden (see [Importing](#importing)) |
@@ -515,7 +515,8 @@ shows hidden files, and you can also type a name or path (`~` is your home folde
 Every dialog has its own key bar in the same style (the main one is hidden while a dialog is open):
 F2 saves or confirms, F10 or Esc cancels or closes. Feedback such as "Password copied" appears on the
 bottom line of the screen and fades after a few seconds (it's in the log too); errors still open a dialog to be
-dismissed. In the entry form F1 explains the fields, F3 generates a password, and
+dismissed. In the entry form F1 explains the fields, F3 generates a password, F8 deletes the entry
+(when editing, after asking), and
 when editing, F4 reveals the current password, secret note and 2FA key (one confirmation on the
 Trezor) so you can see and change them; renaming the entry afterwards needs no second confirmation.
 *Protect*, before the password on its line, says whether the entry is protected (see *Unprotected
@@ -523,7 +524,7 @@ entries* above); an unprotected entry's secrets are open in the form right away.
 the list say whether the selected entry is protected and when it was last read (revealed or copied,
 on any computer; see *Read time* above).
 When revealing an entry, F2 shows or hides the password, F3 copies it, F4 copies the 2FA code, F6
-copies the username, and F7 / F8 (or PgUp / PgDn) page through older versions; the header says which
+copies the username, F8 deletes the entry (after asking, as in the list), and PgUp / PgDn (or ← / →) page through older versions; the header says which
 fields changed.
 
 **2-step codes (TOTP).** An entry can hold the key for the 6-digit codes of an authenticator app:

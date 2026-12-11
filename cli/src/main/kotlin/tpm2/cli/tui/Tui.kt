@@ -818,10 +818,11 @@ private class TuiApp(
                     return
                 }
                 appLog.info { "entry ${entry.id.take(8)}: shown (${it.versions.size} versions)" }
-                when (RevealDialog(it, clipboard, settings).showDialog(gui)) {
+                when (RevealDialog(entry, it, clipboard, settings).showDialog(gui)) {
                     // F4 there: edit, with the secrets revealed already (no second confirmation).
                     RevealDialog.Next.EDIT -> return edit(already = it)
                     RevealDialog.Next.ALL -> all = true
+                    RevealDialog.Next.DELETE -> return remove(entry)
                     null -> return
                 }
             }
@@ -856,11 +857,12 @@ private class TuiApp(
             }
             val (hasNote, hasTotp) = attempt { worker.run("Opening “${entry.title}”…") { vault.hasSecretNote(entry.id) to vault.hasTotp(entry.id) } } ?: return
             // An unprotected entry's secrets open right away: revealing them asks nothing.
-            val form = EntryDialog(
+            val dialog = EntryDialog(
                 entry, settings, revealSecret, hasNote, hasTotp,
                 revealNow = already != null || !entry.protected,
                 revealMasked = already == null,
-            ).showDialog(gui) ?: return
+            )
+            val form = dialog.showDialog(gui) ?: return if (dialog.deleteRequested) remove(entry) else Unit
             attempt {
                 worker.run("Saving “${form.title}”…") {
                     vault.edit(
@@ -908,11 +910,14 @@ private class TuiApp(
     }
 
     private fun delete() {
-        val vault = vault ?: return
         val entry = selected() ?: return
-        val who = if (entry.username.isEmpty()) "" else " (${entry.username})"
-        if (!confirmDelete(gui, "Delete", "Delete “${entry.title}”$who?\nThis cannot be undone.")) return
-        attempt { vault.remove(entry.id) }
+        if (confirmDeleteEntry(gui, entry)) remove(entry)
+    }
+
+    /** Deletes [entry] (asked already). */
+    private fun remove(entry: Entry) {
+        val vault = vault ?: return
+        attempt { vault.remove(entry.id) }?.also { appLog.info { "entry ${entry.id.take(8)}: deleted" } }
         refresh()
     }
 

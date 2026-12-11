@@ -617,7 +617,7 @@ class TuiTest {
         waitFor(terminal) { "F8 Remove" in it }
         terminal.addInput(KeyStroke(KeyType.F8))
         waitFor(terminal) { "for good?" in it }
-        terminal.addInput(KeyStroke(KeyType.F2))
+        terminal.addInput(KeyStroke(KeyType.F8)) // deleting is F8, the confirmation too
         waitFor(terminal) { "for good?" !in it && old.take(8) !in it }
         assertTrue(old !in cloud.vaults() && family in cloud.vaults(), cloud.vaults().toString())
         terminal.addInput(KeyStroke(KeyType.F10)) // closes the list
@@ -634,14 +634,58 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.F8))
         val asked = waitFor(terminal) { "Delete “GitHub”" in it }
         assertEquals(TextColor.ANSI.RED_BRIGHT, cellAt(terminal, asked, "Delete “GitHub”").foregroundColor, asked)
-        assertEquals(TextColor.ANSI.RED, cellAt(terminal, asked, "F2 Delete", offset = 3).backgroundColor, asked)
+        assertEquals(TextColor.ANSI.RED, cellAt(terminal, asked, "F8 Delete", offset = 3).backgroundColor, asked)
         terminal.addInput(KeyStroke(KeyType.Enter)) // not enough to delete
+        terminal.addInput(KeyStroke(KeyType.F2)) // nor F2 any more
         Thread.sleep(300)
         assertTrue("Delete “GitHub”" in waitFor(terminal) { true })
-        terminal.addInput(KeyStroke(KeyType.F2))
+        terminal.addInput(KeyStroke(KeyType.F8))
         waitFor(terminal) { "Delete “GitHub”" !in it && "GitHub" !in it }
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
+    }
+
+    @Test
+    fun f8DeletesFromTheRevealWindowAfterAsking() {
+        val (terminal, ui) = start()
+        waitFor(terminal) { "GitHub" in it && "Black belt" in it }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val shown = waitFor(terminal) { "F8 Delete" in it && "Version" in it }
+        assertEquals(TextColor.ANSI.RED, cellAt(terminal, shown, "F8 Delete", offset = 3).backgroundColor, shown)
+        assertTrue("Older" !in shown && "Newer" !in shown, shown)
+        terminal.addInput(KeyStroke(KeyType.F8))
+        waitFor(terminal) { "Delete “GitHub”" in it }
+        terminal.addInput(KeyStroke(KeyType.Escape)) // no: back in the window
+        val back = waitFor(terminal) { "Delete “GitHub”" !in it }
+        assertTrue("F8 Delete" in back && "Version" in back, back)
+        terminal.addInput(KeyStroke(KeyType.F8))
+        waitFor(terminal) { "Delete “GitHub”" in it }
+        terminal.addInput(KeyStroke(KeyType.F8))
+        val gone = waitFor(terminal) { "Version" !in it && "0 of 0" in it }
+        assertTrue("GitHub" !in gone.lines().filter { "│" in it }.joinToString(), gone)
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
+    fun f8DeletesFromTheEditForm() {
+        val (terminal, ui) = start()
+        waitFor(terminal) { "GitHub" in it && "Black belt" in it }
+        terminal.addInput(KeyStroke(KeyType.F7))
+        assertTrue("F8 Delete" !in waitFor(terminal) { "New entry" in it }, "nothing to delete yet")
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "New entry" !in it }
+        terminal.addInput(KeyStroke(KeyType.F4))
+        waitFor(terminal) { "Edit entry" in it && "F8 Delete" in it }
+        terminal.addInput(KeyStroke(KeyType.F8))
+        waitFor(terminal) { "Delete “GitHub”" in it }
+        terminal.addInput(KeyStroke('y', false, false))
+        val gone = waitFor(terminal) { "Edit entry" !in it && "0 of 0" in it }
+        assertTrue("0 of 0" in gone, gone)
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+        val folder = AppFolder(dir.resolve("data"))
+        Vault.open(folder.vaults().single().storage(), FakeTrezor(1, DeviceHint("dev1", "Black belt"))).use { assertTrue(it.entries.isEmpty()) }
     }
 
     @Test

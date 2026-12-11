@@ -291,6 +291,10 @@ internal class EntryDialog(
     /** Set when saving revealed the secrets (to unprotect): the caller holds them. */
     private var revealedForSave = false
 
+    /** F8 was pressed and confirmed: the caller deletes the entry (the dialog gives no result then). */
+    var deleteRequested = false
+        private set
+
     init {
         val privacy = settings.privacyMode
         val title = field(existing?.title ?: "")
@@ -501,6 +505,14 @@ internal class EntryDialog(
                 Key(KeyType.F3, "Generate", generate),
                 revealKey(),
                 if (totpOpen) Key(KeyType.F5, "Copy code", copyCode) else null,
+                existing?.let { entry ->
+                    Key(KeyType.F8, "Delete") {
+                        if (confirmDeleteEntry(textGUI as WindowBasedTextGUI, entry)) {
+                            deleteRequested = true
+                            close()
+                        }
+                    }.danger()
+                },
                 cancelKey(),
             ).toTypedArray()
         }
@@ -549,6 +561,7 @@ internal class EntryDialog(
                 "F3" to "generate a password",
                 if (editing) "F4" to "reveal the secrets (confirm, if protected); show, hide" else null,
                 "F5" to "copy the 2FA code (it shows next to the key)",
+                if (editing) "F8" to "delete the entry with its history (asks first)" else null,
                 "F10, Esc" to "cancel",
             ), keys = true))
         }
@@ -561,14 +574,17 @@ internal class EntryDialog(
 }
 
 /**
- * Shows a revealed entry, latest version first; F7/F8 (or PgUp/PgDn) page through older versions.
+ * Shows a revealed entry, latest version first; PgUp/PgDn (or ←/→) page through older versions.
  * In privacy mode the password stays masked until F2. An unprotected entry's older, protected
  * versions, if left out, are shown with F9 (confirm on the Trezor).
  */
-internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: Settings) :
+internal class RevealDialog(private val entry: Entry, revealed: Revealed, clipboard: Clipboard, settings: Settings) :
     ResultDialog<RevealDialog.Next>(revealed.latest.title) {
-    /** What to do after the window closes: [EDIT] the entry (its latest version), or reveal [ALL] its versions. */
-    enum class Next { EDIT, ALL }
+    /**
+     * What to do after the window closes: [EDIT] the entry (its latest version), reveal [ALL] its
+     * versions, or [DELETE] it (confirmed already).
+     */
+    enum class Next { EDIT, ALL, DELETE }
 
     private val versions = revealed.versions
     private var index = versions.lastIndex
@@ -629,8 +645,9 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
                     toast(totpCode.code?.let { clipboard.copySecret(it, "2FA code") } ?: "This version has no 2FA key.")
                 } else null,
                 Key(KeyType.F6, "Copy user") { toast(clipboard.copy(current().username).let { if (it == "Copied.") "Username copied." else it }) },
-                if (versions.size > 1) Key(KeyType.F7, "Older") { page(-1) } else null,
-                if (versions.size > 1) Key(KeyType.F8, "Newer") { page(+1) } else null,
+                Key(KeyType.F8, "Delete") {
+                    if (confirmDeleteEntry(textGUI as WindowBasedTextGUI, entry)) finish(Next.DELETE)
+                }.danger(),
                 if (revealed.protectedLeftOut > 0) Key(KeyType.F9, "All versions") { finish(Next.ALL) } else null,
                 cancelKey("Close"),
             ).toTypedArray()
@@ -641,8 +658,8 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
     }
 
     override fun handleInput(key: KeyStroke): Boolean = when (key.keyType) {
-        KeyType.PageUp -> true.also { page(-1) }
-        KeyType.PageDown -> true.also { page(+1) }
+        KeyType.PageUp, KeyType.ArrowLeft -> true.also { page(-1) }
+        KeyType.PageDown, KeyType.ArrowRight -> true.also { page(+1) }
         else -> super.handleInput(key)
     }
 
@@ -660,10 +677,11 @@ internal class RevealDialog(revealed: Revealed, clipboard: Clipboard, settings: 
             if (index == versions.lastIndex) append(" (latest)")
             append(" · ${formatTime(v.modified)}")
             if (!v.protected) append(" · unprotected")
+            if (versions.size > 1) append("   PgUp/PgDn")
         }
         val previous = versions.getOrNull(index - 1)
         changes.text = when {
-            previous == null -> if (versions.size > 1) "First version. F8 newer." else ""
+            previous == null -> if (versions.size > 1) "First version. PgDn: newer." else ""
             else -> "Changed: " + listOfNotNull(
                 "title".takeIf { v.title != previous.title },
                 "username".takeIf { v.username != previous.username },
@@ -1352,7 +1370,8 @@ private class ConfirmDialog(title: String, text: String, danger: Boolean = false
     init {
         val label = Label(text)
         if (danger) label.setForegroundColor(TextColor.ANSI.RED_BRIGHT).addStyle(SGR.BOLD)
-        layout(label, Key(KeyType.F2, yes) { finish(true) }.apply { if (danger) danger() }, cancelKey("No"))
+        // Deleting is F8, as in the lists; anything else F2.
+        layout(label, Key(if (danger) KeyType.F8 else KeyType.F2, yes) { finish(true) }.apply { if (danger) danger() }, cancelKey("No"))
         if (!danger) defaultAction = { finish(true) }
     }
 
@@ -1419,10 +1438,16 @@ internal fun showHelp(gui: WindowBasedTextGUI, files: Boolean) {
     TextDialog("Help", body).showDialog(gui)
 }
 
+/** Asks before deleting [entry] with its history. */
+internal fun confirmDeleteEntry(gui: WindowBasedTextGUI, entry: Entry): Boolean {
+    val who = if (entry.username.isEmpty()) "" else " (${entry.username})"
+    return confirmDelete(gui, "Delete", "Delete “${entry.title}”$who?\nThis cannot be undone.")
+}
+
 internal fun confirm(gui: WindowBasedTextGUI, title: String, text: String): Boolean =
     ConfirmDialog(title, text).showDialog(gui) == true
 
-/** Asks before deleting something for good: in red, F2 [action] (or y) says yes. */
+/** Asks before deleting something for good: in red, F8 [action] (or y) says yes. */
 internal fun confirmDelete(gui: WindowBasedTextGUI, title: String, text: String, action: String = "Delete"): Boolean =
     ConfirmDialog(title, text, danger = true, yes = action).showDialog(gui) == true
 
