@@ -718,9 +718,26 @@ class TuiTest {
         tab(terminal, 2) // Protect, wallet
         type(terminal, "Black belt")
         tab(terminal) // words
+        // The words it may be show as it's typed; Space expands a prefix only one word fits.
+        type(terminal, "zo")
+        val both = waitFor(terminal) { "Tab: zone · zoo" in it }
+        assertTrue("Tab: zone · zoo" in both, both)
+        // Tab stays in the field while a word is typed: it cycles through what fits.
+        terminal.addInput(KeyStroke(KeyType.Tab))
+        val first = waitFor(terminal) { "Tab: [zone] · zoo" in it }
+        assertTrue(first.lines().any { "Words" in it && "zone" in it } && "Tab: [zone] · zoo" in first, first)
+        terminal.addInput(KeyStroke(KeyType.Tab))
+        val second = waitFor(terminal) { "Tab: zone · [zoo]" in it }
+        assertTrue(second.lines().any { "Words" in it && "zoo" in it }, second)
+        repeat(3) { terminal.addInput(KeyStroke(KeyType.Backspace)) } // still in the field
         type(terminal, "lega winn than year wave saus wort usef lega winn than yell")
+        val expanded = waitFor(terminal) { "Tab: yellow" in it }
+        val field = expanded.lines().dropWhile { "Words" !in it }.take(4).joinToString(" ").replace(Regex("[│ ]+"), " ")
+        assertTrue("legal winner thank year wave sausage worth useful" in field, "expanded, and wrapped in sight\n$expanded")
+        assertTrue("Tab: yellow" in expanded, expanded)
+        terminal.addInput(KeyStroke(KeyType.Tab)) // completes the last word
         val checked = waitFor(terminal) { "✓ BIP39 · 12 words" in it }
-        assertTrue("✓ BIP39 · 12 words" in checked, checked)
+        assertTrue("✓ BIP39 · 12 words" in checked && "yellow" in checked, checked)
         terminal.addInput(KeyStroke(KeyType.F2))
         val saved = waitFor(terminal) { "New seed" !in it && "BIP39 · 12 words" in it }
         assertTrue(saved.lines().any { "Seed" in it && "Black belt" in it && "BIP39 · 12 words" in it }, saved)
@@ -735,6 +752,22 @@ class TuiTest {
         val words = waitFor(terminal) { "sausage" in it }
         assertTrue(Regex(""" 1 legal +2 winner +3 thank +4 year""").containsMatchIn(words), words)
         terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Version" !in it }
+
+        // One that doesn't check out is saved all the same, marked not valid.
+        terminal.addInput(KeyStroke(KeyType.F7))
+        waitFor(terminal) { "What to add" in it }
+        repeat(2) { terminal.addInput(KeyStroke(KeyType.ArrowDown)) }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        waitFor(terminal) { "New seed" in it }
+        type(terminal, "Typo")
+        tab(terminal, 3) // Protect, wallet, words
+        type(terminal, "abandon abandon abandon ")
+        assertTrue("12, 18 or 24" in waitFor(terminal) { "12, 18 or 24" in it })
+        terminal.addInput(KeyStroke(KeyType.F2))
+        val kept = waitFor(terminal) { "New seed" !in it && "BIP39 · 3 words · not valid" in it }
+        assertTrue(kept.lines().any { "Typo" in it && "Seed" in it }, kept)
+        assertTrue(kept.lines().any { "Seed" in it && "BIP39 · 3 words · not valid" in it }, "the details say so\n$kept")
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
     }

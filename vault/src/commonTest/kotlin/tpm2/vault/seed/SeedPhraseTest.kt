@@ -39,6 +39,34 @@ class SeedPhraseTest {
     }
 
     @Test
+    fun candidatesFollowTheWordsSoFar() {
+        assertEquals(listOf("zone", "zoo"), SeedWords.candidates("zo", listOf("legal", "winner")), "BIP39 after BIP39 words")
+        assertEquals(listOf("academic"), SeedWords.candidates("acad", listOf("duckling", "enlarge")), "SLIP39 after SLIP39 words")
+        assertTrue("duck" in SeedWords.candidates("du") && "duckling" in SeedWords.candidates("du"), "both lists at the first word")
+        assertEquals(listOf("abandon"), SeedWords.candidates("ABAN"))
+        assertEquals(emptyList(), SeedWords.candidates("xyzzy"))
+        assertEquals(emptyList(), SeedWords.candidates(""))
+    }
+
+    @Test
+    fun commonPrefix() {
+        assertEquals("ab", SeedWords.commonPrefix(listOf("abandon", "ability", "able")))
+        assertEquals("zo", SeedWords.commonPrefix(listOf("zone", "zoo")))
+        assertEquals("legal", SeedWords.commonPrefix(listOf("legal")))
+        assertEquals("", SeedWords.commonPrefix(emptyList()))
+    }
+
+    @Test
+    fun aSeedThatDoesntCheckOutIsKeptAsTyped() {
+        val seed = SeedPhrase.unchecked("lega winn thnk year\nwave saus wort usef lega winn than yell")
+        assertEquals(SeedScheme.BIP39, seed.scheme)
+        assertEquals(12, seed.words)
+        assertEquals("legal winner thnk year\nwave sausage worth useful legal winner thank yellow", seed.text, "known words written out, the typo kept")
+        assertNull(SeedPhrase.unchecked("qqqq xxxx").scheme)
+        assertEquals(SeedScheme.SLIP39, SeedPhrase.unchecked("duckling enlarge academic").scheme)
+    }
+
+    @Test
     fun mistakesAreNamed() {
         fun error(seed: String) = assertFailsWith<IllegalArgumentException> { SeedPhrase.parse(seed) }.message!!
         assertTrue("checksum" in error("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon"))

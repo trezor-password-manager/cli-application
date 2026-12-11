@@ -12,6 +12,8 @@ import tpm2.vault.PaymentCard
 import tpm2.vault.Secret
 import tpm2.vault.Settings
 import tpm2.vault.seed.SeedPhrase
+import tpm2.vault.seed.SeedWords
+import com.googlecode.lanterna.input.KeyStroke
 import tpm2.vault.seed.SeedScheme
 import java.time.LocalDate
 
@@ -61,6 +63,9 @@ internal fun formatDigits(field: EditField, maxDigits: Int, format: (String) -> 
         }
     }
 }
+
+/** The widest the seed form's status line (under the words) gets. */
+internal const val STATUS_WIDTH = 50
 
 /** What the card and seed forms give: the item's public and secret parts. */
 internal data class ItemForm(
@@ -112,7 +117,8 @@ internal object ItemText {
         val scheme = SeedScheme.of(fields[ItemFields.SCHEME])?.title ?: "Seed"
         val words = fields[ItemFields.WORDS] ?: return scheme
         val shares = fields[ItemFields.SHARES]?.toIntOrNull() ?: 1
-        return if (shares > 1) "$scheme · $shares shares of $words words" else "$scheme · $words words"
+        val text = if (shares > 1) "$scheme · $shares shares of $words words" else "$scheme · $words words"
+        return if (fields[ItemFields.INVALID] == "true") "$text · not valid" else text
     }
 
     fun expired(expiry: String) = runCatching { LocalDate.now().let { PaymentCard.expired(expiry, it.year, it.monthValue) } }.getOrDefault(false)
@@ -354,7 +360,7 @@ internal class SeedDialog(existing: Entry?, secret: Secret?, settings: Settings)
         val wallet = field(fields[ItemFields.WALLET] ?: "")
         val noteName = fieldName("", Colors.secret)
         val protect = protectBox(existing?.protected ?: true, noteName)
-        val words = field(secrets[ItemFields.MNEMONIC] ?: "", rows = 4).apply { this.secret = true }
+        val words = SeedWordsField(secrets[ItemFields.MNEMONIC] ?: "").apply { this.secret = true }
         val status = hint("")
         val passphrase = field(secrets[ItemFields.PASSPHRASE] ?: "").apply { this.secret = true; if (privacy) setMask('*') }
         val publicNote = field(existing?.publicNote ?: "")
@@ -362,14 +368,25 @@ internal class SeedDialog(existing: Entry?, secret: Secret?, settings: Settings)
         val error = ErrorLabel()
 
         fun check() {
-            status.text = if (words.text.isBlank()) {
-                "12, 18 or 24 words; Shamir: a share per line"
+            // While a word is typed: the words it may be (Tab completes); otherwise whether the seed is valid.
+            status.text = words.suggestion() ?: if (words.text.isBlank()) {
+                "12, 18 or 24 words, or Shamir shares. Tab completes a word."
             } else {
                 runCatching { SeedPhrase.parse(words.text) }.fold({ "✓ ${it.summary}" }, { it.message.orEmpty() })
             }
-            status.setForegroundColor(if (status.text.startsWith("✓")) Colors.available else Colors.hint)
+            // As wide as the field at most: a longer line would squeeze the form's names away.
+            if (status.text.length > STATUS_WIDTH) status.text = status.text.take(STATUS_WIDTH - 1) + "…"
+            val invalid = words.suggestion() == null && words.text.isNotBlank() && !status.text.startsWith("✓")
+            status.setForegroundColor(
+                when {
+                    status.text.startsWith("✓") -> Colors.available
+                    invalid -> Colors.warning // can be saved all the same, marked not valid
+                    else -> Colors.hint
+                },
+            )
         }
         words.setTextChangeListener { _, _ -> check() }
+        words.afterKey = { check() }
         check()
 
         val form = Form().apply {
@@ -383,27 +400,31 @@ internal class SeedDialog(existing: Entry?, secret: Secret?, settings: Settings)
             row(noteName, secretNote)
         }
 
-        val save = {
-            runCatching {
-                val seed = SeedPhrase.parse(words.text)
-                ItemForm(
-                    title = title.text.trim().ifEmpty { wallet.text.trim().ifEmpty { "Seed" } },
-                    publicNote = publicNote.text.trim(),
-                    fields = buildMap {
-                        put(ItemFields.SCHEME, seed.scheme.id)
-                        put(ItemFields.WORDS, seed.words.toString())
-                        if (seed.shares.size > 1) put(ItemFields.SHARES, seed.shares.size.toString())
-                        wallet.text.trim().takeIf { it.isNotEmpty() }?.let { put(ItemFields.WALLET, it) }
-                    },
-                    secretFields = buildMap {
-                        put(ItemFields.MNEMONIC, seed.text)
-                        if (passphrase.text.isNotEmpty()) put(ItemFields.PASSPHRASE, passphrase.text)
-                    },
-                    secretNote = secretNote.text,
-                    protect = protect.isChecked,
-                )
-            }.onSuccess { finish(it) }.onFailure { error.text = it.message ?: "Check the words." }
-            Unit
+        val save: () -> Unit = save@{
+            if (words.text.isBlank()) {
+                error.text = "Enter the seed's words."
+                return@save
+            }
+            // A seed that doesn't check out is kept all the same (the status line says what's wrong), marked not valid.
+            val seed = runCatching { SeedPhrase.parse(words.text) }.getOrNull()
+            val unchecked = if (seed == null) SeedPhrase.unchecked(words.text) else null
+            finish(ItemForm(
+                title = title.text.trim().ifEmpty { wallet.text.trim().ifEmpty { "Seed" } },
+                publicNote = publicNote.text.trim(),
+                fields = buildMap {
+                    (seed?.scheme ?: unchecked?.scheme)?.let { put(ItemFields.SCHEME, it.id) }
+                    put(ItemFields.WORDS, (seed?.words ?: unchecked!!.words).toString())
+                    if (seed != null && seed.shares.size > 1) put(ItemFields.SHARES, seed.shares.size.toString())
+                    if (seed == null) put(ItemFields.INVALID, "true")
+                    wallet.text.trim().takeIf { it.isNotEmpty() }?.let { put(ItemFields.WALLET, it) }
+                },
+                secretFields = buildMap {
+                    put(ItemFields.MNEMONIC, seed?.text ?: unchecked!!.text)
+                    if (passphrase.text.isNotEmpty()) put(ItemFields.PASSPHRASE, passphrase.text)
+                },
+                secretNote = secretNote.text,
+                protect = protect.isChecked,
+            ))
         }
         lateinit var keys: () -> Array<Key>
         keys = {
@@ -413,9 +434,13 @@ internal class SeedDialog(existing: Entry?, secret: Secret?, settings: Settings)
                         "seed",
                         listOf(
                             "Words" to "BIP39: 12, 18 or 24 words (Trezor Model One, T, Safe…);\n" +
-                                "Shamir (SLIP39): shares of 20 or 33 words, one per line.\n" +
+                                "Shamir (SLIP39): shares of 20 or 33 words, one after another.\n" +
                                 "Each word is checked, and the checksum: a typo shows.\n" +
-                                "The first 4 letters of a word are enough",
+                                "As you type, the words it may be show under it: Tab\n" +
+                                "completes, then cycles through them (Shift+Tab back);\n" +
+                                "Space completes once only one fits. After a space, Tab\n" +
+                                "moves to the next field. One that doesn't check out\n" +
+                                "is saved all the same, marked not valid",
                             "Wallet" to "which Trezor it's of, e.g. its name; optional",
                             "Passphrase" to "if the wallet uses one; optional",
                             "Protect" to "seeds start protected: showing them asks the Trezor;\n" +
@@ -448,5 +473,157 @@ internal class SeedDialog(existing: Entry?, secret: Secret?, settings: Settings)
             },
             *keys(),
         )
+    }
+}
+
+/**
+ * The seed's words, completed as they're typed: [suggestion] lists the words the one at the caret may
+ * be (from the wordlist the words before it belong to). While a word is typed, Tab completes it, as
+ * far as the candidates agree, and then cycles through them (Shift+Tab back); it never leaves the
+ * field then. After a space it moves to the next field as usual. Space or Enter complete a word first
+ * when only one fits. A line that's full goes on on the next one (the parser cuts SLIP39 shares by
+ * their length when lines aren't whole shares).
+ */
+internal class SeedWordsField(text: String) : EditField(TerminalSize(30, 4), text, Style.MULTI_LINE) {
+    /** Tab cycling through [words] at a word starting at [row], [start]; [index] is the one shown. */
+    private class Cycle(val row: Int, val start: Int, val words: List<String>, var index: Int)
+
+    private var cycle: Cycle? = null
+
+    /** Called after every key, once the caret is where it ends up (the change listener runs before). */
+    var afterKey: () -> Unit = {}
+
+    /** The word being typed: its line, where it starts, and its letters so far; `null` if the caret isn't at a word's end. */
+    private fun current(): Triple<Int, Int, String>? {
+        // Change listeners run before the caret moves: it may point past a line just split.
+        val row = caretPosition.row.takeIf { it in 0 until lineCount } ?: return null
+        val line = getLine(row)
+        val column = caretPosition.column.coerceIn(0, line.length)
+        if (column < line.length && !line[column].isWhitespace()) return null
+        val start = line.lastIndexOf(' ', column - 1).let { if (it < 0) 0 else it + 1 }
+        val prefix = line.substring(start, column).lowercase()
+        if (prefix.isEmpty() || !prefix.all { it in 'a'..'z' }) return null
+        return Triple(row, start, prefix)
+    }
+
+    /** The words before the one being typed. */
+    private fun previous(row: Int, start: Int): List<String> =
+        ((0 until row).map { getLine(it) } + getLine(row).substring(0, start)).joinToString(" ").lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+
+    private fun candidates(): Pair<Triple<Int, Int, String>, List<String>>? {
+        val word = current() ?: return null
+        return word to SeedWords.candidates(word.third, previous(word.first, word.second))
+    }
+
+    /** The cycle still going on at the word being typed, if any. */
+    private fun activeCycle(): Cycle? {
+        val c = cycle ?: return null
+        val word = current() ?: return null
+        return c.takeIf { word.first == it.row && word.second == it.start && word.third == it.words[it.index] }
+    }
+
+    /**
+     * "Tab: abandon · ability · able … +9" (while cycling, the word shown in brackets), or "No seed
+     * word starts with “xq”."; `null` if no word is being typed or it's complete.
+     */
+    fun suggestion(): String? {
+        activeCycle()?.let { c -> return list(c.words, c.index) }
+        val (word, candidates) = candidates() ?: return null
+        return when {
+            candidates.isEmpty() -> "No seed word starts with “${word.third}”."
+            candidates == listOf(word.third) -> null
+            else -> list(candidates, -1)
+        }
+    }
+
+    /** As many of [words] as fit in [STATUS_WIDTH] (from the one shown, [index], if any), then how many more. */
+    private fun list(words: List<String>, index: Int): String {
+        val from = index.coerceAtLeast(0).let { if (words.size - it < 3) (words.size - 3).coerceAtLeast(0) else it }
+        var text = "Tab:"
+        var shown = 0
+        for (i in from until words.size) {
+            val w = if (i == index) "[${words[i]}]" else words[i]
+            val more = words.size - from - shown - 1
+            val next = (if (shown == 0) " " else " · ") + w
+            if (text.length + next.length + (if (more > 0) " +$more".length else 0) > STATUS_WIDTH) break
+            text += next
+            shown++
+        }
+        val rest = words.size - from - shown
+        if (rest > 0) text += " +$rest"
+        return text
+    }
+
+    /** Puts [word] in place of the [length] letters at [row], [start]; the caret after it. */
+    private fun replace(row: Int, start: Int, length: Int, word: String) {
+        val lines = (0 until lineCount).map { getLine(it) }.toMutableList()
+        val line = lines[row]
+        lines[row] = line.substring(0, start) + word + line.substring(start + length)
+        setText(lines.joinToString("\n"))
+        setCaretPosition(row, start + word.length)
+    }
+
+    /** Space or Enter: the word at the caret completed if only one word fits it. */
+    private fun completeUnique() {
+        val (word, candidates) = candidates() ?: return
+        val only = candidates.singleOrNull() ?: return
+        if (only.length > word.third.length) replace(word.first, word.second, word.third.length, only)
+    }
+
+    /**
+     * Tab (or Shift+Tab, [step] -1): completes the word being typed as far as the candidates agree,
+     * then cycles through them. Returns false if no word is being typed (the focus moves on then).
+     */
+    private fun tab(step: Int): Boolean {
+        activeCycle()?.let { c ->
+            c.index = (c.index + step).mod(c.words.size)
+            replace(c.row, c.start, current()!!.third.length, c.words[c.index])
+            return true
+        }
+        val (word, candidates) = candidates() ?: return false
+        val (row, start, prefix) = word
+        val common = SeedWords.commonPrefix(candidates)
+        when {
+            candidates.isEmpty() -> {} // a typo: nothing fits, but stay
+            candidates.size == 1 -> replace(row, start, prefix.length, candidates.single())
+            common.length > prefix.length -> replace(row, start, prefix.length, common)
+            else -> {
+                val index = if (step > 0) 0 else candidates.lastIndex
+                cycle = Cycle(row, start, candidates, index)
+                replace(row, start, prefix.length, candidates[index])
+            }
+        }
+        return true
+    }
+
+    override fun handleKeyStroke(key: KeyStroke): Interactable.Result = handle(key).also { afterKey() }
+
+    private fun handle(key: KeyStroke): Interactable.Result {
+        if (isReadOnly) return super.handleKeyStroke(key)
+        when {
+            key.keyType == KeyType.Tab -> if (tab(+1)) return Interactable.Result.HANDLED
+            key.keyType == KeyType.ReverseTab -> if (tab(-1)) return Interactable.Result.HANDLED
+            else -> {
+                cycle = null
+                when {
+                    key.keyType == KeyType.Enter -> completeUnique()
+                    key.keyType == KeyType.Character && key.character == ' ' && !key.isCtrlDown -> {
+                        completeUnique()
+                        // A full line goes on on the next one: the words stay in sight (no scrolling sideways).
+                        val line = getLine(caretPosition.row)
+                        if (caretPosition.column == line.length && line.length + WORD_ROOM > size.columns) {
+                            return super.handleKeyStroke(KeyStroke(KeyType.Enter))
+                        }
+                    }
+                    else -> {}
+                }
+            }
+        }
+        return super.handleKeyStroke(key)
+    }
+
+    private companion object {
+        /** The longest seed word (8 letters), a space and the caret. */
+        const val WORD_ROOM = 10
     }
 }

@@ -525,11 +525,17 @@ the list, searchable); the number, CVC and PIN are sealed like a password. F3 co
 the revealed card F5 copies the CVC. Bitwarden imports bring cards along as cards.
 
 **Seeds.** A Trezor's recovery seed: BIP39 (12, 18 or 24 words; Trezor Model One, Model T, Safe and
-others) or SLIP39 Shamir shares (20 or 33 words each, one per line, as many as you keep), with an
-optional passphrase and which wallet it's of. Every word is checked against its wordlist (the
-first four letters are enough, as on the Trezor) and so is the checksum (BIP39's SHA-256 checksum,
+others) or SLIP39 Shamir shares (20 or 33 words each, one after another, as many as you keep), with
+an optional passphrase and which wallet it's of. As you type a word, the words it may be show under
+the field (from the wordlist the words before it belong to): **Tab** completes it, as far as they
+agree, then cycles through them (Shift+Tab back), never leaving the field while a word is typed
+(after a space, Tab moves to the next field as usual); **Space** expands it when only one word fits; a full line goes on on the next one, so all
+the words stay in sight. Every word is checked against its wordlist (the first four letters are
+enough, as on the Trezor) and so is the checksum (BIP39's SHA-256 checksum,
 SLIP39's RS1024 checksum, and that shares belong together), as you type: a typo shows before
-saving. Seeds start protected; they're never copied to the clipboard: the revealed seed shows the
+saving. A seed that doesn't check out can be saved all the same (to keep what you have, e.g. while
+copying it from paper): the problem shows in yellow, and the seed is marked *not valid* in the list,
+the details and the revealed seed. Seeds start protected; they're never copied to the clipboard: the revealed seed shows the
 words numbered, to write down.
 
 The best backup is **two or more Trezors, each keeping the other's seed** in its vault: Trezor A's

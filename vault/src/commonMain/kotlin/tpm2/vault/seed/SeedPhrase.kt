@@ -73,6 +73,25 @@ data class SeedPhrase(val scheme: SeedScheme, val shares: List<List<String>>) {
             }
         }
 
+        /**
+         * A seed kept although it doesn't check out (a word unknown, a checksum wrong, an odd
+         * length): the words written out where they're known (by their first four letters), the
+         * others as typed; the lines kept; the scheme most of its words belong to.
+         */
+        fun unchecked(text: String): UncheckedSeed {
+            val lines = text.lines().map { it.trim().lowercase().split(Regex("\\s+")).filter(String::isNotEmpty) }.filter { it.isNotEmpty() }
+            val words = lines.flatten()
+            val bip39 = words.count { Wordlist.BIP39.find(it) != null }
+            val slip39 = words.count { Wordlist.SLIP39.find(it) != null }
+            val (scheme, list) = when {
+                bip39 == 0 && slip39 == 0 -> null to null
+                slip39 > bip39 -> SeedScheme.SLIP39 to Wordlist.SLIP39
+                else -> SeedScheme.BIP39 to Wordlist.BIP39
+            }
+            val normalized = lines.joinToString("\n") { line -> line.joinToString(" ") { w -> list?.find(w) ?: w } }
+            return UncheckedSeed(scheme, normalized, words.size)
+        }
+
         /** The shares: one per line if the lines are whole shares, else cut into shares of 20 or 33 words. */
         private fun splitShares(lines: List<List<String>>, words: List<String>): List<List<String>> {
             if (lines.all { it.size in SLIP39_LENGTHS } && lines.map { it.size }.toSet().size == 1) {
@@ -83,6 +102,39 @@ data class SeedPhrase(val scheme: SeedScheme, val shares: List<List<String>>) {
                 ?: throw IllegalArgumentException("A Shamir share has 20 or 33 words, not ${words.size}.")
             return words.chunked(length)
         }
+    }
+}
+
+/** A seed that doesn't check out, kept as typed (see [SeedPhrase.unchecked]); [scheme] `null`: no known words. */
+data class UncheckedSeed(val scheme: SeedScheme?, val text: String, val words: Int) {
+    override fun toString() = "UncheckedSeed($scheme, $words words)"
+}
+
+/** Completing seed words as they're typed. */
+object SeedWords {
+    /**
+     * The words starting with [prefix] (lowercase) in the wordlist the [previous] words belong to:
+     * BIP39's or SLIP39's, or both while that's unclear (at the first word, or if both fit).
+     */
+    fun candidates(prefix: String, previous: List<String> = emptyList()): List<String> {
+        if (prefix.isEmpty()) return emptyList()
+        val p = prefix.lowercase()
+        val bip39 = previous.all { Wordlist.BIP39.find(it) != null }
+        val slip39 = previous.all { Wordlist.SLIP39.find(it) != null }
+        val lists = when {
+            bip39 && !slip39 -> listOf(Wordlist.BIP39)
+            slip39 && !bip39 -> listOf(Wordlist.SLIP39)
+            else -> listOf(Wordlist.BIP39, Wordlist.SLIP39)
+        }
+        return lists.flatMap { list -> list.words.filter { it.startsWith(p) } }.distinct().sorted()
+    }
+
+    /** What all [words] start with ("" if there are none). */
+    fun commonPrefix(words: List<String>): String {
+        if (words.isEmpty()) return ""
+        var prefix = words.first()
+        for (w in words) while (!w.startsWith(prefix)) prefix = prefix.dropLast(1)
+        return prefix
     }
 }
 
@@ -115,7 +167,7 @@ internal object Bip39 {
         val entropy = bits.substring(0, entropyBits).chunked(8).map { it.toInt(2).toByte() }.toByteArray()
         val expected = sha256(entropy).joinToString("") { (it.toInt() and 0xFF).toString(2).padStart(8, '0') }.take(checksumBits)
         require(bits.substring(entropyBits) == expected) {
-            "The checksum doesn't match: a word is wrong or in the wrong place (often the last one)."
+            "Bad checksum: a word is wrong or misplaced."
         }
     }
 }
@@ -163,7 +215,7 @@ internal object Slip39 {
         val values = words.map { Wordlist.SLIP39.indexOf(it) }
         val extendable = (values[1] shr 4) and 1 == 1 // the bit after the 15-bit identifier
         require(polymod(customization(extendable) + values) == 1) {
-            "The checksum doesn't match: a word is wrong or in the wrong place."
+            "Bad checksum: a word is wrong or misplaced."
         }
         // Identifier (15 bits), extendable (1), iteration exponent (4), group index (4), group
         // threshold - 1 (4), group count - 1 (4), member index (4), member threshold - 1 (4).

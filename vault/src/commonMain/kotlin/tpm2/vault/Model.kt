@@ -41,6 +41,8 @@ object ItemFields {
     const val SHARES = "shares"
     /** Which Trezor (or other wallet) the seed is of: a name for the user, not checked. */
     const val WALLET = "wallet"
+    /** "true" if the seed was saved although it doesn't check out (a word or checksum wrong). */
+    const val INVALID = "invalid"
 
     // A seed's secret fields.
     /** The words, one share per line. */
