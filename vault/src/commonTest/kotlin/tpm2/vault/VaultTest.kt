@@ -586,6 +586,77 @@ class VaultTest {
         }
     }
 
+    private val cardFields = mapOf(ItemFields.BRAND to "VISA", ItemFields.HOLDER to "PAVEL N", ItemFields.EXPIRY to "08/29", ItemFields.LAST4 to "1111")
+    private val cardSecrets = mapOf(ItemFields.NUMBER to "4111111111111111", ItemFields.CVV to "123", ItemFields.PIN to "0000")
+
+    @Test
+    fun cardsKeepTheirFieldsPublicOrSealed() {
+        val id = Vault.create(storage, device).use {
+            it.add("Bank card", "", "", Secret("", "call 0800", fields = cardSecrets), kind = ItemKind.CARD, fields = cardFields).id
+        }
+        assertFalse(storage.blobs.values.any { "4111111111111111" in it.decodeToString() }, "encrypted")
+        reopen().use { vault ->
+            val entry = vault.entry(id)
+            assertEquals(ItemKind.CARD, entry.kind)
+            assertEquals(cardFields, entry.fields, "readable once the vault is open")
+            val before = device.confirmations
+            vault.reveal(id).use { r ->
+                assertEquals(cardSecrets, r.latest.secret.fields)
+                assertEquals("call 0800", r.latest.secret.note)
+                assertEquals(cardFields, r.latest.fields)
+            }
+            assertEquals(before + 1, device.confirmations, "sealed like a password")
+        }
+        // The sealed fields themselves aren't in the records' clear JSON either.
+        reopen().use { vault -> assertTrue(vault.currentContent.entries.single().current.secretFields != null) }
+    }
+
+    @Test
+    fun editingFieldsAddsAVersionOnlyWhenTheyChange() {
+        val id = Vault.create(storage, device).use {
+            it.add("Bank card", "", "", Secret("", fields = cardSecrets), kind = ItemKind.CARD, fields = cardFields).id
+        }
+        reopen().use { vault ->
+            vault.edit(id, fields = cardFields, secretFields = cardSecrets)
+            assertEquals(1, vault.entry(id).versions, "the same fields: nothing changed")
+            vault.edit(id, secretFields = cardSecrets + (ItemFields.PIN to "1234"))
+            vault.edit(id, fields = cardFields + (ItemFields.EXPIRY to "09/31"))
+            val entry = vault.entry(id)
+            assertEquals(3, entry.versions)
+            assertEquals("09/31", entry.fields[ItemFields.EXPIRY])
+            vault.reveal(id).use { r ->
+                assertEquals(listOf("0000", "1234", "1234"), r.versions.map { it.secret.fields[ItemFields.PIN] })
+                assertEquals(ItemKind.CARD, vault.entry(id).kind, "the kind stays")
+            }
+        }
+    }
+
+    @Test
+    fun unprotectedSeedsAndProtectingThemAgain() {
+        val words = "legal winner thank year wave sausage worth useful legal winner thank yellow"
+        val fields = mapOf(ItemFields.SCHEME to "bip39", ItemFields.WORDS to "12")
+        val id = Vault.create(storage, device).use {
+            it.add("Backup Trezor", "", "", Secret("", fields = mapOf(ItemFields.MNEMONIC to words)), protected = false,
+                kind = ItemKind.SEED, fields = fields).id
+        }
+        reopen().use { vault ->
+            val before = device.confirmations
+            assertEquals(words, vault.reveal(id).use { it.latest.secret.fields[ItemFields.MNEMONIC] })
+            assertEquals(before, device.confirmations)
+            vault.edit(id, protected = true)
+            assertEquals(words, vault.reveal(id).use { it.latest.secret.fields[ItemFields.MNEMONIC] }, "the fields went along")
+            assertEquals(before + 1, device.confirmations)
+            assertEquals(fields, vault.entry(id).fields)
+        }
+    }
+
+    @Test
+    fun filesAreNotAddedAsEntries() {
+        Vault.create(storage, device).use { vault ->
+            assertFailsWith<IllegalArgumentException> { vault.add("x", "", "", Secret(""), kind = ItemKind.FILE) }
+        }
+    }
+
     @Test
     fun createRefusesToOverwrite() {
         Vault.create(storage, device).close()

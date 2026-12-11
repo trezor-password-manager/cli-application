@@ -1,6 +1,8 @@
 package tpm2.vault
 
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.*
 import kotlin.io.encoding.Base64
 
@@ -112,6 +114,7 @@ class Vault private constructor(
                         SealedBox.open(privateKey, publicKey, v.password!!, aad(id, PASSWORD)).decodeToString(),
                         SealedBox.open(privateKey, publicKey, v.note!!, aad(id, NOTE)).decodeToString(),
                         v.totp?.let { SealedBox.open(privateKey, publicKey, it, aad(id, TOTP)).decodeToString() }.orEmpty(),
+                        v.secretFields?.let { decodeFields(SealedBox.open(privateKey, publicKey, it, aad(id, FIELDS)).decodeToString()) }.orEmpty(),
                     ),
                 )
             }
@@ -143,9 +146,17 @@ class Vault private constructor(
     /** Whether the entry's latest version has a TOTP key (2-step codes), without revealing it. */
     fun hasTotp(id: String): Boolean = stored(id).current.totpFingerprint.let { it != null && it != fingerprint(id, TOTP, "") }
 
-    /** Adds an entry, protected unless [protected] is false. Needs no confirmation on the device. */
-    fun add(title: String, username: String, url: String, secret: Secret, publicNote: String = "", protected: Boolean = protectNew): Entry =
-        addAll(listOf(NewEntry(title, username, url, secret, publicNote, protected = protected))).single()
+    /**
+     * Adds an entry, protected unless [protected] is false: a login, or a card or seed with its
+     * public [fields] (the secret ones in [Secret.fields]). Needs no confirmation on the device.
+     */
+    fun add(
+        title: String, username: String, url: String, secret: Secret, publicNote: String = "", protected: Boolean = protectNew,
+        kind: ItemKind = ItemKind.LOGIN, fields: Map<String, String> = emptyMap(),
+    ): Entry {
+        require(kind != ItemKind.FILE) { "Files are added with addFile" }
+        return addAll(listOf(NewEntry(title, username, url, secret, publicNote, protected = protected, kind = kind, fields = fields))).single()
+    }
 
     /**
      * Adds many entries and writes the vault once. Needs no confirmation on the device.
@@ -181,10 +192,14 @@ class Vault private constructor(
         revealed: Revealed? = null,
         totp: String? = null,
         protected: Boolean? = null,
+        /** A card's or seed's public fields, all of them; `null` keeps them. */
+        fields: Map<String, String>? = null,
+        /** Its secret fields, all of them; `null` keeps them. */
+        secretFields: Map<String, String>? = null,
     ): Entry {
         totp?.let { require(Totp.isValid(it)) { "That's not a TOTP key (an otpauth:// address or a base32 secret)" } }
         val old = stored(id)
-        val updated = changed(old, title, username, url, publicNote, password, note, now(), totp?.trim(), protected, revealed)
+        val updated = changed(old, title, username, url, publicNote, password, note, now(), totp?.trim(), protected, revealed, fields, secretFields)
             ?.let { relabeled(it, revealed) }
             ?: return old.toEntry()
         commit(VaultContent(entries = listOf(updated.delta())))
@@ -282,7 +297,7 @@ class Vault private constructor(
                 ImportItem(new, null, ImportAction.ADD)
             } else {
                 val s = new.secret
-                val differs = changed(match, new.title, new.username, new.url, new.publicNote, s.password, s.note, 0, s.totp.trim()) != null
+                val differs = changed(match, new.title, new.username, new.url, new.publicNote, s.password, s.note, 0, s.totp.trim(), fields = new.fields, secretFields = s.fields) != null
                 ImportItem(new, match.id, if (differs) ImportAction.UPDATE else ImportAction.UNCHANGED)
             }
         }
@@ -308,7 +323,7 @@ class Vault private constructor(
                 ImportAction.UPDATE, ImportAction.UNCHANGED -> {
                     val old = byId[item.existingId] ?: throw EntryNotFoundException(item.existingId ?: "")
                     val s = new.secret
-                    val version = changed(old, new.title, new.username, new.url, new.publicNote, s.password, s.note, now, s.totp.trim())
+                    val version = changed(old, new.title, new.username, new.url, new.publicNote, s.password, s.note, now, s.totp.trim(), fields = new.fields, secretFields = s.fields)
                     val importId = new.importId ?: old.importId
                     if (version != null || importId != old.importId) {
                         changed += (version?.delta() ?: old.copy(versions = emptyList(), removed = emptySet()))
@@ -468,6 +483,7 @@ class Vault private constructor(
                 passwordFingerprint = "",
                 noteFingerprint = "",
                 author = author,
+                fields = new.fields,
             ).withSecrets(id, publicKey, new.secret, new.protected ?: protectNew)
             return StoredEntry(
                 id = id,
@@ -477,6 +493,7 @@ class Vault private constructor(
                 publicKey = publicKey.toHexString(),
                 importId = new.importId,
                 versions = listOf(version),
+                kind = new.kind.takeIf { it != ItemKind.LOGIN }?.id,
             )
         } finally {
             privateKey.fill(0)
@@ -491,6 +508,7 @@ class Vault private constructor(
         old: StoredEntry, title: String?, username: String?, url: String?, publicNote: String?,
         password: String?, note: String?, now: Long, totp: String? = null,
         protect: Boolean? = null, revealed: Revealed? = null,
+        fields: Map<String, String>? = null, secretFields: Map<String, String>? = null,
     ): StoredEntry? {
         val current = old.current
         val newTitle = title ?: current.title
@@ -502,20 +520,23 @@ class Vault private constructor(
             username = username ?: current.username,
             url = url ?: current.url,
             publicNote = publicNote ?: current.publicNote,
+            fields = fields ?: current.fields,
         )
+        val currentFieldsPrint = current.secretFieldsFingerprint ?: fingerprint(old.id, FIELDS, "")
+        val fieldsPrint = secretFields?.let { fingerprint(old.id, FIELDS, encodeFields(it)) }?.takeIf { it != currentFieldsPrint }
         val currentTotpPrint = current.totpFingerprint ?: fingerprint(old.id, TOTP, "")
         val totpPrint = totp?.let { fingerprint(old.id, TOTP, it) }?.takeIf { it != currentTotpPrint }
         val wasProtected = current.open == null
         val protected = protect ?: wasProtected
-        if (version == current && passwordPrint == null && notePrint == null && totpPrint == null && protected == wasProtected) return null
+        if (version == current && passwordPrint == null && notePrint == null && totpPrint == null && fieldsPrint == null && protected == wasProtected) return null
 
         val publicKey = old.publicKey.hexToByteArray()
         if (!protected || !wasProtected) {
             // In the clear before or after: all three secrets are needed, given or the current ones.
             val known = current.open?.toSecret() ?: revealed?.takeIf { it.entryId == old.id && it.latest.protected }?.latest?.secret
-            fun value(given: String?, of: (Secret) -> String) =
+            fun <T> value(given: T?, of: (Secret) -> T) =
                 given ?: known?.let(of) ?: throw IllegalStateException("Reveal the entry first: unprotecting it needs its secrets")
-            val secret = Secret(value(password) { it.password }, value(note) { it.note }, value(totp) { it.totp })
+            val secret = Secret(value(password) { it.password }, value(note) { it.note }, value(totp) { it.totp }, value(secretFields) { it.fields })
             return old.copy(
                 versions = old.versions + version.copy(id = newVersionId(), modified = now, author = author)
                     .withSecrets(old.id, publicKey, secret, protected),
@@ -532,13 +553,19 @@ class Vault private constructor(
                 noteFingerprint = notePrint ?: current.noteFingerprint,
                 totp = if (totpPrint == null) current.totp else totp!!.takeIf { it.isNotEmpty() }?.let { SealedBox.seal(publicKey, it.encodeToByteArray(), aad(old.id, TOTP)) },
                 totpFingerprint = if (totpPrint == null) current.totpFingerprint else totp!!.takeIf { it.isNotEmpty() }?.let { totpPrint },
+                secretFields = if (fieldsPrint == null) current.secretFields else sealFields(old.id, publicKey, secretFields!!),
+                secretFieldsFingerprint = if (fieldsPrint == null) current.secretFieldsFingerprint else secretFields!!.takeIf { it.isNotEmpty() }?.let { fieldsPrint },
             ),
         )
     }
 
+    /** [fields] sealed to the entry's key; `null` if there are none. */
+    private fun sealFields(entryId: String, publicKey: ByteArray, fields: Map<String, String>): SealedValue? =
+        fields.takeIf { it.isNotEmpty() }?.let { SealedBox.seal(publicKey, encodeFields(it).encodeToByteArray(), aad(entryId, FIELDS)) }
+
     /** This version as revealed, with [secret]. */
     private fun StoredVersion.toVersion(secret: Secret) =
-        Version(title, username, url, publicNote, modified, secret, protected = open == null)
+        Version(title, username, url, publicNote, modified, secret, protected = open == null, fields = fields)
 
     /**
      * This version with [secret] stored: sealed to [publicKey] if [protected], otherwise in the clear
@@ -550,16 +577,21 @@ class Vault private constructor(
             passwordFingerprint = fingerprint(entryId, PASSWORD, secret.password),
             noteFingerprint = fingerprint(entryId, NOTE, secret.note),
             totpFingerprint = totp.takeIf { it.isNotEmpty() }?.let { fingerprint(entryId, TOTP, it) },
+            secretFieldsFingerprint = secret.fields.takeIf { it.isNotEmpty() }?.let { fingerprint(entryId, FIELDS, encodeFields(it)) },
         )
         return if (protected) {
             prints.copy(
                 password = SealedBox.seal(publicKey, secret.password.encodeToByteArray(), aad(entryId, PASSWORD)),
                 note = SealedBox.seal(publicKey, secret.note.encodeToByteArray(), aad(entryId, NOTE)),
                 totp = totp.takeIf { it.isNotEmpty() }?.let { SealedBox.seal(publicKey, it.encodeToByteArray(), aad(entryId, TOTP)) },
+                secretFields = sealFields(entryId, publicKey, secret.fields),
                 open = null,
             )
         } else {
-            prints.copy(password = null, note = null, totp = null, open = OpenSecret(secret.password, secret.note, totp))
+            prints.copy(
+                password = null, note = null, totp = null, secretFields = null,
+                open = OpenSecret(secret.password, secret.note, totp, secret.fields),
+            )
         }
     }
 
@@ -626,6 +658,16 @@ class Vault private constructor(
         private const val PASSWORD = "password"
         private const val NOTE = "note"
         private const val TOTP = "totp"
+        private const val FIELDS = "fields"
+
+        /** Fields as JSON, sorted by name so equal fields give equal fingerprints; "" if none. */
+        private fun encodeFields(fields: Map<String, String>): String =
+            if (fields.isEmpty()) "" else compactJson.encodeToString(fieldsSerializer, fields.toSortedMap())
+
+        private fun decodeFields(text: String): Map<String, String> =
+            if (text.isEmpty()) emptyMap() else compactJson.decodeFromString(fieldsSerializer, text)
+
+        private val fieldsSerializer = MapSerializer(String.serializer(), String.serializer())
         private val RECORD_MAGIC = byteArrayOf('t'.code.toByte(), '2'.code.toByte(), 'r'.code.toByte(), 1)
 
         private val json = Json {

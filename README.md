@@ -2,7 +2,8 @@
 
 A password manager whose secrets can only be unlocked with a [Trezor](https://trezor.io) hardware
 wallet. The encryption keys never exist on disk: they are derived on the device from its seed, and
-every password reveal has to be confirmed on the device's screen.
+every password reveal has to be confirmed on the device's screen. Besides passwords it keeps
+payment cards, recovery seeds and encrypted files: one list of *items*.
 
 Written in Kotlin Multiplatform. It talks to the Trezor directly over USB, so it needs no Trezor
 Suite or Trezor Bridge. Everything it needs runs inside the JVM and ships in a single runnable JAR.
@@ -37,10 +38,11 @@ public key, adding entries and versions (editing, importing) needs **no confirma
 reveal decrypts the entry's whole history.
 
 **Unprotected entries.** For passwords that matter less, an entry can skip the entry layer: its
-password, secret note and 2FA key are then kept in the clear *inside* the vault layer (in the
+password, secret note and 2FA key (a card's number, CVC and PIN, a seed's words) are then kept in
+the clear *inside* the vault layer (in the
 records encrypted with the vault key), so once the vault is open they're shown and copied without
-asking the Trezor, and the secret note is searchable. Malware that has opened the vault can read
-them. *Protect* in the entry form (`--protect` / `--no-protect` on the command line) chooses, per
+asking the Trezor, and the note is searchable (the forms call it *Second note* then, as it isn't
+secret). Malware that has opened the vault can read them. *Protect* (under the title in every form) (`--protect` / `--no-protect` on the command line) chooses, per
 entry; new entries start as the vault's setting says (Settings › General › *Protect new entries*,
 on by default; kept in the vault, the same on every computer, and followed by imports). Protecting
 an entry later needs no confirmation (sealing needs only the public key); unprotecting a protected
@@ -200,6 +202,14 @@ snapshot holds everything. Both have the same shape:
 A version is protected (`password`, `note` and `totp` sealed to the entry's key) or unprotected
 (`open`: the same three in the clear, encrypted only with the record); the entry is as its latest
 version is. `protectNew` is the vault's setting for new entries.
+
+**Cards and seeds** are entries too. Their `kind` is `card` or `seed` (none: a password); it's set
+when the entry is made. Each version keeps the public fields in `fields` (a card's `brand`, `last4`,
+`expiry`, `holder`; a seed's `scheme` — `bip39` or `slip39` —, `words`, `shares`, `wallet`) and the
+secret ones as JSON in `secretFields`, sealed like the password and bound to the entry and the field
+name `fields` (a card's `number`, `cvv`, `pin`; a seed's `mnemonic`, one share per line, and
+`passphrase`), with a fingerprint in `secretFieldsFingerprint`; unprotected, they're in
+`open.fields`. Files stay in `files` (below), shown in the same list.
 
 **Read time.** `readAt` is when the entry was last revealed (shown or copied, in either interface,
 protected or not) on any computer, so entries not used for a long time can be found. A reveal writes
@@ -431,17 +441,19 @@ unprotected entry). If there's no vault
 yet, F7 in the dialog creates one.
 
 ```
-F1 Help F2 Reveal F3 Copy password F4 Edit F5 Import F6 Files F7 New F8 Delete F9 Settings  F10 Quit
+F1 Help F2 Reveal F3 Copy password F4 Edit F5 Import F6 Type F7 New F8 Delete F9 Settings  F10 Quit
 ┌Trezor Password Manager · Personal · Trezor “Black belt” · ⇅ 14:02───────────┐
-│Search: github                                                        2 of 3 │
-├Passwords─────────────────────────────────────────────────────────────────────┤
-│Modified   Title       Ver Username   URL                       Note          │
-│2026-12-01 GitHub        2 pavel      https://github.com/login  work account  │
-│2026-11-28 My Bank       1 p123       https://bank.example      savings and … │
-├Entry─────────────────────────────────────────────────────────────────────────┤
-│Title     GitHub                              Modified  2026-12-01 21:35      │
-│Username  pavel                               Versions  2 (F2 shows them)     │
-│URL       https://github.com/login                                            │
+│Search:                                                               4 of 4 │
+├Items─────────────────────────────────────────────────────────────────────────┤
+│Modified   Type Title       Ver Username   URL, details           Note        │
+│2026-12-01 Pass GitHub        2 pavel      https://github.com     work acco…  │
+│2026-11-30 Card Visa Fio      1 P NOVAK    Visa •••• 1111 · 08/29             │
+│2026-11-29 Seed Black belt    1 Safe 5     BIP39 · 24 words                   │
+│2026-11-28 File passport.pdf             178 KB                   scan        │
+├Item──────────────────────────────────────────────────────────────────────────┤
+│Title     GitHub                              Modified   2026-12-01 21:35     │
+│Username  pavel                               Versions   2 (F2 shows them)    │
+│URL       https://github.com/login            Protected  yes                  │
 └──────────────────────────────────────────────────────────────── ⇅ Syncing… ──┘
 ```
 
@@ -466,18 +478,21 @@ while, like F3's copy (30 s; Settings › This computer).
 
 | Key | Action |
 |---|---|
-| Enter, F2 | reveal the entry and its history (confirm on the Trezor, unless the entry is unprotected): the password, the 2FA key and its live code, the secret note; there F4 edits it without another confirmation, F5 copies the code, PgUp/PgDn page through versions, F8 deletes the entry, F9 shows an unprotected entry's older, protected versions too (confirm) |
-| F3, Ctrl+C | copy the password to the clipboard (confirm on the Trezor, unless the entry is unprotected) |
-| F4 / F7, Ins / F8, Del | edit / new entry / delete |
+| Enter, F2 | reveal the item and its history (confirm on the Trezor, unless it's unprotected): a password with its 2FA key and live code, a card, a seed; the secret note. There F4 edits it without another confirmation, F5 copies the 2FA code (or a card's CVC), PgUp/PgDn page through versions, F8 deletes it, F9 shows an unprotected entry's older, protected versions too (confirm). A file: export it (decrypt it to a chosen place; confirm) |
+| F3, Ctrl+C | copy the password or card number to the clipboard (confirm on the Trezor, unless unprotected); seeds aren't copied |
+| F4 / F7, Ins / F8, Del | edit / new item (asks which type: password, card, seed or file) / delete |
 | F5 | import from Bitwarden (see [Importing](#importing)) |
-| F6 | switch to encrypted files (and back) |
+| F6 | show one type of item: all, passwords, cards, seeds, files, then all again |
 | `/` or just start typing | search (same syntax as `list`, below); Esc clears it |
 | F9 | settings, in tabs (Alt+1…4, ←/→ on the tabs, or a click): General (the vault), This computer (privacy mode, the list's time, the clipboard, the log), Generator, Sync (where vaults are synced) |
 | Alt+V | the vault dialog: another vault, folder or Trezor (also Settings › F6) |
 | F1 | help |
 | F10, Ctrl+Q | quit |
 
-The list shows the most recently changed entries first.
+The list shows every item, the most recently changed first: *Type* says what it is (Pass, Card,
+Seed, File), *Username* who (a card's holder, a seed's wallet) and *URL, details* what (a card's
+brand, last digits and expiry, a seed's kind and length, a file's size). F6 (or `type:card` in the
+search) shows one type; F7 then adds that type right away.
 
 **Folders and vaults.** The vault dialog opens at the start (and with Alt+V or Settings › *Change
 vault…*). On top, the connected Trezors, numbered: green when unlocked (PIN entered), gray when
@@ -499,14 +514,32 @@ agree). The list shows everything in the folder by name, ignoring case, with the
 folders end in `/`, and `(vaults)` marks the ones that hold vaults. Enter opens a folder, Backspace
 goes up, F3 shows hidden files, F7 creates a folder.
 
-**Files** (F6 switches the list to encrypted files):
+**Cards.** Any payment card: the number, expiry, holder, security code (CVC) and PIN. The number
+is grouped by four and the expiry written MM/YY as they're typed. Its brand shows next to it (Visa,
+Mastercard, American Express, Discover, JCB, Diners Club, UnionPay, Maestro, told by the prefix),
+with ✓ if it looks right, or a warning if the length doesn't fit the brand, the brand is unknown or
+the check digit (Luhn) doesn't match, so a mistyped digit shows and the number needs no typing
+twice; any number of 8 to 19 digits is saved all the same. The title defaults to the brand and last
+four digits. The brand, last four digits, expiry and holder are readable once the vault is open (in
+the list, searchable); the number, CVC and PIN are sealed like a password. F3 copies the number; in
+the revealed card F5 copies the CVC. Bitwarden imports bring cards along as cards.
 
-| Key | Action |
-|---|---|
-| F7, Ins | encrypt a file into the vault folder (no confirmation) |
-| Enter, F2 | export: decrypt it to a chosen place (confirm on the Trezor) |
-| F4 | rename it or change its note (renaming confirms once: the Trezor shows the name) |
-| F8, Del | delete the encrypted file |
+**Seeds.** A Trezor's recovery seed: BIP39 (12, 18 or 24 words; Trezor Model One, Model T, Safe and
+others) or SLIP39 Shamir shares (20 or 33 words each, one per line, as many as you keep), with an
+optional passphrase and which wallet it's of. Every word is checked against its wordlist (the
+first four letters are enough, as on the Trezor) and so is the checksum (BIP39's SHA-256 checksum,
+SLIP39's RS1024 checksum, and that shares belong together), as you type: a typo shows before
+saving. Seeds start protected; they're never copied to the clipboard: the revealed seed shows the
+words numbered, to write down.
+
+The best backup is **two or more Trezors, each keeping the other's seed** in its vault: Trezor A's
+seed in a vault Trezor B opens, and the other way round. Lose one, and the other still opens its
+vault, which holds the seed to restore the first. The seed form and the revealed seed say so, with
+a link to get another Trezor.
+
+**Files** (encrypted into the vault folder): F7 › *File* encrypts one (no confirmation); Enter or
+F2 exports it, decrypting it to a chosen place (confirm on the Trezor); F4 renames it or changes its
+note (renaming confirms once: the Trezor shows the name); F8 deletes it.
 
 Files are chosen in a file selector: Enter opens a folder or picks a file, Backspace goes up, F3
 shows hidden files, and you can also type a name or path (`~` is your home folder). It starts in
@@ -519,7 +552,7 @@ dismissed. In the entry form F1 explains the fields, F3 generates a password, F8
 (when editing, after asking), and
 when editing, F4 reveals the current password, secret note and 2FA key (one confirmation on the
 Trezor) so you can see and change them; renaming the entry afterwards needs no second confirmation.
-*Protect*, before the password on its line, says whether the entry is protected (see *Unprotected
+*Protect*, under the title, says whether the entry is protected (see *Unprotected
 entries* above); an unprotected entry's secrets are open in the form right away. The details under
 the list say whether the selected entry is protected and when it was last read (revealed or copied,
 on any computer; see *Read time* above).
@@ -615,8 +648,8 @@ tpm2 import bitwarden_export.json
 
 Supported: **Bitwarden** — the unencrypted `.json` export (all item types) and the `.csv` export
 (logins and secure notes only). The name becomes the title, the first URI the URL, the folder the public
-note. Notes, TOTP seed, further URIs, custom fields and card/identity/SSH key details go into the secret
-note. Delete the export file afterwards: it holds all passwords unencrypted.
+note. Cards become cards (holder, number, expiry, CVC). Notes, TOTP seed, further URIs, custom
+fields and the details of identities and SSH keys go into the secret note. Delete the export file afterwards: it holds all passwords unencrypted.
 
 The commands follow the settings in the data folder: with privacy mode on, a password is typed
 twice without being shown; with it off, it's typed once in plain sight. `--generate` creates the
@@ -627,7 +660,7 @@ The **public note** is plain text that isn't secret (what the account is for, wh
 2FA app, …). Like the title, username and URL, it's encrypted only by the vault layer, so it can be
 read and searched once the vault is unlocked, without confirming each entry on the device.
 
-**Search** (`list QUERY…`): every term must match, and terms match whole words, case-insensitively.
+**Search** (`list QUERY…`, and the full-screen interface's search): every term must match, and terms match whole words, case-insensitively.
 Text is split into words at anything that isn't a letter or digit, so `github` matches
 `https://github.com/login` but `git` doesn't.
 
@@ -641,6 +674,9 @@ tpm2 list unused:100                    # not used for 100 days
 
 Fields: `title`, `username` (or `user`), `url`, `note` (the public note, and the secret note of
 unprotected entries; plain words search those too).
+
+`type:card` shows one type of item: `password` (or `login`), `card`, `seed` or `file`. Plain words
+also match a card's or seed's public details: its holder, brand, last four digits, wallet.
 
 `unused:N` finds entries not used for N days: neither read (see *Read time*) nor changed in that
 time, e.g. passwords to clean up. Entries not read since tpm2 started recording read times count

@@ -14,6 +14,9 @@ import tpm2.vault.AppDirs
 import tpm2.vault.AppFolder
 import tpm2.vault.VaultLocation
 import tpm2.vault.Entry
+import tpm2.vault.ItemFields
+import tpm2.vault.ItemKind
+import tpm2.cli.tui.ItemText
 import tpm2.vault.EntryQuery
 import tpm2.vault.PasswordGenerator
 import tpm2.vault.Settings
@@ -228,8 +231,9 @@ private class ListCommand : VaultCommand("list") {
                 echo("No entry matches the search.")
                 return@withVault
             }
-            val rows = listOf(listOf("ID", "TITLE", "USERNAME", "URL", "NOTE")) +
-                entries.map { listOf(it.id.take(ID_LENGTH), it.title, it.username, it.url, it.publicNote.oneLine()) }
+            val rows = listOf(listOf("ID", "TYPE", "TITLE", "USERNAME", "URL, DETAILS", "NOTE")) + entries.map {
+                listOf(it.id.take(ID_LENGTH), ItemText.type(it.kind), it.title, ItemText.who(it), ItemText.detail(it), it.publicNote.oneLine())
+            }
             val last = rows.first().lastIndex
             val widths = (0 until last).map { col -> rows.maxOf { it[col].length } }
             for (row in rows) {
@@ -244,7 +248,7 @@ private class ShowCommand : VaultCommand("show") {
     private val history by option("--history", "-H", help = "Show every version, oldest first").flag()
 
     override fun help(context: Context) =
-        "Reveal an entry's password and note (confirm on the Trezor, unless the entry is unprotected). Every change is kept as a version."
+        "Reveal an item: a password, card or seed, with its note (confirm on the Trezor, unless it's unprotected). Every change is kept as a version."
 
     override fun run() = target.withVault { vault ->
         val entry = vault.find(query)
@@ -258,16 +262,42 @@ private class ShowCommand : VaultCommand("show") {
                     echo()
                     echo("Version ${i + 1} of ${revealed.versions.size}, ${formatTime(v.modified)}")
                     echo("Title:     ${v.title}")
-                    echo("Username:  ${v.username}")
-                    echo("URL:       ${v.url}")
+                    when (entry.kind) {
+                        ItemKind.CARD -> v.fields[ItemFields.HOLDER]?.let { echo("Holder:    $it") }
+                        ItemKind.SEED -> v.fields[ItemFields.WALLET]?.let { echo("Wallet:    $it") }
+                        else -> {
+                            echo("Username:  ${v.username}")
+                            echo("URL:       ${v.url}")
+                        }
+                    }
                     if (v.publicNote.isNotEmpty()) echo("Info:      ${v.publicNote}")
                 }
-                echo("Password:  ${v.secret.password}")
-                tpm2.vault.Totp.parse(v.secret.totp)?.let { totp ->
-                    echo("2FA code:  ${tpm2.cli.tui.TotpCode.group(totp.code())} (${totp.remaining()} s more)")
-                    if (history) echo("2FA key:   ${v.secret.totp}")
+                val s = v.secret.fields
+                when (entry.kind) {
+                    ItemKind.CARD -> {
+                        echo("Number:    ${tpm2.vault.PaymentCard.grouped(s[ItemFields.NUMBER].orEmpty())}")
+                        v.fields[ItemFields.EXPIRY]?.let { echo("Expires:   $it") }
+                        s[ItemFields.CVV]?.let { echo("CVC:       $it") }
+                        s[ItemFields.PIN]?.let { echo("PIN:       $it") }
+                    }
+                    ItemKind.SEED -> {
+                        echo("Words:")
+                        echo(ItemText.wordGrid(s[ItemFields.MNEMONIC].orEmpty()).prependIndent("  "))
+                        s[ItemFields.PASSPHRASE]?.let { echo("Passphrase: $it") }
+                    }
+                    else -> {
+                        echo("Password:  ${v.secret.password}")
+                        tpm2.vault.Totp.parse(v.secret.totp)?.let { totp ->
+                            echo("2FA code:  ${tpm2.cli.tui.TotpCode.group(totp.code())} (${totp.remaining()} s more)")
+                            if (history) echo("2FA key:   ${v.secret.totp}")
+                        }
+                    }
                 }
                 if (v.secret.note.isNotEmpty()) echo("Note:      ${v.secret.note}")
+            }
+            if (entry.kind == ItemKind.SEED) {
+                echo()
+                tpm2.cli.tui.BACKUP_ADVICE.forEach { echo(it) }
             }
         }
     }
@@ -439,8 +469,20 @@ private fun Vault.find(query: String): Entry {
 private fun CliktCommand.printEntry(entry: Entry) {
     val time = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
     echo("Title:     ${entry.title}")
-    echo("Username:  ${entry.username}")
-    echo("URL:       ${entry.url}")
+    when (entry.kind) {
+        ItemKind.CARD -> {
+            echo("Card:      ${ItemText.card(entry.fields)}")
+            entry.fields[ItemFields.HOLDER]?.let { echo("Holder:    $it") }
+        }
+        ItemKind.SEED -> {
+            echo("Seed:      ${ItemText.seed(entry.fields)}")
+            entry.fields[ItemFields.WALLET]?.let { echo("Wallet:    $it") }
+        }
+        else -> {
+            echo("Username:  ${entry.username}")
+            echo("URL:       ${entry.url}")
+        }
+    }
     if (entry.publicNote.isNotEmpty()) echo("Info:      ${entry.publicNote}")
     if (!entry.protected) echo("Protected: no (shown without the Trezor)")
     echo("Modified:  ${time.format(Instant.ofEpochMilli(entry.modified))}")

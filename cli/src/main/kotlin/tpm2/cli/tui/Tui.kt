@@ -116,7 +116,6 @@ internal fun runTui(screen: Screen, target: Target, newDevice: (Worker) -> Sessi
 }
 
 /** What the main screen lists. */
-private enum class Mode { PASSWORDS, FILES }
 
 private class TuiApp(
     private val gui: WindowBasedTextGUI,
@@ -133,7 +132,8 @@ private class TuiApp(
     /** The open vault's folder, with its encrypted files. */
     private var vaultFolder: VaultFolder? = null
     private var settings = Settings()
-    private var mode = Mode.PASSWORDS
+    /** F6: which kind of item the list shows; `null`: all. */
+    private var typeFilter: ItemKind? = null
     /** Where the file selector opens; it remembers the last folder used. */
     private var lastDir: Path = downloadsOrHome()
 
@@ -145,8 +145,8 @@ private class TuiApp(
     private var sync: SyncService? = null
     private val search = EditField(TerminalSize(30, 1))
     private val count = Label("")
+    /** The list's rows: entries, and files as entries of kind [ItemKind.FILE]. */
     private var shown: List<Entry> = emptyList()
-    private var shownFiles: List<FileEntry> = emptyList()
     private val table = ClickableTable("") { showDetails() }
 
     private val detailTitle = Label("").setForegroundColor(Colors.title).addStyle(SGR.BOLD)
@@ -157,42 +157,36 @@ private class TuiApp(
     private val detailVersions = Label("")
     private val detailProtected = Label("")
     private val detailRead = Label("")
-    private val fileName = Label("").setForegroundColor(Colors.title).addStyle(SGR.BOLD)
-    private val fileSize = Label("").setForegroundColor(Colors.username)
-    private val fileNote = Label("").setForegroundColor(Colors.note)
-    private val fileAdded = Label("")
-    private val entryDetails: Panel
-    private val fileDetails: Panel
+    /** The details' row names: they depend on the item's kind. */
+    private val leftNames = listOf(Colors.title, Colors.username, Colors.url, Colors.note).map { fieldName("", it) }
+    private val rightNames = List(4) { Label("") }
+    private val details: Panel
     private val detailsHolder = Panel(LinearLayout(Direction.VERTICAL).setSpacing(0))
     private val frame: FramePanel
 
-    private val passwordKeys = listOf(
-        Key(KeyType.F1, "Help") { showHelp(gui, files = mode == Mode.FILES) },
-        Key(KeyType.F2, "Reveal") { reveal(copy = false) },
-        Key(KeyType.F3, "Copy password") { reveal(copy = true) },
+    /** The main keys; F2 and F3 say what they do with the selected item's kind. */
+    private fun keys(kind: ItemKind?) = listOfNotNull(
+        Key(KeyType.F1, "Help") { showHelp(gui) },
+        Key(KeyType.F2, if (kind == ItemKind.FILE) "Export" else "Reveal") { open() },
+        when (kind) {
+            ItemKind.CARD -> Key(KeyType.F3, "Copy number") { copy() }
+            ItemKind.SEED, ItemKind.FILE -> null
+            else -> Key(KeyType.F3, "Copy password") { copy() }
+        },
         Key(KeyType.F4, "Edit") { edit() },
         Key(KeyType.F5, "Import") { import() },
-        Key(KeyType.F6, "Files") { switchMode() },
+        Key(KeyType.F6, "Type") { nextType() },
         Key(KeyType.F7, "New") { add() },
         Key(KeyType.F8, "Delete") { delete() }.danger(),
         Key(KeyType.F9, "Settings") { editSettings() },
         Key(KeyType.F10, "Quit") { quit() },
     )
-    private val fileKeys = listOf(
-        Key(KeyType.F1, "Help") { showHelp(gui, files = mode == Mode.FILES) },
-        Key(KeyType.F2, "Export") { exportFile() },
-        Key(KeyType.F4, "Edit") { editFile() },
-        Key(KeyType.F6, "Passwords") { switchMode() },
-        Key(KeyType.F7, "Add") { addFile() },
-        Key(KeyType.F8, "Delete") { deleteFile() }.danger(),
-        Key(KeyType.F9, "Settings") { editSettings() },
-        Key(KeyType.F10, "Quit") { quit() },
-    )
-    private val keyBar = KeyBar(passwordKeys, hidden = { dialogOpen() }) // a dialog shows its own keys
+    private val keyBar = KeyBar(keys(null), hidden = { dialogOpen() }) // a dialog shows its own keys
+    private var keysFor: ItemKind? = null
 
     init {
         search.setTextChangeListener { _, _ -> refresh() }
-        table.setSelectAction { if (mode == Mode.PASSWORDS) reveal(copy = false) else exportFile() }
+        table.setSelectAction { open() }
         // The selected row keeps the column colors (as its background).
         table.tableCellRenderer = ColoredCellRenderer({ _, column -> columnColors()[column] }, { it == TITLE_COLUMN })
         table.tableHeaderRenderer = object : TableHeaderRenderer<String> {
@@ -207,35 +201,22 @@ private class TuiApp(
         }
 
         fun grid() = Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpacing(0))
-        fun Panel.row(name: String, color: TextColor?, value: Label) {
-            addComponent(if (color == null) Label(name) else fieldName(name, color))
-            addComponent(value, GRID_FILL)
-        }
-        // What on the left; when (and how often changed) at the top right.
-        entryDetails = Panel(BorderLayout()).apply {
+        // What on the left; when (and how often changed) at the top right. The names follow the kind.
+        details = Panel(BorderLayout()).apply {
             addComponent(grid().apply {
-                row("Title", Colors.title, detailTitle)
-                row("Username", Colors.username, detailUsername)
-                row("URL", Colors.url, detailUrl)
-                row("Note", Colors.note, detailNote)
+                listOf(detailTitle, detailUsername, detailUrl, detailNote).forEachIndexed { i, value ->
+                    addComponent(leftNames[i])
+                    addComponent(value, GRID_FILL)
+                }
             }, BorderLayout.Location.CENTER)
             addComponent(grid().apply {
-                row("Modified", null, detailModified)
-                row("Versions", null, detailVersions)
-                row("Protected", null, detailProtected)
-                row("Last read", null, detailRead)
+                listOf(detailModified, detailVersions, detailProtected, detailRead).forEachIndexed { i, value ->
+                    addComponent(rightNames[i])
+                    addComponent(value, GRID_FILL)
+                }
             }, BorderLayout.Location.RIGHT)
         }
-        fileDetails = Panel(BorderLayout()).apply {
-            addComponent(grid().apply {
-                row("Name", Colors.title, fileName)
-                row("Size", Colors.username, fileSize)
-                row("Note", Colors.note, fileNote)
-                row("", null, Label("")) // same height as the entry panel, so the list doesn't jump
-            }, BorderLayout.Location.CENTER)
-            addComponent(grid().apply { row("Added", null, fileAdded) }, BorderLayout.Location.RIGHT)
-        }
-        detailsHolder.addComponent(entryDetails, FILL)
+        detailsHolder.addComponent(details, FILL)
 
         val searchRow = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
             addComponent(Label("Search:").setForegroundColor(Colors.heading).addStyle(SGR.BOLD))
@@ -243,7 +224,7 @@ private class TuiApp(
             addComponent(count)
         }
         // One frame around search, list and details; neighbouring sections share a single line.
-        frame = FramePanel(listOf(frameTitle(), modeTitle(), "Entry"))
+        frame = FramePanel(listOf(frameTitle(), listTitle(), "Item"))
             .section(searchRow)
             .section(table, grow = true)
             .section(detailsHolder)
@@ -602,12 +583,12 @@ private class TuiApp(
         when {
             keyBar.handle(key) -> {}
             key.isAltDown && key.character?.lowercaseChar() in setOf('v', 'f') -> chooseVault()
-            tableFocused && key.keyType == KeyType.Insert -> if (mode == Mode.PASSWORDS) add() else addFile()
-            tableFocused && key.keyType == KeyType.Delete -> if (mode == Mode.PASSWORDS) delete() else deleteFile()
+            tableFocused && key.keyType == KeyType.Insert -> add()
+            tableFocused && key.keyType == KeyType.Delete -> delete()
             key.isCtrlDown && key.character?.lowercaseChar() == 'q' -> quit()
-            // Ctrl+C: in the table, copies the entry's password (like F3); in a field, its selection.
+            // Ctrl+C: in the table, copies the password or card number (like F3); in a field, its selection.
             key.isCtrlDown && key.character?.lowercaseChar() == 'c' -> {
-                if (tableFocused && mode == Mode.PASSWORDS) reveal(copy = true) else return false
+                if (tableFocused) copy() else return false
             }
             key.keyType == KeyType.Escape -> {
                 if (search.text.isNotEmpty()) search.text = ""
@@ -626,21 +607,17 @@ private class TuiApp(
         return true
     }
 
-    /** F6: passwords ⇄ files. The search is per list, so it's cleared. */
-    private fun switchMode() {
-        mode = if (mode == Mode.PASSWORDS) Mode.FILES else Mode.PASSWORDS
-        keyBar.keys = if (mode == Mode.PASSWORDS) passwordKeys else fileKeys
-        detailsHolder.removeAllComponents()
-        detailsHolder.addComponent(if (mode == Mode.PASSWORDS) entryDetails else fileDetails, FILL)
-        frame.setTitle(1, modeTitle())
-        frame.setTitle(2, if (mode == Mode.PASSWORDS) "Entry" else "File")
-        search.text = ""
+    /** F6: the next kind of item to show: all, passwords, cards, seeds, files, all again. */
+    private fun nextType() {
+        val order = listOf(null) + ItemKind.entries
+        typeFilter = order[(order.indexOf(typeFilter) + 1) % order.size]
+        frame.setTitle(1, listTitle())
         refresh()
         table.takeFocus()
     }
 
     /** What the list shows, on the line under the search. */
-    private fun modeTitle() = if (mode == Mode.PASSWORDS) "Passwords" else "Files"
+    private fun listTitle() = typeFilter?.plural ?: "Items"
 
     /** The app, the vault, its Trezor and how syncing goes, in the frame's top line. */
     private fun frameTitle() = listOfNotNull(
@@ -654,25 +631,26 @@ private class TuiApp(
         frame.setTitle(0, frameTitle())
     }
 
-    private fun columnColors() =
-        if (mode == Mode.PASSWORDS) listOf(Colors.date, Colors.title, Colors.date, Colors.username, Colors.url, Colors.note)
-        else listOf(Colors.date, Colors.title, Colors.username, Colors.note)
+    private fun columnColors() = listOf(Colors.date, Colors.hint, Colors.title, Colors.date, Colors.username, Colors.url, Colors.note)
 
-    private fun selected(): Entry? = if (mode == Mode.PASSWORDS) shown.getOrNull(table.selectedRow) else null
+    private fun selected(): Entry? = shown.getOrNull(table.selectedRow)
 
-    private fun selectedFile(): FileEntry? = if (mode == Mode.FILES) shownFiles.getOrNull(table.selectedRow) else null
+    private fun selectedFile(): FileEntry? =
+        selected()?.takeIf { it.kind == ItemKind.FILE }?.let { e -> vault?.files?.find { it.id == e.id } }
+
+    /** A file as a row of the list. */
+    private fun fileItem(f: FileEntry) = Entry(
+        f.id, f.name, "", "", f.publicNote, f.added, f.added, versions = 0, kind = ItemKind.FILE,
+        fields = mapOf(ItemText.SIZE to formatSize(f.size)),
+    )
 
     private fun refresh() {
         val vault = vault
+        val width = gui.screen.terminalSize.columns
+        val widths = itemWidths(width)
         if (vault == null) {
             shown = emptyList()
-            shownFiles = emptyList()
-            val width = gui.screen.terminalSize.columns
-            table.tableModel = if (mode == Mode.PASSWORDS) {
-                passwordWidths(width).let { w -> TableModel(*PASSWORD_COLUMNS.mapIndexed { i, name -> fit(name, w[i]) }.toTypedArray()) }
-            } else {
-                fileWidths(width).let { w -> TableModel(*FILE_COLUMNS.mapIndexed { i, name -> fit(name, w[i]) }.toTypedArray()) }
-            }
+            table.tableModel = TableModel(*ITEM_COLUMNS.mapIndexed { i, name -> fit(name, widths[i]) }.toTypedArray())
             count.text = ""
             showDetails()
             return
@@ -685,38 +663,21 @@ private class TuiApp(
                 count.foregroundColor = TextColor.ANSI.RED
             }
         }
-        val width = gui.screen.terminalSize.columns
-        val model: TableModel<String>
-        val previousRow: Int
-        if (mode == Mode.PASSWORDS) {
-            val previous = shown.getOrNull(table.selectedRow)?.id
-            val all = vault.entries
-            shown = if (query == null) emptyList() else all.filter(query::matches).sortedWith(NEWEST_FIRST)
-            if (query != null) countText(shown.size, all.size)
-            val widths = passwordWidths(width)
-            model = TableModel(*PASSWORD_COLUMNS.mapIndexed { i, name -> fit(name, widths[i]) }.toTypedArray())
-            for (e in shown) {
-                model.addRow(
-                    listOf(listDate(e.modified), e.title, e.versions.toString().padStart(VERSIONS_WIDTH), e.username, e.url, e.publicNote)
-                        .mapIndexed { i, cell -> fit(cell, widths[i]) },
-                )
-            }
-            previousRow = shown.indexOfFirst { it.id == previous }
-        } else {
-            val previous = shownFiles.getOrNull(table.selectedRow)?.id
-            val all = vault.files
-            // Files are searched like entries: the name as title, the note as public note.
-            shownFiles = if (query == null) emptyList() else all
-                .filter { query.matches(Entry(it.id, it.name, "", "", it.publicNote, it.added, it.added)) }
-                .sortedWith(compareByDescending<FileEntry> { it.added }.thenBy { it.name.lowercase() })
-            if (query != null) countText(shownFiles.size, all.size)
-            val widths = fileWidths(width)
-            model = TableModel(*FILE_COLUMNS.mapIndexed { i, name -> fit(name, widths[i]) }.toTypedArray())
-            for (f in shownFiles) {
-                model.addRow(listOf(listDate(f.added), f.name, formatSize(f.size), f.publicNote).mapIndexed { i, cell -> fit(cell, widths[i]) })
-            }
-            previousRow = shownFiles.indexOfFirst { it.id == previous }
+        val previous = shown.getOrNull(table.selectedRow)?.id
+        val all = (vault.entries + vault.files.map(::fileItem)).filter { typeFilter == null || it.kind == typeFilter }
+        shown = if (query == null) emptyList() else all.filter(query::matches).sortedWith(NEWEST_FIRST)
+        if (query != null) countText(shown.size, all.size)
+        val model = TableModel<String>(*ITEM_COLUMNS.mapIndexed { i, name -> fit(name, widths[i]) }.toTypedArray())
+        for (e in shown) {
+            model.addRow(
+                listOf(
+                    listDate(e.modified), ItemText.type(e.kind), e.title,
+                    if (e.kind == ItemKind.FILE) "" else e.versions.toString().padStart(VERSIONS_WIDTH),
+                    ItemText.who(e), ItemText.detail(e), e.publicNote,
+                ).mapIndexed { i, cell -> fit(cell, widths[i]) },
+            )
         }
+        val previousRow = shown.indexOfFirst { it.id == previous }
         table.tableModel = model
         if (model.rowCount > 0) table.selectedRow = previousRow.coerceAtLeast(0)
         showDetails()
@@ -728,35 +689,44 @@ private class TuiApp(
     }
 
     private fun showDetails() {
-        if (mode == Mode.PASSWORDS) {
-            val e = selected()
-            detailTitle.text = e?.title ?: when {
-                vault == null -> "No vault open: Alt+V opens one."
-                vault?.entries?.isEmpty() == true -> "The vault is empty. Press F7 to add an entry."
-                else -> "No entry selected."
-            }
-            detailUsername.text = e?.username ?: ""
-            detailUrl.text = e?.url ?: ""
-            detailNote.text = e?.publicNote?.lines()?.joinToString(" ") ?: ""
-            detailModified.text = e?.let { formatTime(it.modified) } ?: ""
-            detailVersions.text = e?.let { if (it.versions == 1) "1" else "${it.versions} (F2 shows them)" } ?: ""
-            detailProtected.text = when (e?.protected) {
-                null -> ""
-                true -> "yes"
-                false -> "no"
-            }
-            detailRead.text = e?.let { if (it.readAt == 0L) "not recorded" else formatTime(it.readAt) } ?: ""
-        } else {
-            val f = selectedFile()
-            fileName.text = f?.name ?: when {
-                vault == null -> "No vault open: Alt+V opens one."
-                vault?.files?.isEmpty() == true -> "No encrypted files yet. Press F7 to add one."
-                else -> "No file selected."
-            }
-            fileSize.text = f?.let { "${formatSize(it.size)} (${"%,d".format(it.size)} bytes)" } ?: ""
-            fileNote.text = f?.publicNote?.lines()?.joinToString(" ") ?: ""
-            fileAdded.text = f?.let { formatTime(it.added) } ?: ""
+        val e = selected()
+        val kind = e?.kind
+        if (kind != keysFor || keyBar.keys.isEmpty()) {
+            keysFor = kind
+            keyBar.keys = keys(kind)
         }
+        val left = when (kind) {
+            ItemKind.CARD -> listOf("Title", "Holder", "Card", "Note")
+            ItemKind.SEED -> listOf("Title", "Wallet", "Seed", "Note")
+            ItemKind.FILE -> listOf("Name", "", "Size", "Note")
+            else -> listOf("Title", "Username", "URL", "Note")
+        }
+        val right = if (kind == ItemKind.FILE) listOf("Added", "", "", "") else listOf("Modified", "Versions", "Protected", "Last read")
+        left.forEachIndexed { i, name -> leftNames[i].text = name }
+        right.forEachIndexed { i, name -> rightNames[i].text = name }
+        detailTitle.text = e?.title ?: when {
+            vault == null -> "No vault open: Alt+V opens one."
+            shown.isEmpty() && search.text.isEmpty() && typeFilter == null -> "The vault is empty. Press F7 to add an item."
+            shown.isEmpty() && search.text.isEmpty() -> "No ${typeFilter!!.plural.lowercase()} yet. Press F7 to add one, F6 to see the others."
+            else -> "Nothing selected."
+        }
+        detailUsername.text = e?.let(ItemText::who) ?: ""
+        detailUrl.text = e?.let(ItemText::detail) ?: ""
+        detailNote.text = e?.publicNote?.lines()?.joinToString(" ") ?: ""
+        detailModified.text = e?.let { formatTime(it.modified) } ?: ""
+        if (kind == ItemKind.FILE) {
+            detailVersions.text = ""
+            detailProtected.text = ""
+            detailRead.text = ""
+            return
+        }
+        detailVersions.text = e?.let { if (it.versions == 1) "1" else "${it.versions} (F2 shows them)" } ?: ""
+        detailProtected.text = when (e?.protected) {
+            null -> ""
+            true -> "yes"
+            false -> "no"
+        }
+        detailRead.text = e?.let { if (it.readAt == 0L) "not recorded" else formatTime(it.readAt) } ?: ""
     }
 
     /**
@@ -775,18 +745,12 @@ private class TuiApp(
 
     private fun dateWidth() = if (settings.showTime) DATE_TIME_WIDTH else DATE_WIDTH
 
-    private fun passwordWidths(width: Int): List<Int> {
-        val available = (width - 3 - (PASSWORD_COLUMNS.size - 1) - dateWidth() - VERSIONS_WIDTH).coerceAtLeast(40)
-        val title = available * 24 / 100
-        val user = available * 22 / 100
-        val url = available * 26 / 100
-        return listOf(dateWidth(), title, VERSIONS_WIDTH, user, url, available - title - user - url)
-    }
-
-    private fun fileWidths(width: Int): List<Int> {
-        val available = (width - 3 - (FILE_COLUMNS.size - 1) - dateWidth() - SIZE_WIDTH).coerceAtLeast(40)
-        val name = available * 55 / 100
-        return listOf(dateWidth(), name, SIZE_WIDTH, available - name)
+    private fun itemWidths(width: Int): List<Int> {
+        val available = (width - 3 - (ITEM_COLUMNS.size - 1) - dateWidth() - TYPE_WIDTH - VERSIONS_WIDTH).coerceAtLeast(40)
+        val title = available * 22 / 100
+        val user = available * 17 / 100
+        val detail = available * 34 / 100
+        return listOf(dateWidth(), TYPE_WIDTH, title, VERSIONS_WIDTH, user, detail, available - title - user - detail)
     }
 
     private fun fit(text: String, width: Int): String {
@@ -794,10 +758,25 @@ private class TuiApp(
         return if (line.length <= width) line.padEnd(width) else line.take(width - 1) + "…"
     }
 
+    /** Enter / F2: reveals an entry, or exports a file. */
+    private fun open() {
+        if (selected()?.kind == ItemKind.FILE) exportFile() else reveal(copy = false)
+    }
+
+    /** F3 / Ctrl+C: copies a password or card number; seeds are written down, not copied. */
+    private fun copy() {
+        when (selected()?.kind) {
+            null, ItemKind.FILE -> {}
+            ItemKind.SEED -> message("Seeds aren't copied: F2 shows the words to write down.")
+            else -> reveal(copy = true)
+        }
+    }
+
     private fun reveal(copy: Boolean) {
         val entry = selected() ?: return
         val vault = vault ?: return
-        val doing = if (copy) "Copying the password of “${entry.title}”…" else "Revealing “${entry.title}”…"
+        val what = if (entry.kind == ItemKind.CARD) "card number" else "password"
+        val doing = if (copy) "Copying the $what of “${entry.title}”…" else "Revealing “${entry.title}”…"
         try {
             revealLoop(entry, vault, doing, copy)
         } finally {
@@ -812,8 +791,10 @@ private class TuiApp(
             val revealed = attempt { worker.run(doing) { vault.reveal(entry.id, all) } } ?: return
             revealed.use {
                 if (copy) {
-                    val status = clipboard.copySecret(it.latest.secret.password)
-                    appLog.info { "entry ${entry.id.take(8)}: password copied to the clipboard ($status)" }
+                    val card = entry.kind == ItemKind.CARD
+                    val secret = it.latest.secret
+                    val status = if (card) clipboard.copySecret(secret.fields[ItemFields.NUMBER].orEmpty(), "Card number") else clipboard.copySecret(secret.password)
+                    appLog.info { "entry ${entry.id.take(8)}: ${if (card) "card number" else "password"} copied to the clipboard ($status)" }
                     message(status)
                     return
                 }
@@ -829,7 +810,22 @@ private class TuiApp(
         }
     }
 
+    /** F7 / Ins: a new item of the kind the list shows, or (showing all) of the kind chosen. */
     private fun add() {
+        if (vault == null) return
+        val kind = typeFilter ?: ChooseDialog(
+            "New", "What to add:", listOf("Type", "Holds"), ItemKind.entries,
+            cells = { listOf(it.title, NEW_HINTS.getValue(it)) },
+            colors = listOf(Colors.hint, null), compact = true,
+        ).showDialog(gui) ?: return
+        when (kind) {
+            ItemKind.LOGIN -> addLogin()
+            ItemKind.FILE -> addFile()
+            else -> addItem(kind)
+        }
+    }
+
+    private fun addLogin() {
         val vault = vault ?: return
         val form = EntryDialog(null, settings, protectNew = vault.protectNew).showDialog(gui) ?: return
         val entry = attempt {
@@ -840,16 +836,50 @@ private class TuiApp(
                 )
             }
         } ?: return
+        select(entry.id)
+    }
+
+    /** A new card or seed. */
+    private fun addItem(kind: ItemKind) {
+        val vault = vault ?: return
+        val dialog = if (kind == ItemKind.CARD) CardDialog(null, null, settings, vault.protectNew) else SeedDialog(null, null, settings)
+        val form = dialog.showDialog(gui) ?: return
+        val entry = attempt {
+            worker.run("Saving “${form.title}”…") {
+                vault.add(
+                    form.title, "", "", Secret("", form.secretNote, fields = form.secretFields), form.publicNote,
+                    protected = form.protect, kind = kind, fields = form.fields,
+                )
+            }
+        } ?: return
+        select(entry.id)
+    }
+
+    /** Shows the item [id] selected, the search cleared (and the type, if it hides it). */
+    private fun select(id: String) {
         search.text = ""
         refresh()
-        table.selectedRow = shown.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
+        if (shown.none { it.id == id }) {
+            typeFilter = null
+            frame.setTitle(1, listTitle())
+            refresh()
+        }
+        table.selectedRow = shown.indexOfFirst { it.id == id }.coerceAtLeast(0)
         showDetails()
     }
 
-    /** F4: edits the selected entry; [already] revealed (the caller closes it): its secrets open right away. */
+    /** F4: edits the selected item; [already] revealed (the caller closes it): its secrets open right away. */
     private fun edit(already: Revealed? = null) {
-        val vault = vault ?: return
         val entry = selected() ?: return
+        when (entry.kind) {
+            ItemKind.LOGIN -> editLogin(entry, already)
+            ItemKind.FILE -> editFile()
+            else -> editItem(entry, already)
+        }
+    }
+
+    private fun editLogin(entry: Entry, already: Revealed?) {
+        val vault = vault ?: return
         var revealed: Revealed? = null
         try {
             val revealSecret = {
@@ -875,6 +905,28 @@ private class TuiApp(
             }
         } finally {
             revealed?.close()
+        }
+        refresh()
+    }
+
+    /** A card or seed: revealed first (one confirmation, if protected), then the form with everything filled in. */
+    private fun editItem(entry: Entry, already: Revealed?) {
+        val vault = vault ?: return
+        val revealed = already ?: attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id, all = false) } } ?: return
+        try {
+            val secret = revealed.latest.secret
+            val dialog = if (entry.kind == ItemKind.CARD) CardDialog(entry, secret, settings, vault.protectNew) else SeedDialog(entry, secret, settings)
+            val form = dialog.showDialog(gui) ?: return if (dialog.deleteRequested) remove(entry) else Unit
+            attempt {
+                worker.run("Saving “${form.title}”…") {
+                    vault.edit(
+                        entry.id, title = form.title, note = form.secretNote, publicNote = form.publicNote, revealed = revealed,
+                        protected = form.protect, fields = form.fields, secretFields = form.secretFields,
+                    )
+                }
+            }
+        } finally {
+            if (already == null) revealed.close()
         }
         refresh()
     }
@@ -911,6 +963,7 @@ private class TuiApp(
 
     private fun delete() {
         val entry = selected() ?: return
+        if (entry.kind == ItemKind.FILE) return deleteFile()
         if (confirmDeleteEntry(gui, entry)) remove(entry)
     }
 
@@ -921,7 +974,7 @@ private class TuiApp(
         refresh()
     }
 
-    /** F7 in files mode: encrypts a file into the vault folder. The original stays where it is. */
+    /** F7 › File: encrypts a file into the vault folder. The original stays where it is. */
     private fun addFile() {
         val vault = vault ?: return
         val source = FileChooserDialog("Encrypt a file", lastDir).showDialog(gui) ?: return
@@ -930,14 +983,11 @@ private class TuiApp(
         val file = attempt {
             worker.run("Encrypting “${source.fileName}”…") { vault.importFile(vaultFolder!!, source, progress = progress(total)) }
         } ?: return
-        search.text = ""
-        refresh()
-        table.selectedRow = shownFiles.indexOfFirst { it.id == file.id }.coerceAtLeast(0)
-        showDetails()
+        select(file.id)
         message("Encrypted “${file.name}”; the original is still at ${shortPath(source, 40)}")
     }
 
-    /** F2 / Enter in files mode: decrypts the file to a chosen place (confirm on the Trezor). */
+    /** F2 / Enter on a file: decrypts the file to a chosen place (confirm on the Trezor). */
     private fun exportFile() {
         val vault = vault ?: return
         val file = selectedFile() ?: return
@@ -1054,14 +1104,20 @@ private class TuiApp(
         }
 
     private companion object {
-        val PASSWORD_COLUMNS = arrayOf("Modified", "Title", "Ver", "Username", "URL", "Note")
-        val FILE_COLUMNS = arrayOf("Added", "Name", "Size", "Note")
-        const val TITLE_COLUMN = 1
+        val ITEM_COLUMNS = arrayOf("Modified", "Type", "Title", "Ver", "Username", "URL, details", "Note")
+        const val TITLE_COLUMN = 2
+        const val TYPE_WIDTH = 4
+        /** What each kind holds, when F7 asks which to add. */
+        val NEW_HINTS = mapOf(
+            ItemKind.LOGIN to "a password, username, URL, 2FA key",
+            ItemKind.CARD to "a payment card: number, expiry, CVC, PIN",
+            ItemKind.SEED to "a Trezor's recovery seed (BIP39 or Shamir)",
+            ItemKind.FILE to "an encrypted file (documents, scans, keys…)",
+        )
         const val DATE_WIDTH = 10 // yyyy-MM-dd
         const val DATE_TIME_WIDTH = 16 // yyyy-MM-dd HH:mm
         const val SYNCING = " ⇅ Syncing… "
         /** The number of versions, right-aligned under "Ver". */
         const val VERSIONS_WIDTH = 3
-        const val SIZE_WIDTH = 9
     }
 }

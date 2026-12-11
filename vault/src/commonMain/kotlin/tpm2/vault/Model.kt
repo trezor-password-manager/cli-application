@@ -2,6 +2,52 @@ package tpm2.vault
 
 import kotlinx.serialization.Serializable
 
+/** What an item is: an entry of one of the first three kinds, or an encrypted file. */
+enum class ItemKind(val id: String, val title: String, val plural: String) {
+    LOGIN("login", "Password", "Passwords"),
+    CARD("card", "Card", "Cards"),
+    SEED("seed", "Seed", "Seeds"),
+    FILE("file", "File", "Files"),
+    ;
+
+    /** The words `type:` takes for it. */
+    val names: List<String> get() = if (this == LOGIN) listOf("password", "login") else listOf(id)
+
+    companion object {
+        /** The kind stored as [id]; `null` (or one this version doesn't know) is a login. */
+        fun of(id: String?): ItemKind = entries.find { it.id == id && it != FILE } ?: LOGIN
+    }
+}
+
+/**
+ * The names of the fields cards and seeds keep, public (readable once the vault is open) or secret
+ * (sealed with the password).
+ */
+object ItemFields {
+    // A card's public fields.
+    const val BRAND = "brand"
+    const val HOLDER = "holder"
+    const val EXPIRY = "expiry"
+    const val LAST4 = "last4"
+
+    // A card's secret fields.
+    const val NUMBER = "number"
+    const val CVV = "cvv"
+    const val PIN = "pin"
+
+    // A seed's public fields.
+    const val SCHEME = "scheme"
+    const val WORDS = "words"
+    const val SHARES = "shares"
+    /** Which Trezor (or other wallet) the seed is of: a name for the user, not checked. */
+    const val WALLET = "wallet"
+
+    // A seed's secret fields.
+    /** The words, one share per line. */
+    const val MNEMONIC = "mnemonic"
+    const val PASSPHRASE = "passphrase"
+}
+
 /** An entry's public part (of its latest version), readable once the vault is unlocked. */
 data class Entry(
     val id: String,
@@ -29,10 +75,14 @@ data class Entry(
      * were recorded. To the nearest [Vault.READ_PRECISION].
      */
     val readAt: Long = 0,
+    /** A password (login), a card or a seed; [ItemKind.FILE] only for files shown as entries. */
+    val kind: ItemKind = ItemKind.LOGIN,
+    /** A card's or seed's public fields (see [ItemFields]). */
+    val fields: Map<String, String> = emptyMap(),
 ) {
     /** Without the note: it may be secret. */
     override fun toString() =
-        "Entry(id=$id, title=$title, username=$username, url=$url, versions=$versions, protected=$protected)"
+        "Entry(id=$id, kind=$kind, title=$title, username=$username, url=$url, versions=$versions, protected=$protected)"
 }
 
 /** An entry to be added, e.g. from an import. */
@@ -45,6 +95,9 @@ data class NewEntry(
     val importId: String? = null,
     /** Seal the secrets to the entry's key (see [Entry.protected]); `null`: as [Vault.protectNew] says. */
     val protected: Boolean? = null,
+    val kind: ItemKind = ItemKind.LOGIN,
+    /** A card's or seed's public fields (see [ItemFields]); its secret ones are in [Secret.fields]. */
+    val fields: Map<String, String> = emptyMap(),
 )
 
 /** An entry's secret part. Each reveal must be confirmed on the device. */
@@ -53,6 +106,8 @@ data class Secret(
     val note: String = "",
     /** The TOTP key (`otpauth://` address or base32 secret) for 2-step codes; empty: none. */
     val totp: String = "",
+    /** A card's or seed's secret fields (see [ItemFields]). */
+    val fields: Map<String, String> = emptyMap(),
 ) {
     override fun toString() = "Secret(***)"
 }
@@ -78,6 +133,8 @@ data class Version(
     val secret: Secret,
     /** Whether this version's secrets were sealed to the entry's key. */
     val protected: Boolean = true,
+    /** A card's or seed's public fields. */
+    val fields: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -236,6 +293,8 @@ internal data class StoredEntry(
     val removed: Set<String> = emptySet(),
     /** When the entry was last revealed; the latest wins. 0: not recorded. */
     val readAt: Long = 0,
+    /** [ItemKind.id]; `null`: a login. Set when the entry is made, never changed. */
+    val kind: String? = null,
 ) {
     val current: StoredVersion get() = versions.last()
 
@@ -245,7 +304,7 @@ internal data class StoredEntry(
     fun toEntry() = Entry(
         id, current.title, current.username, current.url, current.publicNote, created, current.modified,
         versions.size, importId, protected = current.open == null, openNote = current.open?.note.orEmpty(),
-        readAt = readAt,
+        readAt = readAt, kind = ItemKind.of(kind), fields = current.fields,
     )
 }
 
@@ -271,15 +330,25 @@ internal data class StoredVersion(
     val author: String? = null,
     /**
      * An unprotected version's secrets, encrypted only by the record (the vault key); `null` in a
-     * protected one, whose secrets are sealed in [password], [note] and [totp].
+     * protected one, whose secrets are sealed in [password], [note], [totp] and [secretFields].
      */
     val open: OpenSecret? = null,
+    /** A card's or seed's public fields (see [ItemFields]). */
+    val fields: Map<String, String> = emptyMap(),
+    /** Its secret fields as JSON, sealed like the password; `null`: none. */
+    val secretFields: SealedValue? = null,
+    val secretFieldsFingerprint: String? = null,
 )
 
 /** An unprotected version's secrets; [totp] empty: none. */
 @Serializable
-internal data class OpenSecret(val password: String, val note: String = "", val totp: String = "") {
+internal data class OpenSecret(
+    val password: String,
+    val note: String = "",
+    val totp: String = "",
+    val fields: Map<String, String> = emptyMap(),
+) {
     override fun toString() = "OpenSecret(***)"
 
-    fun toSecret() = Secret(password, note, totp)
+    fun toSecret() = Secret(password, note, totp, fields)
 }

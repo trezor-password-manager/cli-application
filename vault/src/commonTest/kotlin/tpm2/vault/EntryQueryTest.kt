@@ -66,6 +66,23 @@ class EntryQueryTest {
     }
 
     @Test
+    fun typeAndPublicFields() {
+        val card = Entry("c", "Bank card", "", "", "", 0, 0, kind = ItemKind.CARD,
+            fields = mapOf(ItemFields.BRAND to "VISA", ItemFields.HOLDER to "Pavel N", ItemFields.LAST4 to "4242"))
+        val seed = Entry("s", "Black belt", "", "", "", 0, 0, kind = ItemKind.SEED)
+        val items = all + card + seed
+        fun find(query: String) = items.filter(EntryQuery.parse(query)::matches).map { it.id }
+        assertEquals(listOf("c"), find("type:card"))
+        assertEquals(listOf("s"), find("TYPE:seed"))
+        assertEquals(listOf("1", "2", "3"), find("type:password"))
+        assertEquals(listOf("1", "2", "3"), find("type:login"))
+        assertEquals(listOf("c"), find("4242"))
+        assertEquals(listOf("c"), find("visa pavel"))
+        assertEquals(emptyList(), find("user:4242"), "fields only for plain words")
+        assertFailsWith<IllegalArgumentException> { EntryQuery.parse("type:host") }
+    }
+
+    @Test
     fun malformedQueries() {
         assertFailsWith<IllegalArgumentException> { EntryQuery.parse("unused:") }
         assertFailsWith<IllegalArgumentException> { EntryQuery.parse("unused:100d") }

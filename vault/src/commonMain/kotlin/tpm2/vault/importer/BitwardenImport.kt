@@ -3,7 +3,10 @@ package tpm2.vault.importer
 import tpm2.vault.Totp
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
+import tpm2.vault.ItemFields
+import tpm2.vault.ItemKind
 import tpm2.vault.NewEntry
+import tpm2.vault.PaymentCard
 import tpm2.vault.Secret
 
 /** What an import file yields: the entries to add and why anything was left out. */
@@ -13,9 +16,9 @@ data class ImportResult(val entries: List<NewEntry>, val skipped: List<String> =
  * Reads Bitwarden exports ("File > Export vault"): the unencrypted `.json` (preferred, it contains
  * every item type) or the `.csv` (logins and secure notes only).
  *
- * Mapping: name → title, first URI → URL, folder → public note (so it's searchable). Everything else
- * that may be sensitive goes into the secret note: notes, TOTP seed, more URIs, custom fields, and
- * the details of cards, identities and SSH keys.
+ * Mapping: name → title, first URI → URL, folder → public note (so it's searchable). Cards become
+ * card items. Everything else that may be sensitive goes into the secret note: notes, TOTP seed,
+ * more URIs, custom fields, the details of identities, SSH keys and cards whose number isn't one.
  */
 object BitwardenImport {
     /** Reads either export, telling them apart by [fileName]'s extension, or else by the content. */
@@ -55,6 +58,9 @@ object BitwardenImport {
             var url = ""
             var password = ""
             var totp = ""
+            var kind = ItemKind.LOGIN
+            var fields = emptyMap<String, String>()
+            var secretFields = emptyMap<String, String>()
             when (val type = item["type"]?.jsonPrimitive?.intOrNull) {
                 LOGIN -> {
                     val login = item["login"] as? JsonObject ?: JsonObject(emptyMap())
@@ -68,7 +74,19 @@ object BitwardenImport {
                     if (uris.size > 1) notes.field("Other URLs", uris.drop(1).joinToString("\n"))
                 }
                 SECURE_NOTE -> {}
-                CARD -> notes.section("Card", item["card"])
+                CARD -> {
+                    val card = item["card"] as? JsonObject
+                    val parsed = card?.let(::card)
+                    if (parsed == null) {
+                        notes.section("Card", card)
+                    } else {
+                        kind = ItemKind.CARD
+                        fields = parsed.first
+                        secretFields = parsed.second
+                        // A code that isn't one (3 or 4 digits) stays readable in the note.
+                        card.string("code").trim().takeIf { it.isNotEmpty() && ItemFields.CVV !in secretFields }?.let { notes.field("Security code", it) }
+                    }
+                }
                 IDENTITY -> notes.section("Identity", item["identity"])
                 SSH_KEY -> notes.section("SSH key", item["sshKey"])
                 else -> {
@@ -83,12 +101,35 @@ object BitwardenImport {
                 title = name.ifEmpty { url.ifEmpty { "(no name)" } },
                 username = username,
                 url = url,
-                secret = Secret(password, notes.toString(), totp),
+                secret = Secret(password, notes.toString(), totp, secretFields),
                 publicNote = folders[item.string("folderId")] ?: "",
                 importId = item.string("id").ifEmpty { null }?.let { "bitwarden:$it" },
+                kind = kind,
+                fields = fields,
             )
         }
         return ImportResult(entries, skipped)
+    }
+
+    /** A card's public and secret fields; `null` if its number isn't a card number (8 to 19 digits). */
+    private fun card(card: JsonObject): Pair<Map<String, String>, Map<String, String>>? {
+        val check = runCatching { PaymentCard.check(card.string("number")) }.getOrNull() ?: return null
+        val number = check.digits
+        val month = card.string("expMonth").trim()
+        val year = card.string("expYear").trim()
+        val expiry = runCatching { PaymentCard.expiry("$month/$year") }.getOrNull()
+        val cvv = runCatching { PaymentCard.cvv(card.string("code")) }.getOrNull().orEmpty()
+        val fields = buildMap {
+            check.brand?.let { put(ItemFields.BRAND, it.name) }
+            put(ItemFields.LAST4, number.takeLast(4))
+            card.string("cardholderName").trim().takeIf { it.isNotEmpty() }?.let { put(ItemFields.HOLDER, it) }
+            expiry?.let { put(ItemFields.EXPIRY, it) }
+        }
+        val secrets = buildMap {
+            put(ItemFields.NUMBER, number)
+            if (cvv.isNotEmpty()) put(ItemFields.CVV, cvv)
+        }
+        return fields to secrets
     }
 
     fun parseCsv(text: String): ImportResult {

@@ -26,6 +26,8 @@ internal object Colors {
     val note: TextColor = TextColor.ANSI.MAGENTA
     val secret: TextColor = TextColor.ANSI.RED
     val hint: TextColor = TextColor.ANSI.CYAN
+    /** Something to check that doesn't stop anything (e.g. a card number's check digit). */
+    val warning: TextColor = TextColor.ANSI.YELLOW_BRIGHT
     /** In the vault list: a connected Trezor is known to open it, or not. */
     val available: TextColor = TextColor.ANSI.GREEN
     val unavailable: TextColor = TextColor.ANSI.RED

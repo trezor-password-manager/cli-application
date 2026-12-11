@@ -14,6 +14,9 @@ package tpm2.vault
  * Fields: `title`, `username` (or `user`), `url`, `note` (the public note, and an unprotected entry's
  * secret note).
  *
+ * `type:card` matches one kind of item: `password` (or `login`), `card`, `seed` or `file`. Plain
+ * words also match a card's or seed's public fields (the holder, the brand, the last four digits…).
+ *
  * `unused:N` matches entries not used for N days: not read (see [Entry.readAt]) and not changed in
  * that time. Entries never read since read times were recorded count from when they last changed.
  *
@@ -43,6 +46,10 @@ class EntryQuery private constructor(private val terms: List<Term>) {
         fun matches(entry: Entry): Boolean
     }
 
+    private class TypeTerm(val kind: ItemKind) : Term {
+        override fun matches(entry: Entry) = entry.kind == kind
+    }
+
     /** Neither read nor changed since [cutoff]. */
     private class UnusedTerm(val cutoff: Long) : Term {
         override fun matches(entry: Entry) = maxOf(entry.readAt, entry.modified) < cutoff
@@ -51,12 +58,14 @@ class EntryQuery private constructor(private val terms: List<Term>) {
     private class WordTerm(val field: Field?, val words: List<String>) : Term {
         override fun matches(entry: Entry): Boolean {
             val fields = field?.let { listOf(it) } ?: Field.entries
-            return fields.any { f -> f.of(entry).any { containsSequence(words(it), words) } }
+            return fields.any { f -> f.of(entry).any { containsSequence(words(it), words) } } ||
+                (field == null && entry.fields.values.any { containsSequence(words(it), words) })
         }
     }
 
     companion object {
         private const val UNUSED = "unused"
+        private const val TYPE = "type"
         private const val DAY = 24 * 60 * 60 * 1000L
 
         /**
@@ -74,10 +83,16 @@ class EntryQuery private constructor(private val terms: List<Term>) {
                 require(days != null && days > 0) { "unused: takes a number of days, e.g. unused:100" }
                 return UnusedTerm(now - days * DAY)
             }
+            if (prefix?.lowercase() == TYPE) {
+                val name = token.substring(colon + 1).lowercase()
+                val kind = ItemKind.entries.find { name in it.names }
+                    ?: throw IllegalArgumentException("type: takes ${ItemKind.entries.joinToString(", ") { it.names.first() }}")
+                return TypeTerm(kind)
+            }
             val field = prefix?.let { name -> Field.entries.find { name.lowercase() in it.names } }
             // An unknown `name:` is an error (likely a typo), except for things like `https://…`.
             if (prefix != null && field == null && prefix.all { it.isLetter() } && !token.startsWith("$prefix:/")) {
-                val known = (Field.entries.map { it.names.first() } + UNUSED).joinToString(", ")
+                val known = (Field.entries.map { it.names.first() } + TYPE + UNUSED).joinToString(", ")
                 throw IllegalArgumentException("Unknown search field \"$prefix\" (known: $known)")
             }
             val value = if (field != null) token.substring(colon + 1) else token

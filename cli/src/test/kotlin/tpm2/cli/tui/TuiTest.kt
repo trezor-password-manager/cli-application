@@ -357,7 +357,7 @@ class TuiTest {
         val main = waitFor(terminal) { "Alpha" in it && "Beta" in it }
 
         // A click selects the row: its details show; nothing is revealed.
-        fun details(screen: String) = screen.lines().dropWhile { "Entry" !in it }.drop(1).joinToString("\n")
+        fun details(screen: String) = screen.lines().dropWhile { "├Item─" !in it }.drop(1).joinToString("\n")
         val first = if (main.indexOf("Alpha") < main.indexOf("Beta")) "Alpha" else "Beta"
         val other = if (first == "Alpha") "Beta" else "Alpha"
         assertTrue(first in details(main) && other !in details(main), "the first row is selected at start:\n$main")
@@ -496,8 +496,11 @@ class TuiTest {
 
         // F7: Protect on the password's line, as the vault says; F1 explains (the 2FA key too).
         terminal.addInput(KeyStroke(KeyType.F7))
+        waitFor(terminal) { "What to add" in it }
+        terminal.addInput(KeyStroke(KeyType.Enter)) // a password, the first
         val form = waitFor(terminal) { "New entry" in it }
-        assertTrue(form.lines().any { "Password" in it && "[ ] Protect" in it }, form)
+        assertTrue(form.lines().any { "Protect" in it && "[ ]" in it }, form)
+        assertTrue(form.lines().any { "Second note" in it }, "not protected: the note isn't secret\n$form")
         assertTrue("authenticator app" !in form, "the hint is in the help now\n$form")
         terminal.addInput(KeyStroke(KeyType.F1))
         val help = waitFor(terminal) { "authenticator app" in it }
@@ -519,7 +522,7 @@ class TuiTest {
         assertTrue(shown.lines().any { "Version" in it && "unprotected" in it }, shown)
         terminal.addInput(KeyStroke(KeyType.F4))
         val editing = waitFor(terminal) { "Edit entry" in it }
-        assertTrue(editing.lines().any { "Password" in it && "[ ] Protect" in it }, editing)
+        assertTrue(editing.lines().any { "Protect" in it && "[ ]" in it }, editing)
         assertTrue("Change" !in editing, "the secrets are open\n$editing")
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { "Edit entry" !in it }
@@ -645,6 +648,97 @@ class TuiTest {
         ui.join(5000)
     }
 
+    private fun type(terminal: DefaultVirtualTerminal, text: String) = text.forEach { terminal.addInput(KeyStroke(it, false, false)) }
+
+    private fun tab(terminal: DefaultVirtualTerminal, times: Int = 1) = repeat(times) { terminal.addInput(KeyStroke(KeyType.Tab)) }
+
+    @Test
+    fun aCardIsCheckedAddedShownAndFiltered() {
+        val (terminal, ui) = start(rows = 40)
+        waitFor(terminal) { "GitHub" in it && "Black belt" in it }
+        terminal.addInput(KeyStroke(KeyType.F7))
+        waitFor(terminal) { "What to add" in it }
+        terminal.addInput(KeyStroke(KeyType.ArrowDown))
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val form = waitFor(terminal) { "New card" in it }
+        assertTrue(form.lines().any { "Protect" in it && "[x]" in it }, "Protect on its own row\n$form")
+        tab(terminal, 2) // title, Protect, number
+        terminal.addInput(KeyStroke(KeyType.F4)) // shown, to see the grouping
+        type(terminal, "4111111111111112")
+        val warned = waitFor(terminal) { "check digit" in it }
+        assertTrue(warned.lines().any { "4111 1111 1111 1112" in it && "check digit" in it }, "grouped, and warned only\n$warned")
+        terminal.addInput(KeyStroke(KeyType.Backspace))
+        type(terminal, "1")
+        assertTrue("✓ Visa" in waitFor(terminal) { "✓ Visa" in it })
+        tab(terminal)
+        type(terminal, "829")
+        assertTrue("08/29" in waitFor(terminal) { "08/29" in it }, "MM/YY as it's typed")
+        terminal.addInput(KeyStroke(KeyType.F2))
+        val saved = waitFor(terminal) { "New card" !in it && "Visa •••• 1111 · 08/29" in it }
+        val row = saved.lines().first { "Visa •••• 1111" in it && "Card" in it }
+        assertTrue(Regex("""Card +Visa •••• 1111""").containsMatchIn(row), "the title defaults to the brand and last digits: $row")
+        assertTrue("F3 Copy number" in saved, saved)
+
+        // Revealed: the number masked until F2.
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val shown = waitFor(terminal) { "Number" in it && "Version" in it }
+        assertTrue(shown.lines().any { "Number" in it && "•••• •••• •••• 1111" in it }, shown)
+        terminal.addInput(KeyStroke(KeyType.F2))
+        assertTrue("4111 1111 1111 1111" in waitFor(terminal) { "4111 1111 1111 1111" in it })
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Version" !in it }
+
+        // F6: one type at a time.
+        terminal.addInput(KeyStroke(KeyType.F6))
+        val passwords = waitFor(terminal) { it.lines().any { l -> l.startsWith("├Passwords─") } }
+        assertTrue("GitHub" in passwords && "Visa •••• 1111" !in passwords, passwords)
+        terminal.addInput(KeyStroke(KeyType.F6))
+        val cards = waitFor(terminal) { it.lines().any { l -> l.startsWith("├Cards─") } }
+        assertTrue("GitHub" !in cards.lines().filter { "│" in it }.joinToString() && "Visa •••• 1111" in cards, cards)
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+        val folder = AppFolder(dir.resolve("data"))
+        Vault.open(folder.vaults().single().storage(), FakeTrezor(1, DeviceHint("dev1", "Black belt"))).use { vault ->
+            val card = vault.entries.single { it.kind == tpm2.vault.ItemKind.CARD }
+            assertEquals("08/29", card.fields["expiry"])
+            assertEquals("4111111111111111", vault.reveal(card.id).latest.secret.fields["number"])
+        }
+    }
+
+    @Test
+    fun aSeedIsCheckedAsTypedAndNeverCopied() {
+        val (terminal, ui) = start(rows = 44)
+        waitFor(terminal) { "GitHub" in it && "Black belt" in it }
+        terminal.addInput(KeyStroke(KeyType.F7))
+        waitFor(terminal) { "What to add" in it }
+        repeat(2) { terminal.addInput(KeyStroke(KeyType.ArrowDown)) }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val form = waitFor(terminal) { "New seed" in it }
+        assertTrue("two or more Trezors" in form && "PLACEHOLDER" in form, "the backup advice\n$form")
+        tab(terminal, 2) // Protect, wallet
+        type(terminal, "Black belt")
+        tab(terminal) // words
+        type(terminal, "lega winn than year wave saus wort usef lega winn than yell")
+        val checked = waitFor(terminal) { "✓ BIP39 · 12 words" in it }
+        assertTrue("✓ BIP39 · 12 words" in checked, checked)
+        terminal.addInput(KeyStroke(KeyType.F2))
+        val saved = waitFor(terminal) { "New seed" !in it && "BIP39 · 12 words" in it }
+        assertTrue(saved.lines().any { "Seed" in it && "Black belt" in it && "BIP39 · 12 words" in it }, saved)
+        assertTrue("F3 Copy" !in saved.lines().first(), "nothing to copy: ${saved.lines().first()}")
+        terminal.addInput(KeyStroke('c', true, false))
+        assertTrue("aren't copied" in waitFor(terminal) { "aren't copied" in it })
+
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val hidden = waitFor(terminal) { "Words" in it && "Version" in it }
+        assertTrue("F2 shows the words" in hidden && "sausage" !in hidden, hidden)
+        terminal.addInput(KeyStroke(KeyType.F2))
+        val words = waitFor(terminal) { "sausage" in it }
+        assertTrue(Regex(""" 1 legal +2 winner +3 thank +4 year""").containsMatchIn(words), words)
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
     @Test
     fun f8DeletesFromTheRevealWindowAfterAsking() {
         val (terminal, ui) = start()
@@ -672,7 +766,10 @@ class TuiTest {
         val (terminal, ui) = start()
         waitFor(terminal) { "GitHub" in it && "Black belt" in it }
         terminal.addInput(KeyStroke(KeyType.F7))
-        assertTrue("F8 Delete" !in waitFor(terminal) { "New entry" in it }, "nothing to delete yet")
+        waitFor(terminal) { "What to add" in it }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val new = waitFor(terminal) { "New entry" in it }
+        assertTrue("New entry" in new && "F8 Delete" !in new, "nothing to delete yet\n$new")
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { "New entry" !in it }
         terminal.addInput(KeyStroke(KeyType.F4))
@@ -693,13 +790,13 @@ class TuiTest {
         val (terminal, ui) = start(settings = tpm2.vault.Settings(showTime = true))
         val main = waitFor(terminal) { "GitHub" in it && "Black belt" in it }
         val row = main.lines().first { "GitHub" in it && "pavel" in it }
-        assertTrue(Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2} +GitHub""").containsMatchIn(row), row)
+        assertTrue(Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2} +Pass +GitHub""").containsMatchIn(row), row)
         // The selected row keeps the column colors, as its background.
         assertEquals(Colors.username, cellAt(terminal, main, "pavel").backgroundColor, main)
         assertEquals(Colors.selectionBackground, cellAt(terminal, main, "GitHub").backgroundColor, main)
         // The new header: the app's name on top, what the list shows under the search.
         assertTrue(main.lines().first { it.startsWith("┌") }.startsWith("┌Trezor Password Manager · One"), main)
-        assertTrue(main.lines().any { it.startsWith("├Passwords─") }, main)
+        assertTrue(main.lines().any { it.startsWith("├Items─") }, main)
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
     }

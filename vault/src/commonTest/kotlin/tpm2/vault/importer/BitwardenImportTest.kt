@@ -23,6 +23,29 @@ class BitwardenImportTest {
     """.trimIndent()
 
     @Test
+    fun cardsBecomeCards() {
+        val export = """
+            {"encrypted": false, "folders": [], "items": [
+              {"id": "c1", "type": 3, "name": "Visa Fio", "notes": "branch 12",
+               "card": {"cardholderName": "Pavel Novak", "brand": "Visa", "number": "4111 1111 1111 1111", "expMonth": "7", "expYear": "2029", "code": "123"}},
+              {"id": "c2", "type": 3, "name": "Amex",
+               "card": {"cardholderName": "P N", "brand": "Amex", "number": "378282246310005", "expMonth": "1", "expYear": "2030", "code": "1234"}}
+            ]}
+        """.trimIndent()
+        val (visa, amex) = BitwardenImport.parseJson(export).entries
+        assertEquals(tpm2.vault.ItemKind.CARD, visa.kind)
+        assertEquals(
+            mapOf("brand" to "VISA", "last4" to "1111", "holder" to "Pavel Novak", "expiry" to "07/29"),
+            visa.fields,
+        )
+        assertEquals(mapOf("number" to "4111111111111111", "cvv" to "123"), visa.secret.fields)
+        assertEquals("branch 12", visa.secret.note)
+        assertEquals(tpm2.vault.ItemKind.CARD, amex.kind, "any brand")
+        assertEquals("AMEX", amex.fields["brand"])
+        assertEquals("1234", amex.secret.fields["cvv"], "4 digits: American Express")
+    }
+
+    @Test
     fun jsonLoginsNotesAndCards() {
         val result = BitwardenImport.parseJson(json)
         assertEquals(3, result.entries.size)

@@ -17,6 +17,10 @@ import tpm2.vault.DeviceHint
 import tpm2.vault.SyncTarget
 import kotlin.io.path.deleteIfExists
 import tpm2.vault.Entry
+import tpm2.vault.ItemFields
+import tpm2.vault.ItemKind
+import tpm2.vault.PaymentCard
+import tpm2.vault.Version
 import tpm2.vault.FileEntry
 import tpm2.vault.GeneratorSettings
 import tpm2.vault.ImportAction
@@ -180,9 +184,12 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
 }
 
 /** A grid of "name  value/field" rows; the second column takes the rest of the width. */
-private class Form : Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpacing(0)) {
-    fun row(name: String, color: TextColor?, component: Component) {
-        addComponent(if (color == null) Label(name) else fieldName(name, color))
+internal class Form : Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpacing(0)) {
+    fun row(name: String, color: TextColor?, component: Component) = row(if (color == null) Label(name) else fieldName(name, color), component)
+
+    /** A row whose [name] can change (e.g. Secret note / Second note). */
+    fun row(name: Label, component: Component) {
+        addComponent(name)
         addComponent(component, GRID_FILL)
     }
 
@@ -190,7 +197,7 @@ private class Form : Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpac
     fun note(component: Component) = row("", null, component)
 }
 
-private fun field(text: String = "", rows: Int = 1): EditField =
+internal fun field(text: String = "", rows: Int = 1): EditField =
     if (rows == 1) EditField(TerminalSize(30, 1), text) else EditField(TerminalSize(30, rows), text, TextBox.Style.MULTI_LINE)
 
 internal class PinDialog(type: PinMatrixRequest.PinMatrixRequestType?) : ResultDialog<String>("Trezor PIN") {
@@ -267,7 +274,7 @@ internal data class EntryForm(
  * Trezor) opens them with the current values filled in; it returns `null` if revealing failed (it
  * reports the error). An open 2FA key shows its live code.
  *
- * *Protect* (on the password's line) seals the secrets to the entry's key; it starts as the entry
+ * *Protect* (under the title) seals the secrets to the entry's key; it starts as the entry
  * is, or for a new one as [protectNew] says. Unprotecting a protected entry needs its secrets: saving
  * reveals it first (one confirmation) if it isn't yet.
  */
@@ -303,12 +310,10 @@ internal class EntryDialog(
         val publicNote = field(existing?.publicNote ?: "", rows = 3)
         val password = field().apply { if (privacy) setMask('*'); secret = true }
         val repeat = field().apply { setMask('*'); secret = true }
-        val protect = CheckBox(PROTECT).setChecked(existing?.protected ?: protectNew)
-        /** The password (or its closed row) after the Protect box; the repeat lined up with it. */
-        fun afterProtect(component: Component, box: Boolean) = Panel(BorderLayout()).apply {
-            addComponent(if (box) protect else EmptySpace(TerminalSize(4 + PROTECT.length, 1)), BorderLayout.Location.LEFT)
-            addComponent(component, BorderLayout.Location.CENTER)
-        }
+        /** Secret note, or Second note when not protected (see [noteLabel]). */
+        val noteName = fieldName(noteLabel(existing?.protected ?: protectNew), Colors.secret)
+        val protect = CheckBox("").setChecked(existing?.protected ?: protectNew)
+        protect.addListener { noteName.text = noteLabel(it) }
         val generated = hint("")
         val secretNote = field(rows = 4).apply { secret = true }
         val noteHint = hint("")
@@ -344,18 +349,19 @@ internal class EntryDialog(
         fun buildForm() = form.apply {
             removeAllComponents()
             row("Title", Colors.title, title)
+            row("Protect", null, protect)
             row("Username", Colors.username, username)
             row("URL", Colors.url, url)
             note(EmptySpace())
             row("Public note", Colors.note, publicNote)
             note(EmptySpace())
             if (passwordOpen) {
-                row("Password", Colors.secret, afterProtect(password, box = true))
+                row("Password", Colors.secret, password)
                 // Typed twice only while hidden: a shown password can be checked by eye.
-                if (privacy && password.mask != null) row("Repeat", Colors.secret, afterProtect(repeat, box = false))
+                if (privacy && password.mask != null) row("Repeat", Colors.secret, repeat)
                 note(generated)
             } else {
-                row("Password", Colors.secret, afterProtect(closed("saved", "Change") { openPassword() }, box = true))
+                row("Password", Colors.secret, closed("saved", "Change") { openPassword() })
             }
             if (totpOpen) {
                 row("2FA key", Colors.secret, totpRow)
@@ -366,12 +372,12 @@ internal class EntryDialog(
                 row("2FA key", Colors.secret, closed("none", "Add") { openTotp() })
             }
             if (noteOpen) {
-                row("Secret note", Colors.secret, secretNote)
+                row(noteName, secretNote)
                 if (existing != null) note(noteHint)
             } else if (hasNote) {
-                row("Secret note", Colors.secret, closed("saved", "Change") { openNote() })
+                row(noteName, closed("saved", "Change") { openNote() })
             } else {
-                row("Secret note", Colors.secret, closed("none", "Add") { openNote() })
+                row(noteName, closed("none", "Add") { openNote() })
             }
         }
         /** Rebuilds the form after a row opened; focuses [focus]. */
@@ -547,9 +553,9 @@ internal class EntryDialog(
                 "Protect" to "on: the password, 2FA key and secret note are sealed\n" +
                     "to the entry's key: showing them asks the Trezor.\n" +
                     "off: for passwords that matter less: encrypted with the\n" +
-                    "vault only, shown and copied without asking; the secret\n" +
-                    "note is searchable. New entries start as Settings ›\n" +
-                    "General says; unprotecting a protected one asks once.",
+                    "vault only, shown and copied without asking; the note\n" +
+                    "(Second note then) is searchable. New entries start as\n" +
+                    "Settings › General says; unprotecting asks once.",
                 "2FA key" to "for 2-step codes: the key a site shows for an\n" +
                     "authenticator app (otpauth:// address or secret).",
                 "Secret note" to "recovery codes, PINs, answers to questions…",
@@ -568,15 +574,12 @@ internal class EntryDialog(
         TextDialog("Help: $title", body).showDialog(textGUI as WindowBasedTextGUI)
     }
 
-    private companion object {
-        const val PROTECT = "Protect "
-    }
 }
 
 /**
- * Shows a revealed entry, latest version first; PgUp/PgDn (or ←/→) page through older versions.
- * In privacy mode the password stays masked until F2. An unprotected entry's older, protected
- * versions, if left out, are shown with F9 (confirm on the Trezor).
+ * Shows a revealed item (a login, card or seed), latest version first; PgUp/PgDn (or ←/→) page
+ * through older versions. In privacy mode the secrets stay masked until F2. An unprotected entry's
+ * older, protected versions, if left out, are shown with F9 (confirm on the Trezor).
  */
 internal class RevealDialog(private val entry: Entry, revealed: Revealed, clipboard: Clipboard, settings: Settings) :
     ResultDialog<RevealDialog.Next>(revealed.latest.title) {
@@ -586,21 +589,36 @@ internal class RevealDialog(private val entry: Entry, revealed: Revealed, clipbo
      */
     enum class Next { EDIT, ALL, DELETE }
 
+    private val kind = entry.kind
     private val versions = revealed.versions
     private var index = versions.lastIndex
     private var hidden = settings.privacyMode
     private val header = Label("").addStyle(SGR.BOLD)
     private val changes = hint("")
     private val title = Label("").setForegroundColor(Colors.title)
+    /** A login's username, a card's holder, a seed's wallet. */
     private val username = Label("").setForegroundColor(Colors.username)
+    /** A login's URL, a card's brand and expiry, a seed's kind. */
     private val url = Label("").setForegroundColor(Colors.url)
     private val publicNote = Label("").setForegroundColor(Colors.note)
+    /** A login's password, a card's number. */
     private val password = Label("").setForegroundColor(Colors.secret).addStyle(SGR.BOLD)
+    /** A login's 2FA key, a card's CVC. */
     private val totpKey = Label("").setForegroundColor(Colors.secret)
+    /** A card's PIN, a seed's passphrase. */
+    private val pin = Label("").setForegroundColor(Colors.secret)
+    private val words = field(
+        rows = versions.maxOf { ItemText.wordGrid(it.secret.fields[ItemFields.MNEMONIC].orEmpty()).lines().size }.coerceIn(3, 9),
+    ).apply { secret = true }.setReadOnly(true)
     private val secretNote = field(
         rows = versions.maxOf { it.secret.note.lines().size }.coerceIn(2, 8),
     ).apply { secret = true }.setReadOnly(true)
     private val totpCode = TotpCode { versions[index].secret.totp }
+    /** Secret note, or Second note in an unprotected version. */
+    private val noteName = fieldName(noteLabel(true), Colors.secret)
+
+    private fun any(field: String) = versions.any { it.secret.fields[field].orEmpty().isNotEmpty() }
+    private fun anyPublic(field: String) = versions.any { it.fields[field].orEmpty().isNotEmpty() }
 
     init {
         showsSecrets = true
@@ -613,21 +631,50 @@ internal class RevealDialog(private val entry: Entry, revealed: Revealed, clipbo
             }
             note(EmptySpace())
             row("Title", Colors.title, title)
-            row("Username", Colors.username, username)
-            row("URL", Colors.url, url)
+            when (kind) {
+                ItemKind.CARD -> {
+                    row("Card", Colors.url, url)
+                    if (anyPublic(ItemFields.HOLDER)) row("Holder", Colors.username, username)
+                }
+                ItemKind.SEED -> {
+                    row("Seed", Colors.url, url)
+                    if (anyPublic(ItemFields.WALLET)) row("Wallet", Colors.username, username)
+                }
+                else -> {
+                    row("Username", Colors.username, username)
+                    row("URL", Colors.url, url)
+                }
+            }
             if (versions.any { it.publicNote.isNotEmpty() }) row("Public note", Colors.note, publicNote)
             note(EmptySpace())
-            row("Password", Colors.secret, password)
-            if (versions.any { it.secret.totp.isNotEmpty() }) {
-                row("2FA key", Colors.secret, totpKey)
-                row("2FA code", Colors.secret, totpCode)
+            when (kind) {
+                ItemKind.CARD -> {
+                    row("Number", Colors.secret, password)
+                    if (any(ItemFields.CVV)) row("CVC", Colors.secret, totpKey)
+                    if (any(ItemFields.PIN)) row("PIN", Colors.secret, pin)
+                }
+                ItemKind.SEED -> {
+                    row("Words", Colors.secret, words)
+                    if (any(ItemFields.PASSPHRASE)) row("Passphrase", Colors.secret, pin)
+                }
+                else -> {
+                    row("Password", Colors.secret, password)
+                    if (versions.any { it.secret.totp.isNotEmpty() }) {
+                        row("2FA key", Colors.secret, totpKey)
+                        row("2FA code", Colors.secret, totpCode)
+                    }
+                }
             }
             note(EmptySpace())
-            if (versions.any { it.secret.note.isNotEmpty() }) row("Secret note", Colors.secret, secretNote)
+            if (versions.any { it.secret.note.isNotEmpty() }) row(noteName, secretNote)
         }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 addComponent(form, FILL)
+                if (kind == ItemKind.SEED) {
+                    addComponent(EmptySpace())
+                    BACKUP_ADVICE.forEach { addComponent(hint(it)) }
+                }
             },
         )
         val current = { versions[index] }
@@ -639,12 +686,27 @@ internal class RevealDialog(private val entry: Entry, revealed: Revealed, clipbo
                     show()
                     setKeys(*keys())
                 },
-                Key(KeyType.F3, "Copy password") { toast(clipboard.copySecret(current().secret.password)) },
+                when (kind) {
+                    ItemKind.CARD -> Key(KeyType.F3, "Copy number") {
+                        toast(clipboard.copySecret(current().secret.fields[ItemFields.NUMBER].orEmpty(), "Card number"))
+                    }
+                    ItemKind.SEED -> null // written down, not pasted
+                    else -> Key(KeyType.F3, "Copy password") { toast(clipboard.copySecret(current().secret.password)) }
+                },
                 Key(KeyType.F4, "Edit") { finish(Next.EDIT) },
-                if (versions.any { it.secret.totp.isNotEmpty() }) Key(KeyType.F5, "Copy code") {
-                    toast(totpCode.code?.let { clipboard.copySecret(it, "2FA code") } ?: "This version has no 2FA key.")
+                when {
+                    kind == ItemKind.CARD && any(ItemFields.CVV) -> Key(KeyType.F5, "Copy CVC") {
+                        val cvv = current().secret.fields[ItemFields.CVV].orEmpty()
+                        toast(if (cvv.isEmpty()) "This version has no CVC." else clipboard.copySecret(cvv, "CVC"))
+                    }
+                    kind == ItemKind.LOGIN && versions.any { it.secret.totp.isNotEmpty() } -> Key(KeyType.F5, "Copy code") {
+                        toast(totpCode.code?.let { clipboard.copySecret(it, "2FA code") } ?: "This version has no 2FA key.")
+                    }
+                    else -> null
+                },
+                if (kind == ItemKind.LOGIN) {
+                    Key(KeyType.F6, "Copy user") { toast(clipboard.copy(current().username).let { if (it == "Copied.") "Username copied." else it }) }
                 } else null,
-                Key(KeyType.F6, "Copy user") { toast(clipboard.copy(current().username).let { if (it == "Copied.") "Username copied." else it }) },
                 Key(KeyType.F8, "Delete") {
                     if (confirmDeleteEntry(textGUI as WindowBasedTextGUI, entry)) finish(Next.DELETE)
                 }.danger(),
@@ -670,6 +732,26 @@ internal class RevealDialog(private val entry: Entry, revealed: Revealed, clipbo
         show()
     }
 
+    /** What changed from [previous] to [v], in words. */
+    private fun changed(v: Version, previous: Version): List<String> {
+        val own = when (kind) {
+            ItemKind.LOGIN, ItemKind.FILE -> listOfNotNull(
+                "username".takeIf { v.username != previous.username },
+                "URL".takeIf { v.url != previous.url },
+                "password".takeIf { v.secret.password != previous.secret.password },
+                "2FA key".takeIf { v.secret.totp != previous.secret.totp },
+            )
+            else -> ItemText.fieldNames.mapNotNull { (key, name) ->
+                name.takeIf { (v.fields[key] ?: v.secret.fields[key]) != (previous.fields[key] ?: previous.secret.fields[key]) }
+            }
+        }
+        return listOfNotNull("title".takeIf { v.title != previous.title }) + own + listOfNotNull(
+            "public note".takeIf { v.publicNote != previous.publicNote },
+            "secret note".takeIf { v.secret.note != previous.secret.note },
+            (if (v.protected) "protected" else "unprotected").takeIf { v.protected != previous.protected },
+        )
+    }
+
     private fun show() {
         val v = versions[index]
         header.text = buildString {
@@ -682,29 +764,45 @@ internal class RevealDialog(private val entry: Entry, revealed: Revealed, clipbo
         val previous = versions.getOrNull(index - 1)
         changes.text = when {
             previous == null -> if (versions.size > 1) "First version. PgDn: newer." else ""
-            else -> "Changed: " + listOfNotNull(
-                "title".takeIf { v.title != previous.title },
-                "username".takeIf { v.username != previous.username },
-                "URL".takeIf { v.url != previous.url },
-                "public note".takeIf { v.publicNote != previous.publicNote },
-                "password".takeIf { v.secret.password != previous.secret.password },
-                "secret note".takeIf { v.secret.note != previous.secret.note },
-                "2FA key".takeIf { v.secret.totp != previous.secret.totp },
-                (if (v.protected) "protected" else "unprotected").takeIf { v.protected != previous.protected },
-            ).joinToString(", ").ifEmpty { "nothing" }
+            else -> "Changed: " + changed(v, previous).joinToString(", ").ifEmpty { "nothing" }
         }
         title.text = v.title
-        username.text = v.username
-        url.text = v.url
         publicNote.text = v.publicNote.lines().joinToString(" ")
-        password.text = if (hidden) "•".repeat(12) else v.secret.password
-        totpKey.text = when {
-            v.secret.totp.isEmpty() -> "none"
-            hidden -> "•".repeat(12)
-            else -> v.secret.totp
-        }
         secretNote.text = v.secret.note
-        totpCode.update()
+        noteName.text = noteLabel(v.protected)
+        val s = v.secret.fields
+        fun secret(value: String?, dots: Int) = when {
+            value.isNullOrEmpty() -> "none"
+            hidden -> "•".repeat(dots)
+            else -> value
+        }
+        when (kind) {
+            ItemKind.CARD -> {
+                username.text = v.fields[ItemFields.HOLDER].orEmpty()
+                url.text = ItemText.card(v.fields)
+                val number = s[ItemFields.NUMBER].orEmpty()
+                password.text = if (hidden) "•••• •••• •••• ${number.takeLast(4)}" else PaymentCard.grouped(number)
+                totpKey.text = secret(s[ItemFields.CVV], 3)
+                pin.text = secret(s[ItemFields.PIN], 4)
+            }
+            ItemKind.SEED -> {
+                username.text = v.fields[ItemFields.WALLET].orEmpty()
+                url.text = ItemText.seed(v.fields)
+                words.text = if (hidden) "Hidden: F2 shows the words." else ItemText.wordGrid(s[ItemFields.MNEMONIC].orEmpty())
+                pin.text = secret(s[ItemFields.PASSPHRASE], 8)
+            }
+            else -> {
+                username.text = v.username
+                url.text = v.url
+                password.text = if (hidden) "•".repeat(12) else v.secret.password
+                totpKey.text = when {
+                    v.secret.totp.isEmpty() -> "none"
+                    hidden -> "•".repeat(12)
+                    else -> v.secret.totp
+                }
+                totpCode.update()
+            }
+        }
     }
 }
 
@@ -1382,37 +1480,24 @@ private class ConfirmDialog(title: String, text: String, danger: Boolean = false
     }
 }
 
-/** Help for the current list: its own keys, the shared ones and how searching works. Fits 80×24. */
-internal fun showHelp(gui: WindowBasedTextGUI, files: Boolean) {
+/** Help for the list: the keys and how searching works. Fits 80×24. */
+internal fun showHelp(gui: WindowBasedTextGUI) {
     fun keys(vararg rows: Pair<String, String>) = Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpacing(0)).apply {
         for ((key, what) in rows) {
             addComponent(Label(key).setForegroundColor(Colors.heading).addStyle(SGR.BOLD))
             addComponent(Label(what))
         }
     }
-    val own = if (files) {
-        arrayOf(
-            "Enter, F2" to "export: decrypt to a chosen place (confirm on the Trezor)",
-            "F4" to "rename the file or change its note",
-            "F6" to "switch to passwords",
-            "F7, Ins" to "encrypt a file into the vault folder",
-            "F8, Del" to "delete the encrypted file",
-        )
-    } else {
-        arrayOf(
-            "Enter, F2" to "reveal the entry and its history (confirm, if protected)",
-            "F3" to "copy the password; cleared after ${Clipboard.CLEAR_AFTER_SECONDS} s",
-            "F4" to "edit the entry (in the form, F4 reveals the password)",
-            "F5" to "import from Bitwarden",
-            "F6" to "switch to encrypted files",
-            "F7, Ins" to "new entry",
-            "F8, Del" to "delete the entry",
-        )
-    }
     val body = Panel(LinearLayout(Direction.VERTICAL)).apply {
-        addComponent(heading(if (files) "Encrypted files" else "Passwords"))
+        addComponent(heading("Items: passwords, cards, seeds, files"))
         addComponent(keys(
-            *own,
+            "Enter, F2" to "reveal (confirm, if protected); a file: export it",
+            "F3" to "copy the password or card number; cleared after ${Clipboard.CLEAR_AFTER_SECONDS} s",
+            "F4" to "edit (a password's form: F4 reveals it)",
+            "F5" to "import from Bitwarden",
+            "F6" to "show one type: all, passwords, cards, seeds, files",
+            "F7, Ins" to "new: a password, card, seed or file",
+            "F8, Del" to "delete",
             "F9" to "settings: vault name and protection, privacy, generator",
             "F10, ^Q" to "quit",
             "/, Esc" to "search (or just type in the list); clear it",
@@ -1422,18 +1507,11 @@ internal fun showHelp(gui: WindowBasedTextGUI, files: Boolean) {
         addComponent(EmptySpace())
         addComponent(heading("Search"))
         addComponent(Label(
-            if (files) {
-                "Every word must match a whole word in the file name or note,\nignoring case. Limit a word with title: (the name) or note:."
-            } else {
-                "Every word must match a whole word in the title, username, URL or public\n" +
-                    "note (or an unprotected entry's secret note), ignoring case. Fields:\n" +
-                    "title:, user:, url:, note:; unused:100: not read nor changed in 100 days."
-            },
+            "Every word must match a whole word in the title, username, URL, notes\n" +
+                "or a card's or seed's details, ignoring case. Fields: title:, user:,\n" +
+                "url:, note:, type:card (password, seed, file); unused:100 (days).",
         ))
-        addComponent(Label(
-            if (files) "    passport scan   title:passport   note:\"tax 2026\""
-            else "  github pavel  user:pavel url:github  note:\"work account\"  unused:100",
-        ).setForegroundColor(Colors.url))
+        addComponent(Label("  github pavel  user:pavel  note:\"work account\"  type:card  unused:100").setForegroundColor(Colors.url))
     }
     TextDialog("Help", body).showDialog(gui)
 }
