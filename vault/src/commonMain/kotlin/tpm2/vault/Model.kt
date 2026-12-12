@@ -123,6 +123,8 @@ data class FileEntry(
     /** Free text that isn't secret; searchable. */
     val publicNote: String,
     val added: Long,
+    /** The entry it's attached to; `null`: none. */
+    val entryId: String? = null,
 )
 
 /** One state of an entry, as revealed. */
@@ -269,8 +271,10 @@ internal data class StoredFile(
     val at: Long = 0,
     /** Removed; a removal is final. */
     val removed: Boolean = false,
+    /** The entry it's attached to; `null`: none. */
+    val entryId: String? = null,
 ) {
-    fun toFileEntry() = FileEntry(id, name, size, publicNote, added)
+    fun toFileEntry() = FileEntry(id, name, size, publicNote, added, entryId)
 }
 
 /**
@@ -303,8 +307,9 @@ internal data class StoredEntry(
     /** Whether the entry is there (not removed, or changed elsewhere since). */
     val visible: Boolean get() = versions.isNotEmpty()
 
-    fun toEntry() = Entry(
-        id, current.title, current.username, current.url, current.publicNote, created, current.modified,
+    /** [filesAt]: when its attached files last changed (added, renamed, removed): that's a change of the entry too. */
+    fun toEntry(filesAt: Long = 0) = Entry(
+        id, current.title, current.username, current.url, current.publicNote, created, maxOf(current.modified, filesAt),
         versions.size, importId, protected = current.open == null, openNote = current.open?.note.orEmpty(),
         readAt = readAt, kind = ItemKind.of(kind), fields = current.fields,
     )

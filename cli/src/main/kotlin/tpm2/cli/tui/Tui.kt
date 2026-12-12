@@ -799,7 +799,7 @@ private class TuiApp(
                     return
                 }
                 appLog.info { "entry ${entry.id.take(8)}: shown (${it.versions.size} versions)" }
-                when (RevealDialog(entry, it, clipboard, settings).showDialog(gui)) {
+                when (RevealDialog(entry, it, clipboard, settings, vault.attachedFiles(entry.id), editFile = { file -> editFile(file) }).showDialog(gui)) {
                     // F4 there: edit, with the secrets revealed already (no second confirmation).
                     RevealDialog.Next.EDIT -> return edit(already = it)
                     RevealDialog.Next.ALL -> all = true
@@ -891,6 +891,9 @@ private class TuiApp(
                 entry, settings, revealSecret, hasNote, hasTotp,
                 revealNow = already != null || !entry.protected,
                 revealMasked = already == null,
+                attachedFiles = vault.attachedFiles(entry.id),
+                attachFile = { attachFile(entry) },
+                editFile = { file -> editFile(file) },
             )
             val form = dialog.showDialog(gui) ?: return if (dialog.deleteRequested) remove(entry) else Unit
             attempt {
@@ -985,6 +988,26 @@ private class TuiApp(
         } ?: return
         select(file.id)
         message("Encrypted “${file.name}”; the original is still at ${shortPath(source, 40)}")
+    }
+
+    /** F7 in the edit window: encrypts a file into the vault, attached to [entry]. The original stays where it is. */
+    private fun attachFile(entry: Entry): FileEntry? {
+        val vault = vault ?: return null
+        val source = FileChooserDialog("Attach a file to “${entry.title}”", lastDir).showDialog(gui) ?: return null
+        lastDir = source.parent ?: lastDir
+        val total = runCatching { source.fileSize() }.getOrDefault(0)
+        val file = attempt {
+            worker.run("Encrypting “${source.fileName}”…") { vault.importFile(vaultFolder!!, source, entryId = entry.id, progress = progress(total)) }
+        } ?: return null
+        appLog.info { "entry ${entry.id.take(8)}: file ${file.id.take(8)} attached" }
+        return file
+    }
+
+    /** An attached file clicked in the edit window: renames it or changes its note. */
+    private fun editFile(file: FileEntry): FileEntry? {
+        val vault = vault ?: return null
+        val (name, note) = FileDialog(file).showDialog(gui) ?: return null
+        return attempt { worker.run("Saving “$name”…") { vault.editFile(file.id, name, note) } }
     }
 
     /** F2 / Enter on a file: decrypts the file to a chosen place (confirm on the Trezor). */

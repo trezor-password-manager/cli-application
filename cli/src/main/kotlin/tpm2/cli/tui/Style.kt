@@ -463,3 +463,40 @@ internal val FILL = LinearLayout.createLayoutData(LinearLayout.Alignment.Fill)
 internal val FILL_GROW = LinearLayout.createLayoutData(LinearLayout.Alignment.Fill, LinearLayout.GrowPolicy.CanGrow)
 internal val GRID_FILL: LayoutData =
     GridLayout.createLayoutData(GridLayout.Alignment.FILL, GridLayout.Alignment.BEGINNING, true, false)
+
+/**
+ * A button drawn like a key in the [KeyBar]: " text " in the bar's colors, in the focus colors when
+ * it has the focus. [text] longer than [maxWidth] is cut in the middle, keeping its end (a file's
+ * extension): "a-very-long-cert…ate.pem".
+ */
+internal class KeyButton(text: String, private val maxWidth: Int = 24, action: () -> Unit) : Button(fit(text, maxWidth), action) {
+    /** The whole text (the button may show it cut). */
+    var text: String = text
+        set(value) {
+            field = value
+            label = fit(value, maxWidth)
+        }
+
+    init {
+        setRenderer(object : ButtonRenderer {
+            override fun getCursorLocation(component: Button): TerminalPosition? = null
+
+            override fun getPreferredSize(component: Button) = TerminalSize(TerminalTextUtils.getColumnWidth(component.label) + 2, 1)
+
+            override fun drawComponent(graphics: TextGUIGraphics, button: Button) {
+                if (button.isFocused) graphics.setForegroundColor(Colors.focused).setBackgroundColor(Colors.focusedBackground)
+                else graphics.setForegroundColor(Colors.menu).setBackgroundColor(Colors.menuBackground)
+                graphics.fill(' ')
+                graphics.putString(1, 0, button.label)
+            }
+        })
+    }
+
+    companion object {
+        fun fit(text: String, max: Int): String {
+            if (text.length <= max) return text
+            val end = minOf(6, (max - 1) / 3)
+            return text.take(max - 1 - end) + "…" + text.takeLast(end)
+        }
+    }
+}

@@ -13,13 +13,14 @@ import kotlin.io.path.outputStream
 
 /**
  * Encrypts [source] into the vault folder's `files/` directory and records it in the vault. Needs no
- * confirmation on the device. [progress] gets the number of bytes done so far.
+ * confirmation on the device. [entryId]: the entry it's attached to. [progress] gets the number of
+ * bytes done so far.
  */
-fun Vault.importFile(folder: VaultFolder, source: Path, publicNote: String = "", progress: (Long) -> Unit = {}): FileEntry {
+fun Vault.importFile(folder: VaultFolder, source: Path, publicNote: String = "", entryId: String? = null, progress: (Long) -> Unit = {}): FileEntry {
     folder.filesDir.createDirectories()
     var written: Path? = null
     try {
-        return addFile(source.name, source.fileSize(), publicNote) { id, key ->
+        return addFile(source.name, source.fileSize(), publicNote, entryId) { id, key ->
             val target = folder.encryptedFile(id)
             val tmp = Files.createTempFile(folder.filesDir, ".$id", ".tmp")
             try {

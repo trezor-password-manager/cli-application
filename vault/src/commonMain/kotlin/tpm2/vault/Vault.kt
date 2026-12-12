@@ -77,9 +77,15 @@ class Vault private constructor(
     }
 
     val entries: List<Entry>
-        get() = liveEntries().map { it.toEntry() }
+        get() {
+            val filesAt = content.files.filter { it.entryId != null }.groupBy { it.entryId }.mapValues { (_, f) -> f.maxOf { it.at } }
+            return liveEntries().map { it.toEntry(filesAt[it.id] ?: 0) }
+        }
 
-    fun entry(id: String): Entry = stored(id).toEntry()
+    fun entry(id: String): Entry = stored(id).let { it.toEntry(filesAt(it.id)) }
+
+    /** When the files attached to an entry last changed (removed ones too); 0 if it has none. */
+    private fun filesAt(entryId: String): Long = content.files.filter { it.entryId == entryId }.maxOfOrNull { it.at } ?: 0
 
     /** Entries matching [query]; see [EntryQuery] for the syntax. */
     fun search(query: EntryQuery): List<Entry> = entries.filter(query::matches)
@@ -201,9 +207,9 @@ class Vault private constructor(
         val old = stored(id)
         val updated = changed(old, title, username, url, publicNote, password, note, now(), totp?.trim(), protected, revealed, fields, secretFields)
             ?.let { relabeled(it, revealed) }
-            ?: return old.toEntry()
+            ?: return entry(id)
         commit(VaultContent(entries = listOf(updated.delta())))
-        return stored(id).toEntry()
+        return entry(id)
     }
 
     /**
@@ -221,20 +227,24 @@ class Vault private constructor(
 
     fun file(id: String): FileEntry = storedFile(id).toFileEntry()
 
+    /** The files attached to an entry, in the order they were added. */
+    fun attachedFiles(entryId: String): List<FileEntry> = files.filter { it.entryId == entryId }
+
     /**
      * Adds an encrypted file. Generates the file's content key and calls [encrypt] with the new ID
      * and that key to write the encrypted content; the vault is only updated if that succeeds.
-     * Needs no confirmation on the device.
+     * Needs no confirmation on the device. [entryId]: the entry it's attached to.
      */
-    fun addFile(name: String, size: Long, publicNote: String = "", encrypt: (id: String, key: ByteArray) -> Unit): FileEntry {
+    fun addFile(name: String, size: Long, publicNote: String = "", entryId: String? = null, encrypt: (id: String, key: ByteArray) -> Unit): FileEntry {
         require(name.isNotBlank()) { "The file name must not be empty" }
+        entryId?.let { stored(it) } // it must exist
         val id = secureRandomBytes(16).toHexString()
         val key = secureRandomBytes(KEY_SIZE)
         try {
             val wrapped = wrap(key, fileLabel(name))
             encrypt(id, key)
             val now = now()
-            val stored = StoredFile(id, name, size, publicNote, now, wrapped, author, at = now)
+            val stored = StoredFile(id, name, size, publicNote, now, wrapped, author, at = now, entryId = entryId)
             commit(VaultContent(files = listOf(stored)))
             return stored.toFileEntry()
         } finally {

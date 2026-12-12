@@ -19,6 +19,7 @@ import tpm2.vault.DeviceHint
 import tpm2.vault.Secret
 import tpm2.vault.SyncTarget
 import tpm2.vault.Vault
+import tpm2.vault.importFile
 import tpm2.sync.syncVault
 import java.nio.file.Files
 import java.nio.file.Path
@@ -790,6 +791,92 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.F8))
         val gone = waitFor(terminal) { "Version" !in it && "0 of 0" in it }
         assertTrue("GitHub" !in gone.lines().filter { "│" in it }.joinToString(), gone)
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
+    fun f7InTheEditFormAttachesAFileAndItsNameOpensIt() {
+        val source = dir.resolve("prod-api-gateway-client-certificate.pem").also { it.writeText("KEY") }
+        val (terminal, ui) = start(rows = 40)
+        waitFor(terminal) { "GitHub" in it && "Black belt" in it }
+        terminal.addInput(KeyStroke(KeyType.F4))
+        val edit = waitFor(terminal) { "Edit entry" in it && "F7 Attach" in it }
+        assertTrue(edit.lines().any { "Attached files" in it && "none" in it }, edit)
+        // Buttons look like the keys in the bar.
+        assertEquals(Colors.menuBackground, cellAt(terminal, edit, " Attach ", offset = 1).backgroundColor, edit)
+        assertTrue("<Attach>" !in edit, edit)
+        terminal.addInput(KeyStroke(KeyType.F7))
+        waitFor(terminal) { "Attach a file to “GitHub”" in it }
+        terminal.addInput(KeyStroke(KeyType.ReverseTab)) // the path field, replacing what's there
+        terminal.addInput(KeyStroke('a', true, false))
+        type(terminal, source.toAbsolutePath().toString())
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        // A long name is cut in the middle, keeping its end.
+        val attached = waitFor(terminal) { it.lines().any { l -> "Attached files" in l && "prod-api-gateway-…te.pem" in l } }
+        assertTrue("Edit entry" in attached, attached)
+        assertEquals(Colors.focusedBackground, cellAt(terminal, attached, "prod-api-gateway").backgroundColor, "it has the focus\n$attached")
+        terminal.addInput(KeyStroke(KeyType.Enter)) // its button has the focus
+        waitFor(terminal) { "Edit file" in it }
+        terminal.addInput(KeyStroke(KeyType.Tab)) // the note
+        type(terminal, "prod")
+        terminal.addInput(KeyStroke(KeyType.F2))
+        waitFor(terminal) { "Edit file" !in it && "Edit entry" in it }
+        terminal.addInput(KeyStroke(KeyType.Escape)) // attaching saved already: nothing to discard
+        val main = waitFor(terminal) { "Edit entry" !in it && "prod-api" in it }
+        assertTrue("prod-api" in main, "an attached file is in the list too\n$main")
+        // The view shows it too, and a click there opens it as well.
+        terminal.addInput(KeyStroke(KeyType.Home))
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val shown = waitFor(terminal) { "Version" in it && "prod-api-gateway-…te.pem" in it }
+        assertTrue(shown.lines().any { "Attached files" in it && "prod-api-gateway-…te.pem" in it }, shown)
+        terminal.addInput(KeyStroke(KeyType.Tab)) // the only button: it takes the focus
+        waitFor(terminal) { s -> cellAt(terminal, s, "prod-api-gateway-…", last = true).backgroundColor == Colors.focusedBackground }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        waitFor(terminal) { "Edit file" in it }
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Edit file" !in it && "Version" in it }
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
+    fun theViewsFileButtonsWorkByKeyboard() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val folder = AppFolder(dir.resolve("data"))
+        val id = folder.createVault(trezor, "One").use { vault ->
+            val entry = vault.add("Prod API", "svc", "", Secret("pw", "line one\nline two"))
+            for (name in listOf("cert.pem", "server.key")) {
+                vault.importFile(folder.vault(vault.id), dir.resolve(name).also { it.writeText(name) }, entryId = entry.id)
+            }
+            vault.id
+        }
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
+        val terminal = DefaultVirtualTerminal(TerminalSize(100, 40))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
+        openFromDialog(terminal)
+        waitFor(terminal) { "Prod API" in it && "Black belt" in it }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        waitFor(terminal) { "Version" in it && it.lines().any { l -> "Attached files" in l && "server.key" in l } }
+        // Down (past the secret note) to the first file, right to the second.
+        val focused = { s: String, name: String -> cellAt(terminal, s, " $name ", last = true, offset = 1).backgroundColor == Colors.focusedBackground }
+        repeat(5) {
+            if (!focused(screenText(terminal), "cert.pem")) terminal.addInput(KeyStroke(KeyType.ArrowDown))
+            Thread.sleep(300)
+        }
+        val first = waitFor(terminal) { focused(it, "cert.pem") }
+        assertTrue(focused(first, "cert.pem"), "down reaches the files\n$first")
+        terminal.addInput(KeyStroke(KeyType.ArrowRight))
+        val second = waitFor(terminal) { focused(it, "server.key") }
+        assertTrue(focused(second, "server.key") && "1 of 1" in second, "right moves to the next file, not a version\n$second")
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val edit = waitFor(terminal) { "Edit file" in it }
+        assertTrue(edit.lines().any { "server.key" in it && "Name" in it }, "Enter opens the focused file\n$edit")
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Edit file" !in it && "Version" in it }
+        terminal.addInput(KeyStroke(KeyType.Escape))
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
     }

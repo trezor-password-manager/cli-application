@@ -160,7 +160,8 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
         when {
             key.keyType == KeyType.Escape -> cancel()
             keyBar.handle(key) -> {}
-            key.keyType == KeyType.Enter && action != null && !focusedMultiLine -> action()
+            // A focused button takes Enter itself.
+            key.keyType == KeyType.Enter && action != null && !focusedMultiLine && focusedInteractable !is Button -> action()
             else -> return super.handleInput(key)
         }
         return true
@@ -290,6 +291,12 @@ internal class EntryDialog(
     protectNew: Boolean = true,
     /** With [revealNow]: keep the password masked in privacy mode (it wasn't shown before). */
     revealMasked: Boolean = false,
+    /** The files attached to the entry (editing). */
+    attachedFiles: List<FileEntry> = emptyList(),
+    /** F7: chooses a file and attaches it right away (not on Save); `null` if none was. */
+    attachFile: (() -> FileEntry?)? = null,
+    /** A click on an attached file: its edit window; the file as saved, or `null` if unchanged. */
+    editFile: ((FileEntry) -> FileEntry?)? = null,
 ) : ResultDialog<EntryForm>(if (existing == null) "New entry" else "Edit entry") {
     override val confirmDiscard = true
 
@@ -331,6 +338,7 @@ internal class EntryDialog(
         }
         totp.setTextChangeListener { _, _ -> totpCode.update(); totpHint.text = "" }
         val error = ErrorLabel()
+        val files = attachedFiles.toMutableList()
 
         // Editing: the password and the secret note open only on request.
         var passwordOpen = existing == null
@@ -341,10 +349,12 @@ internal class EntryDialog(
         lateinit var openPassword: () -> Unit
         lateinit var openNote: () -> Unit
         lateinit var openTotp: () -> Unit
+        lateinit var attach: () -> Unit
+        var fileButtons = listOf<KeyButton>()
 
         fun closed(text: String, button: String, open: () -> Unit) = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
             addComponent(hint(text))
-            addComponent(Button(button, open))
+            addComponent(KeyButton(button, action = open))
         }
         fun buildForm() = form.apply {
             removeAllComponents()
@@ -379,13 +389,22 @@ internal class EntryDialog(
             } else {
                 row(noteName, closed("none", "Add") { openNote() })
             }
+            if (attachFile != null) {
+                if (files.isEmpty()) {
+                    row("Attached files", Colors.title, closed("none", "Attach") { attach() })
+                } else {
+                    val row = AttachedFiles(files, editFile)
+                    fileButtons = row.buttons
+                    row("Attached files", Colors.title, row)
+                }
+            }
         }
         /** Rebuilds the form after a row opened; focuses [focus]. */
         fun reopen(focus: Interactable) {
             buildForm()
+            setKeys(*keys()) // before refitting: new keys may need a wider window
             refit()
             focus.takeFocus()
-            setKeys(*keys())
         }
         openPassword = {
             if (!passwordOpen) {
@@ -406,6 +425,14 @@ internal class EntryDialog(
                 noteOpen = true
                 noteHint.text = if (hasNote) "Leave empty to keep the current note." else ""
                 reopen(secretNote)
+            }
+        }
+        attach = {
+            attachFile?.invoke()?.let { f ->
+                files += f
+                reopen(title)
+                fileButtons.last().takeFocus()
+                toast("Attached “${f.name}”: it's saved already.")
             }
         }
         buildForm()
@@ -511,6 +538,7 @@ internal class EntryDialog(
                 Key(KeyType.F3, "Generate", generate),
                 revealKey(),
                 if (totpOpen) Key(KeyType.F5, "Copy code", copyCode) else null,
+                if (attachFile != null) Key(KeyType.F7, "Attach") { attach() } else null,
                 existing?.let { entry ->
                     Key(KeyType.F8, "Delete") {
                         if (confirmDeleteEntry(textGUI as WindowBasedTextGUI, entry)) {
@@ -567,6 +595,7 @@ internal class EntryDialog(
                 "F3" to "generate a password",
                 if (editing) "F4" to "reveal the secrets (confirm, if protected); show, hide" else null,
                 "F5" to "copy the 2FA code (it shows next to the key)",
+                if (editing) "F7" to "attach a file: encrypted into the vault right away, like\nF7 › File in the list; click its name to rename it" else null,
                 if (editing) "F8" to "delete the entry with its history (asks first)" else null,
                 "F10, Esc" to "cancel",
             ), keys = true))
@@ -581,8 +610,13 @@ internal class EntryDialog(
  * through older versions. In privacy mode the secrets stay masked until F2. An unprotected entry's
  * older, protected versions, if left out, are shown with F9 (confirm on the Trezor).
  */
-internal class RevealDialog(private val entry: Entry, revealed: Revealed, clipboard: Clipboard, settings: Settings) :
-    ResultDialog<RevealDialog.Next>(revealed.latest.title) {
+internal class RevealDialog(
+    private val entry: Entry, revealed: Revealed, clipboard: Clipboard, settings: Settings,
+    /** The files attached to the entry. */
+    attachedFiles: List<FileEntry> = emptyList(),
+    /** A click on an attached file: its edit window; the file as saved, or `null` if unchanged. */
+    editFile: ((FileEntry) -> FileEntry?)? = null,
+) : ResultDialog<RevealDialog.Next>(revealed.latest.title) {
     /**
      * What to do after the window closes: [EDIT] the entry (its latest version), reveal [ALL] its
      * versions, or [DELETE] it (confirmed already).
@@ -667,6 +701,7 @@ internal class RevealDialog(private val entry: Entry, revealed: Revealed, clipbo
             }
             note(EmptySpace())
             if (versions.any { it.secret.note.isNotEmpty() }) row(noteName, secretNote)
+            if (attachedFiles.isNotEmpty()) row("Attached files", Colors.title, AttachedFiles(attachedFiles.toMutableList(), editFile))
         }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
@@ -719,9 +754,11 @@ internal class RevealDialog(private val entry: Entry, revealed: Revealed, clipbo
         show()
     }
 
-    override fun handleInput(key: KeyStroke): Boolean = when (key.keyType) {
-        KeyType.PageUp, KeyType.ArrowLeft -> true.also { page(-1) }
-        KeyType.PageDown, KeyType.ArrowRight -> true.also { page(+1) }
+    override fun handleInput(key: KeyStroke): Boolean = when {
+        // On the file buttons, left and right move between them (as in the edit window).
+        focusedInteractable is Button && key.keyType in listOf(KeyType.ArrowLeft, KeyType.ArrowRight) -> super.handleInput(key)
+        key.keyType == KeyType.PageUp || key.keyType == KeyType.ArrowLeft -> true.also { page(-1) }
+        key.keyType == KeyType.PageDown || key.keyType == KeyType.ArrowRight -> true.also { page(+1) }
         else -> super.handleInput(key)
     }
 
@@ -803,6 +840,27 @@ internal class RevealDialog(private val entry: Entry, revealed: Revealed, clipbo
                 totpCode.update()
             }
         }
+    }
+}
+
+/**
+ * The files attached to an item, one button each; a click opens [editFile] (its edit window), and the
+ * button follows a rename. [files] is updated with what was saved.
+ */
+internal class AttachedFiles(private val files: MutableList<FileEntry>, editFile: ((FileEntry) -> FileEntry?)?) :
+    Panel(LinearLayout(Direction.HORIZONTAL)) {
+    val buttons: List<KeyButton> = files.indices.map { i ->
+        lateinit var button: KeyButton
+        button = KeyButton(files[i].name) {
+            val saved = editFile?.invoke(files[i]) ?: return@KeyButton
+            files[i] = saved
+            button.text = saved.name
+        }
+        button
+    }
+
+    init {
+        buttons.forEach { addComponent(it) }
     }
 }
 

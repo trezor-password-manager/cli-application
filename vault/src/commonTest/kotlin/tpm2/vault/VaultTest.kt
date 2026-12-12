@@ -423,6 +423,31 @@ class VaultTest {
     }
 
     @Test
+    fun filesCanBeAttachedToAnEntry() {
+        val (entryId, fileId) = Vault.create(storage, device).use { vault ->
+            val entry = vault.add("Prod API", "svc", "", Secret("pw"))
+            vault.addFile("loose.txt", 1) { _, _ -> }
+            val before = device.confirmations
+            val file = vault.addFile("api.key", 10, entryId = entry.id) { _, _ -> }
+            assertEquals(before, device.confirmations, "attaching needs no confirmation")
+            val touched = vault.entry(entry.id)
+            assertTrue(touched.modified > entry.modified, "attaching changes the entry")
+            assertEquals(1, touched.versions, "without a new version")
+            assertEquals(touched.modified, vault.entries.single { it.id == entry.id }.modified)
+            assertFailsWith<EntryNotFoundException> { vault.addFile("x", 1, entryId = "nope") { _, _ -> } }
+            entry.id to file.id
+        }
+        reopen().use { vault ->
+            assertEquals(listOf(fileId), vault.attachedFiles(entryId).map { it.id })
+            assertEquals(2, vault.files.size, "an attached file is a file like the others")
+            val was = vault.entry(entryId).modified
+            vault.editFile(fileId, publicNote = "prod")
+            assertEquals(entryId, vault.file(fileId).entryId, "editing keeps the link")
+            assertTrue(vault.entry(entryId).modified > was, "so does editing its file")
+        }
+    }
+
+    @Test
     fun failedFileEncryptionLeavesTheVaultUnchanged() {
         Vault.create(storage, device).use { vault ->
             assertFailsWith<IllegalStateException> { vault.addFile("a", 1) { _, _ -> error("disk full") } }
