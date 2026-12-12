@@ -34,6 +34,8 @@ import tpm2.vault.importer.BitwardenImport
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.exists
+import kotlin.io.path.Path
+import kotlin.io.path.isDirectory
 import kotlin.io.path.fileSize
 import kotlin.io.path.readText
 
@@ -698,7 +700,7 @@ private class TuiApp(
         val left = when (kind) {
             ItemKind.CARD -> listOf("Title", "Holder", "Card", "Note")
             ItemKind.SEED -> listOf("Title", "Wallet", "Seed", "Note")
-            ItemKind.FILE -> listOf("Name", "", "Size", "Note")
+            ItemKind.FILE -> listOf("Title", "", "Size", "Note")
             else -> listOf("Title", "Username", "URL", "Note")
         }
         val right = if (kind == ItemKind.FILE) listOf("Added", "", "", "") else listOf("Modified", "Versions", "Protected", "Last read")
@@ -799,9 +801,9 @@ private class TuiApp(
                     return
                 }
                 appLog.info { "entry ${entry.id.take(8)}: shown (${it.versions.size} versions)" }
-                when (RevealDialog(entry, it, clipboard, settings, vault.attachedFiles(entry.id), editFile = { file -> editFile(file) }).showDialog(gui)) {
+                when (RevealDialog(entry, it, clipboard, settings, vault.attachedFiles(entry.id), editFile = { file -> editFile(file, fromOwner = true) }).showDialog(gui)) {
                     // F4 there: edit, with the secrets revealed already (no second confirmation).
-                    RevealDialog.Next.EDIT -> return edit(already = it)
+                    RevealDialog.Next.EDIT -> return edit(entry, already = it)
                     RevealDialog.Next.ALL -> all = true
                     RevealDialog.Next.DELETE -> return remove(entry)
                     null -> return
@@ -868,9 +870,9 @@ private class TuiApp(
         showDetails()
     }
 
-    /** F4: edits the selected item; [already] revealed (the caller closes it): its secrets open right away. */
-    private fun edit(already: Revealed? = null) {
-        val entry = selected() ?: return
+    /** F4: edits [entry] (the selected item); [already] revealed (the caller closes it): its secrets open right away. */
+    private fun edit(entry: Entry? = selected(), already: Revealed? = null) {
+        entry ?: return
         when (entry.kind) {
             ItemKind.LOGIN -> editLogin(entry, already)
             ItemKind.FILE -> editFile()
@@ -893,7 +895,7 @@ private class TuiApp(
                 revealMasked = already == null,
                 attachedFiles = vault.attachedFiles(entry.id),
                 attachFile = { attachFile(entry) },
-                editFile = { file -> editFile(file) },
+                editFile = { file -> editFile(file, fromOwner = true) },
             )
             val form = dialog.showDialog(gui) ?: return if (dialog.deleteRequested) remove(entry) else Unit
             attempt {
@@ -1003,33 +1005,89 @@ private class TuiApp(
         return file
     }
 
-    /** An attached file clicked in the edit window: renames it or changes its note. */
-    private fun editFile(file: FileEntry): FileEntry? {
+    /**
+     * The file window: name and note, export, import again, restore, delete. Returns what changed:
+     * the file as it is now (imported again: a new ID), or that it was deleted; `null`: nothing.
+     */
+    private fun editFile(file: FileEntry, fromOwner: Boolean = false): FileChange? {
         val vault = vault ?: return null
-        val (name, note) = FileDialog(file).showDialog(gui) ?: return null
-        return attempt { worker.run("Saving “$name”…") { vault.editFile(file.id, name, note) } }
+        val folder = vaultFolder ?: return null
+        val ops = object : FileOps {
+            override fun owner(file: FileEntry) = file.entryId?.let { id -> vault.entries.find { it.id == id } }?.title
+
+            override fun showOwner(file: FileEntry) {
+                val entry = file.entryId?.let { id -> vault.entries.find { it.id == id } } ?: return
+                try {
+                    revealLoop(entry, vault, "Revealing “${entry.title}”…", copy = false)
+                } finally {
+                    refresh() // the read time
+                }
+            }
+
+            override fun status(file: FileEntry) = fileStatus(file)
+
+            override fun export(file: FileEntry) = exportFile(file)
+
+            override fun reimport(file: FileEntry, fromPlace: Boolean): FileEntry? {
+                val source = if (fromPlace) null else {
+                    val start = file.path?.let { Path(it).parent }?.takeIf { it.isDirectory() } ?: lastDir
+                    FileChooserDialog("Import “${file.name}” again", start).showDialog(gui)?.also { lastDir = it.parent ?: lastDir } ?: return null
+                }
+                val size = (source ?: file.path?.let { Path(it) })?.let { runCatching { it.fileSize() }.getOrNull() } ?: 0
+                val new = attempt {
+                    worker.run("Encrypting “${file.name}”…") { vault.reimportFile(folder, file.id, source, progress(size)) }
+                } ?: return null
+                appLog.info { "file ${file.id.take(8)}: imported again as ${new.id.take(8)}" }
+                return new
+            }
+
+            override fun restore(file: FileEntry, status: FileStatus): Unit? {
+                val path = file.path ?: return null
+                if (status == FileStatus.CHANGED &&
+                    !confirm(gui, "Restore?", "${shortPath(Path(path), 50)} changed since it was imported.\nReplace it with the vault's?")
+                ) return null
+                attempt { worker.run("Decrypting “${file.name}”…") { vault.restoreFile(folder, file.id, progress(file.size)) } } ?: return null
+                appLog.info { "file ${file.id.take(8)} restored to where it came from" }
+                message("Restored to ${shortPath(Path(path), 50)}")
+                return Unit
+            }
+        }
+        val dialog = FileDialog(file, ops, ownerButton = !fromOwner)
+        val form = dialog.showDialog(gui)
+        val now = dialog.file
+        val imported = now.takeIf { it != file }?.let { FileChange.Saved(it) }
+        if (dialog.deleteRequested) {
+            attempt { vault.deleteFile(folder, now.id) } ?: return imported
+            appLog.info { "file ${now.id.take(8)}: deleted" }
+            return FileChange.Deleted
+        }
+        if (form == null) return imported
+        val (name, note) = form
+        return attempt { worker.run("Saving “$name”…") { vault.editFile(now.id, name, note) } }?.let { FileChange.Saved(it) } ?: imported
     }
 
     /** F2 / Enter on a file: decrypts the file to a chosen place (confirm on the Trezor). */
-    private fun exportFile() {
-        val vault = vault ?: return
-        val file = selectedFile() ?: return
-        val target = FileChooserDialog("Export “${file.name}”", lastDir, save = true, suggestedName = file.name).showDialog(gui) ?: return
+    private fun exportFile(file: FileEntry? = selectedFile()): Unit? {
+        val vault = vault ?: return null
+        file ?: return null
+        // Suggested: the file's own name (where it came from), not its title.
+        val fileName = file.path?.let { Path(it).fileName?.toString() } ?: file.name
+        val target = FileChooserDialog("Export “${file.name}”", lastDir, save = true, suggestedName = fileName).showDialog(gui) ?: return null
         lastDir = target.parent ?: lastDir
         attempt {
             worker.run("Decrypting “${file.name}”…") { vault.exportFile(vaultFolder!!, file.id, target, progress(file.size)) }
-        } ?: return
+        } ?: return null
         appLog.info { "file ${file.id.take(8)} decrypted to a file (${file.size} B)" }
         appLog.debug { "file ${file.id.take(8)} decrypted to $target" }
         message("Saved to ${shortPath(target, 50)}")
+        return Unit
     }
 
     private fun editFile() {
-        val vault = vault ?: return
         val file = selectedFile() ?: return
-        val (name, note) = FileDialog(file).showDialog(gui) ?: return
-        attempt { worker.run("Saving “$name”…") { vault.editFile(file.id, name, note) } }
+        val change = editFile(file)
         refresh()
+        if (change is FileChange.Saved) select(change.file.id)
     }
 
     private fun deleteFile() {

@@ -25,6 +25,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.concurrent.thread
 import kotlin.io.path.writeText
+import kotlin.io.path.deleteExisting
+import kotlin.io.path.readText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -873,10 +875,137 @@ class TuiTest {
         assertTrue(focused(second, "server.key") && "1 of 1" in second, "right moves to the next file, not a version\n$second")
         terminal.addInput(KeyStroke(KeyType.Enter))
         val edit = waitFor(terminal) { "Edit file" in it }
-        assertTrue(edit.lines().any { "server.key" in it && "Name" in it }, "Enter opens the focused file\n$edit")
+        assertTrue(edit.lines().any { "server.key" in it && "Title" in it }, "Enter opens the focused file\n$edit")
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { "Edit file" !in it && "Version" in it }
         terminal.addInput(KeyStroke(KeyType.Escape))
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
+    fun theFileWindowShowsWhereItCameFromAndUpdatesAndRestoresIt() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val folder = AppFolder(dir.resolve("data"))
+        val cert = dir.resolve("cert.pem").also { it.writeText("CERT 1") }
+        val key = dir.resolve("server.key").also { it.writeText("KEY") }
+        val id = folder.createVault(trezor, "One").use { vault ->
+            val entry = vault.add("Prod API", "svc", "", Secret("pw"))
+            for (f in listOf(cert, key)) vault.importFile(folder.vault(vault.id), f, entryId = entry.id)
+            vault.id
+        }
+        cert.writeText("CERT 2")
+        key.deleteExisting()
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
+        val terminal = DefaultVirtualTerminal(TerminalSize(110, 40))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
+        openFromDialog(terminal)
+        waitFor(terminal) { "Prod API" in it && "Black belt" in it }
+        terminal.addInput(KeyStroke(KeyType.F4))
+        waitFor(terminal) { "Edit entry" in it && it.lines().any { l -> "Attached files" in l && "server.key" in l } }
+        val focused = { s: String, name: String -> cellAt(terminal, s, " $name ", last = true, offset = 1).backgroundColor == Colors.focusedBackground }
+        repeat(12) {
+            if (!focused(screenText(terminal), "cert.pem")) terminal.addInput(KeyStroke(KeyType.ArrowDown))
+            Thread.sleep(200)
+        }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val changed = waitFor(terminal) { "Edit file" in it && "changed since imported" in it }
+        assertTrue(changed.lines().any { "Belongs to" in it && "Prod API" in it } && "<Prod API>" !in changed, "opened from the item: just its title\n$changed")
+        assertTrue(changed.lines().any { "Imported from" in it && "cert.pem" in it }, changed)
+        // The checksum on two lines of 32, to fit 80 columns.
+        val shaAt = changed.lines().indexOfFirst { "SHA-256" in it }
+        assertTrue(changed.lines().drop(shaAt).take(2).all { Regex("[0-9a-f]{32}").containsMatchIn(it) }, changed)
+        assertTrue("F6 Update" in changed && "F5 Restore" in changed && "F3 Export" in changed && "F4 Re-import" in changed, changed)
+        assertTrue("F1 Help" in changed && "F8 Delete" in changed, "every key fits\n$changed")
+        terminal.addInput(KeyStroke(KeyType.F1))
+        val help = waitFor(terminal) { "Help: Edit file" in it }
+        assertTrue("SHA-256" in help && "re-import" in help && "restore" in help, help)
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Help: Edit file" !in it && "Edit file" in it }
+        terminal.addInput(KeyStroke(KeyType.F6))
+        val updated = waitFor(terminal) { "same as in the vault" in it }
+        assertTrue("F6 Update" !in updated, updated)
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Edit file" !in it && "Edit entry" in it }
+
+        terminal.addInput(KeyStroke(KeyType.ArrowRight))
+        waitFor(terminal) { focused(it, "server.key") }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val missing = waitFor(terminal) { "Edit file" in it && "missing" in it }
+        assertTrue("F6 Update" !in missing, missing)
+        terminal.addInput(KeyStroke(KeyType.F5))
+        waitFor(terminal) { "same as in the vault" in it }
+        assertEquals("KEY", key.readText())
+        val window = waitFor(terminal) { "F8 Delete" in it }
+        assertEquals(TextColor.ANSI.RED, cellAt(terminal, window, "F8 Delete", offset = 3).backgroundColor, window)
+        terminal.addInput(KeyStroke(KeyType.F8))
+        waitFor(terminal) { "Delete the encrypted “server.key”" in it }
+        terminal.addInput(KeyStroke(KeyType.F8))
+        val gone = waitFor(terminal) { "Edit file" !in it && "Edit entry" in it && it.lines().none { l -> "Attached files" in l && "server.key" in l } }
+        assertTrue(gone.lines().any { "Attached files" in it && "cert.pem" in it }, "its button goes, the other stays\n$gone")
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Edit entry" !in it }
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+        folder.vault(id).let { vf ->
+            tpm2.vault.Vault.open(vf.storage(), trezor).use { vault ->
+                assertEquals(listOf("cert.pem"), vault.files.map { it.name })
+                assertEquals(tpm2.vault.sha256Of(cert), vault.files.single { it.name == "cert.pem" }.sha256, "updated to what's there")
+            }
+        }
+    }
+
+    @Test
+    fun aFileShowsTheItemItBelongsTo() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val folder = AppFolder(dir.resolve("data"))
+        val id = folder.createVault(trezor, "One").use { vault ->
+            val entry = vault.add("Prod API", "svc", "", Secret("pw"))
+            vault.importFile(folder.vault(vault.id), dir.resolve("cert.pem").also { it.writeText("CERT") }, entryId = entry.id)
+            vault.importFile(folder.vault(vault.id), dir.resolve("loose.txt").also { it.writeText("x") })
+            vault.id
+        }
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
+        val terminal = DefaultVirtualTerminal(TerminalSize(80, 24))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
+        openFromDialog(terminal)
+        waitFor(terminal) { "Prod API" in it && "Black belt" in it }
+        type(terminal, "loose")
+        waitFor(terminal) { "1 of 3" in it }
+        terminal.addInput(KeyStroke(KeyType.F4))
+        val loose = waitFor(terminal) { "Edit file" in it }
+        assertTrue("Belongs to" !in loose, "a file of its own\n$loose")
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Edit file" !in it }
+        repeat(5) { terminal.addInput(KeyStroke(KeyType.Backspace)) }
+        type(terminal, "cert")
+        waitFor(terminal) { "1 of 3" in it && "cert.pem" in it }
+        terminal.addInput(KeyStroke(KeyType.F4))
+        val edit = waitFor(terminal) { "Edit file" in it && "Belongs to" in it }
+        assertTrue(edit.lines().any { "Belongs to" in it && "Prod API" in it }, edit)
+        assertTrue(edit.lines().any { "Content" in it && "same as in the vault" in it }, edit)
+        // The help fits 80×24 whole.
+        terminal.addInput(KeyStroke(KeyType.F1))
+        val help = waitFor(terminal) { "Help: Edit file" in it }
+        for (key in listOf("F2", "F3", "F4", "F5", "F6", "F8", "F10, Esc")) assertTrue(help.lines().any { l -> l.contains(" $key ") }, "$key\n$help")
+        for (field in listOf("Title", "Note", "Imported from", "SHA-256", "Content", "Belongs to")) assertTrue(field in help, "$field\n$help")
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Help: Edit file" !in it }
+        val focused = { s: String -> cellAt(terminal, s, " Prod API ", last = true, offset = 1).backgroundColor == Colors.focusedBackground }
+        repeat(6) {
+            if (!focused(screenText(terminal))) terminal.addInput(KeyStroke(KeyType.Tab))
+            Thread.sleep(200)
+        }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val shown = waitFor(terminal) { "Version" in it && "svc" in it }
+        assertTrue("Version" in shown && "Edit file" !in shown.lines().first { "Prod API" in it && "──" in it }, "the item's window\n$shown")
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        val back = waitFor(terminal) { "Version" !in it && "Edit file" in it }
+        assertTrue("Belongs to" in back, back)
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Edit file" !in it }
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
     }

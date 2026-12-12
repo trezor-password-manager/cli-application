@@ -331,6 +331,14 @@ target only when decryption succeeded.
 Adding a file leaves the original where it was: delete it yourself if you no longer need it (on SSDs
 and journaling file systems, deleting doesn't reliably wipe the data).
 
+A file remembers where it was imported from and the SHA-256 of its content. Its edit window (F4, or
+a click on an attached file) shows both, and whether the file there is the same, changed or missing:
+F3 exports it, F4 imports it again from a file you choose, F5 restores it to where it came from
+(asking first if the file there changed), F6 (when it changed) imports it again from there, F8
+deletes it. Importing again stores the new content under a new ID and removes the old one, as
+encrypted contents are never rewritten (a synced copy would keep the old one). A file attached to a
+password shows it under *Belongs to*: a button that reveals it.
+
 ### Sync
 
 A vault can be synced to Google Drive or to a folder (e.g. one the Dropbox, Proton Drive or
@@ -544,7 +552,7 @@ vault, which holds the seed to restore the first. The seed form and the revealed
 a link to get another Trezor.
 
 **Files** (encrypted into the vault folder): F7 › *File* encrypts one (no confirmation); Enter or
-F2 exports it, decrypting it to a chosen place (confirm on the Trezor); F4 renames it or changes its
+F2 exports it, decrypting it to a chosen place (confirm on the Trezor); F4 changes its title or its
 note (renaming confirms once: the Trezor shows the name); F8 deletes it.
 
 Files are chosen in a file selector: Enter opens a folder or picks a file, Backspace goes up, F3

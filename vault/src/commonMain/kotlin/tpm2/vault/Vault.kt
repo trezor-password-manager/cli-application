@@ -233,20 +233,49 @@ class Vault private constructor(
     /**
      * Adds an encrypted file. Generates the file's content key and calls [encrypt] with the new ID
      * and that key to write the encrypted content; the vault is only updated if that succeeds.
-     * Needs no confirmation on the device. [entryId]: the entry it's attached to.
+     * Needs no confirmation on the device. [entryId]: the entry it's attached to; [path]: where it
+     * was imported from; [sha256]: its content's SHA-256 (hex).
      */
-    fun addFile(name: String, size: Long, publicNote: String = "", entryId: String? = null, encrypt: (id: String, key: ByteArray) -> Unit): FileEntry {
+    fun addFile(
+        name: String, size: Long, publicNote: String = "", entryId: String? = null, path: String? = null, sha256: String? = null,
+        encrypt: (id: String, key: ByteArray) -> Unit,
+    ): FileEntry {
         require(name.isNotBlank()) { "The file name must not be empty" }
         entryId?.let { stored(it) } // it must exist
+        val now = now()
+        val stored = newFileContent(name, encrypt) { id, wrapped ->
+            StoredFile(id, name, size, publicNote, now, wrapped, author, at = now, entryId = entryId, path = path, sha256 = sha256)
+        }
+        commit(VaultContent(files = listOf(stored)))
+        return stored.toFileEntry()
+    }
+
+    /**
+     * Replaces a file's content (it was imported again): the new content gets a new ID, as encrypted
+     * contents are never rewritten (copies of the vault would keep the old one); the old one is
+     * removed. Name, note and attachment stay. Needs no confirmation on the device. Deleting the old
+     * content is up to the caller.
+     */
+    fun replaceFile(
+        id: String, size: Long, path: String?, sha256: String?, encrypt: (id: String, key: ByteArray) -> Unit,
+    ): FileEntry {
+        val old = storedFile(id)
+        val now = now()
+        val stored = newFileContent(old.name, encrypt) { newId, wrapped ->
+            old.copy(id = newId, size = size, key = wrapped, author = author, at = now, removed = false, path = path, sha256 = sha256)
+        }
+        commit(VaultContent(files = listOf(old.copy(removed = true, at = now), stored)))
+        return stored.toFileEntry()
+    }
+
+    /** A new content key and ID; [encrypt] writes the content with them, then [make] the record. */
+    private fun newFileContent(name: String, encrypt: (String, ByteArray) -> Unit, make: (String, WrappedKey) -> StoredFile): StoredFile {
         val id = secureRandomBytes(16).toHexString()
         val key = secureRandomBytes(KEY_SIZE)
         try {
             val wrapped = wrap(key, fileLabel(name))
             encrypt(id, key)
-            val now = now()
-            val stored = StoredFile(id, name, size, publicNote, now, wrapped, author, at = now, entryId = entryId)
-            commit(VaultContent(files = listOf(stored)))
-            return stored.toFileEntry()
+            return make(id, wrapped)
         } finally {
             key.fill(0)
         }

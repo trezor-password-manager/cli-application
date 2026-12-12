@@ -77,6 +77,46 @@ class FileCipherTest {
     }
 
     @Test
+    fun aFileKnowsWhereItCameFromAndWhetherItChanged() {
+        val dir = Files.createTempDirectory("tpm2-test")
+        try {
+            val device = FakeDevice()
+            val source = dir.resolve("work/.env").apply { parent.createDirectories(); writeText("KEY=1\n") }
+            AppFolder(dir.resolve("data")).createVault(device).use { vault ->
+                val folder = AppFolder(dir.resolve("data")).vault(vault.id)
+                val file = vault.importFile(folder, source)
+                assertEquals(source.toAbsolutePath().normalize().toString(), file.path)
+                assertEquals(64, file.sha256!!.length, "hex")
+                assertEquals(sha256Of(source), file.sha256)
+                assertEquals(FileStatus.SAME, fileStatus(file))
+
+                source.writeText("KEY=2\n")
+                assertEquals(FileStatus.CHANGED, fileStatus(file), "by content")
+                val before = device.confirmations
+                val updated = vault.reimportFile(folder, file.id)
+                assertEquals(before, device.confirmations, "importing again needs no confirmation")
+                assertNotEquals(file.id, updated.id, "new content, new ID: synced contents are never rewritten")
+                assertEquals(listOf(updated.id), vault.files.map { it.id })
+                assertFalse(folder.encryptedFile(file.id).exists(), "the old content is deleted")
+                assertEquals(FileStatus.SAME, fileStatus(updated))
+
+                source.deleteExisting()
+                assertEquals(FileStatus.MISSING, fileStatus(updated))
+                assertEquals(source.toAbsolutePath().normalize(), vault.restoreFile(folder, updated.id))
+                assertEquals("KEY=2\n", source.readText())
+                assertEquals(before + 1, device.confirmations, "restoring decrypts: confirm once")
+
+                val other = dir.resolve("other.env").apply { writeText("KEY=3\n") }
+                val elsewhere = vault.reimportFile(folder, updated.id, other)
+                assertEquals(other.toAbsolutePath().normalize().toString(), elsewhere.path, "imported from elsewhere: that's its place now")
+                assertEquals(".env", elsewhere.name, "the name stays")
+            }
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun failedExportLeavesNothingBehind() {
         val dir = Files.createTempDirectory("tpm2-test")
         try {

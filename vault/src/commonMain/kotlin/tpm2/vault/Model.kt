@@ -125,6 +125,10 @@ data class FileEntry(
     val added: Long,
     /** The entry it's attached to; `null`: none. */
     val entryId: String? = null,
+    /** Where it was imported from (absolute); `null`: not known (imported before this was kept). */
+    val path: String? = null,
+    /** The SHA-256 of its content, hex; `null`: not known. */
+    val sha256: String? = null,
 )
 
 /** One state of an entry, as revealed. */
@@ -273,8 +277,12 @@ internal data class StoredFile(
     val removed: Boolean = false,
     /** The entry it's attached to; `null`: none. */
     val entryId: String? = null,
+    /** Where it was imported from (absolute). */
+    val path: String? = null,
+    /** The SHA-256 of its content, hex. */
+    val sha256: String? = null,
 ) {
-    fun toFileEntry() = FileEntry(id, name, size, publicNote, added, entryId)
+    fun toFileEntry() = FileEntry(id, name, size, publicNote, added, entryId, path, sha256)
 }
 
 /**

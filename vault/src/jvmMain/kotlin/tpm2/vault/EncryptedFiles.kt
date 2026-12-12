@@ -4,7 +4,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.security.MessageDigest
+import kotlin.io.path.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.isRegularFile
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.fileSize
 import kotlin.io.path.inputStream
@@ -12,15 +15,78 @@ import kotlin.io.path.name
 import kotlin.io.path.outputStream
 
 /**
- * Encrypts [source] into the vault folder's `files/` directory and records it in the vault. Needs no
- * confirmation on the device. [entryId]: the entry it's attached to. [progress] gets the number of
- * bytes done so far.
+ * Encrypts [source] into the vault folder's `files/` directory and records it in the vault, with
+ * where it came from and its SHA-256. Needs no confirmation on the device. [entryId]: the entry it's
+ * attached to. [progress] gets the number of bytes done so far.
  */
 fun Vault.importFile(folder: VaultFolder, source: Path, publicNote: String = "", entryId: String? = null, progress: (Long) -> Unit = {}): FileEntry {
+    val sha = sha256Of(source)
+    return writeEncrypted(folder, source, progress) { encrypt ->
+        addFile(source.name, source.fileSize(), publicNote, entryId, placeOf(source), sha, encrypt)
+    }
+}
+
+/**
+ * Imports [source] (by default where the file was imported from) again as the file's content: see
+ * [Vault.replaceFile]; the old content is deleted. Needs no confirmation on the device.
+ */
+fun Vault.reimportFile(folder: VaultFolder, id: String, source: Path? = null, progress: (Long) -> Unit = {}): FileEntry {
+    val from = source ?: file(id).path?.let { Path(it) } ?: throw IllegalArgumentException("Where “${file(id).name}” came from isn't known.")
+    val sha = sha256Of(from)
+    val replaced = writeEncrypted(folder, from, progress) { encrypt ->
+        replaceFile(id, from.fileSize(), placeOf(from), sha, encrypt)
+    }
+    folder.encryptedFile(id).deleteIfExists()
+    return replaced
+}
+
+/** How the file where it was imported from compares with the vault's content. */
+enum class FileStatus(val text: String) {
+    /** Where it came from (or its checksum) isn't known: imported before they were kept. */
+    UNKNOWN("not known"),
+    SAME("same as in the vault"),
+    CHANGED("changed since imported"),
+    MISSING("missing"),
+}
+
+/** How the file at its original location compares with the vault's, by SHA-256. Needs no confirmation. */
+fun fileStatus(file: FileEntry): FileStatus {
+    val path = file.path?.let { Path(it) } ?: return FileStatus.UNKNOWN
+    if (!path.isRegularFile()) return FileStatus.MISSING
+    val sha = file.sha256 ?: return FileStatus.UNKNOWN
+    val here = runCatching { sha256Of(path) }.getOrNull() ?: return FileStatus.UNKNOWN
+    return if (here == sha) FileStatus.SAME else FileStatus.CHANGED
+}
+
+/** Decrypts a file back to where it was imported from (see [exportFile]); returns that place. */
+fun Vault.restoreFile(folder: VaultFolder, id: String, progress: (Long) -> Unit = {}): Path {
+    val target = file(id).path?.let { Path(it) } ?: throw IllegalArgumentException("Where “${file(id).name}” came from isn't known.")
+    exportFile(folder, id, target, progress)
+    return target
+}
+
+/** The SHA-256 of a file's content, hex; read in chunks (files of any size). */
+fun sha256Of(path: Path): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    path.inputStream().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            digest.update(buffer, 0, n)
+        }
+    }
+    return digest.digest().toHexString()
+}
+
+private fun placeOf(source: Path) = source.toAbsolutePath().normalize().toString()
+
+/** Encrypts [source] under the ID [add] chooses; nothing stays behind if that fails. */
+private fun <T> writeEncrypted(folder: VaultFolder, source: Path, progress: (Long) -> Unit, add: ((String, ByteArray) -> Unit) -> T): T {
     folder.filesDir.createDirectories()
     var written: Path? = null
     try {
-        return addFile(source.name, source.fileSize(), publicNote, entryId) { id, key ->
+        return add { id, key ->
             val target = folder.encryptedFile(id)
             val tmp = Files.createTempFile(folder.filesDir, ".$id", ".tmp")
             try {

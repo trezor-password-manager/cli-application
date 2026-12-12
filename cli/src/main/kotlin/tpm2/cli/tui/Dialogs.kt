@@ -22,6 +22,7 @@ import tpm2.vault.ItemKind
 import tpm2.vault.PaymentCard
 import tpm2.vault.Version
 import tpm2.vault.FileEntry
+import tpm2.vault.FileStatus
 import tpm2.vault.GeneratorSettings
 import tpm2.vault.ImportAction
 import tpm2.vault.ImportPlan
@@ -296,7 +297,7 @@ internal class EntryDialog(
     /** F7: chooses a file and attaches it right away (not on Save); `null` if none was. */
     attachFile: (() -> FileEntry?)? = null,
     /** A click on an attached file: its edit window; the file as saved, or `null` if unchanged. */
-    editFile: ((FileEntry) -> FileEntry?)? = null,
+    editFile: ((FileEntry) -> FileChange?)? = null,
 ) : ResultDialog<EntryForm>(if (existing == null) "New entry" else "Edit entry") {
     override val confirmDiscard = true
 
@@ -351,6 +352,7 @@ internal class EntryDialog(
         lateinit var openTotp: () -> Unit
         lateinit var attach: () -> Unit
         var fileButtons = listOf<KeyButton>()
+        lateinit var fileDeleted: () -> Unit
 
         fun closed(text: String, button: String, open: () -> Unit) = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
             addComponent(hint(text))
@@ -393,7 +395,7 @@ internal class EntryDialog(
                 if (files.isEmpty()) {
                     row("Attached files", Colors.title, closed("none", "Attach") { attach() })
                 } else {
-                    val row = AttachedFiles(files, editFile)
+                    val row = AttachedFiles(files, editFile) { fileDeleted() }
                     fileButtons = row.buttons
                     row("Attached files", Colors.title, row)
                 }
@@ -427,6 +429,7 @@ internal class EntryDialog(
                 reopen(secretNote)
             }
         }
+        fileDeleted = { reopen(title) }
         attach = {
             attachFile?.invoke()?.let { f ->
                 files += f
@@ -568,13 +571,7 @@ internal class EntryDialog(
 
     /** F1: what the fields and keys do. */
     private fun help(editing: Boolean) {
-        fun table(rows: List<Pair<String, String>>, keys: Boolean) =
-            Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpacing(0)).apply {
-                for ((name, what) in rows) {
-                    addComponent(Label(name).addStyle(SGR.BOLD).let { if (keys) it.setForegroundColor(Colors.heading) else it })
-                    addComponent(Label(what))
-                }
-            }
+        fun table(rows: List<Pair<String, String>>, keys: Boolean) = helpTable(rows, keys)
         val body = Panel(LinearLayout(Direction.VERTICAL)).apply {
             addComponent(heading("Fields"))
             addComponent(table(listOf(
@@ -595,7 +592,7 @@ internal class EntryDialog(
                 "F3" to "generate a password",
                 if (editing) "F4" to "reveal the secrets (confirm, if protected); show, hide" else null,
                 "F5" to "copy the 2FA code (it shows next to the key)",
-                if (editing) "F7" to "attach a file: encrypted into the vault right away, like\nF7 › File in the list; click its name to rename it" else null,
+                if (editing) "F7" to "attach a file: encrypted into the vault right away, like\nF7 › File in the list; Enter or a click on its name opens it" else null,
                 if (editing) "F8" to "delete the entry with its history (asks first)" else null,
                 "F10, Esc" to "cancel",
             ), keys = true))
@@ -615,7 +612,7 @@ internal class RevealDialog(
     /** The files attached to the entry. */
     attachedFiles: List<FileEntry> = emptyList(),
     /** A click on an attached file: its edit window; the file as saved, or `null` if unchanged. */
-    editFile: ((FileEntry) -> FileEntry?)? = null,
+    editFile: ((FileEntry) -> FileChange?)? = null,
 ) : ResultDialog<RevealDialog.Next>(revealed.latest.title) {
     /**
      * What to do after the window closes: [EDIT] the entry (its latest version), reveal [ALL] its
@@ -701,7 +698,15 @@ internal class RevealDialog(
             }
             note(EmptySpace())
             if (versions.any { it.secret.note.isNotEmpty() }) row(noteName, secretNote)
-            if (attachedFiles.isNotEmpty()) row("Attached files", Colors.title, AttachedFiles(attachedFiles.toMutableList(), editFile))
+            if (attachedFiles.isNotEmpty()) {
+                val none = hint("")
+                lateinit var buttons: AttachedFiles
+                buttons = AttachedFiles(attachedFiles.toMutableList(), editFile) { if (buttons.buttons.isEmpty()) none.text = "none" }
+                row("Attached files", Colors.title, Panel(LinearLayout(Direction.HORIZONTAL)).apply {
+                    addComponent(buttons)
+                    addComponent(none)
+                })
+            }
         }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
@@ -843,52 +848,215 @@ internal class RevealDialog(
     }
 }
 
+/** What the file window did: [Saved] the file (as it is now), or [Deleted] it. */
+internal sealed interface FileChange {
+    data class Saved(val file: FileEntry) : FileChange
+    data object Deleted : FileChange
+}
+
 /**
- * The files attached to an item, one button each; a click opens [editFile] (its edit window), and the
- * button follows a rename. [files] is updated with what was saved.
+ * The files attached to an item, one button each; a click opens [editFile] (its edit window). The
+ * button follows a rename, and goes when the file is deleted ([onDeleted] runs then). [files] is
+ * kept up to date.
  */
-internal class AttachedFiles(private val files: MutableList<FileEntry>, editFile: ((FileEntry) -> FileEntry?)?) :
-    Panel(LinearLayout(Direction.HORIZONTAL)) {
-    val buttons: List<KeyButton> = files.indices.map { i ->
-        lateinit var button: KeyButton
-        button = KeyButton(files[i].name) {
-            val saved = editFile?.invoke(files[i]) ?: return@KeyButton
-            files[i] = saved
-            button.text = saved.name
-        }
-        button
-    }
+internal class AttachedFiles(
+    private val files: MutableList<FileEntry>,
+    private val editFile: ((FileEntry) -> FileChange?)?,
+    private val onDeleted: () -> Unit = {},
+) : Panel(LinearLayout(Direction.HORIZONTAL)) {
+    val buttons = mutableListOf<KeyButton>()
 
     init {
-        buttons.forEach { addComponent(it) }
+        files.toList().forEach(::add)
+    }
+
+    private fun add(first: FileEntry) {
+        var file = first
+        lateinit var button: KeyButton
+        button = KeyButton(file.name) {
+            when (val change = editFile?.invoke(file)) {
+                is FileChange.Saved -> {
+                    files[files.indexOfFirst { it.id == file.id }] = change.file
+                    file = change.file
+                    button.text = file.name
+                }
+                FileChange.Deleted -> {
+                    files.removeAll { it.id == file.id }
+                    buttons.remove(button)
+                    removeComponent(button)
+                    onDeleted()
+                }
+                null -> {}
+            }
+        }
+        buttons += button
+        addComponent(button)
     }
 }
 
-/** Renames an encrypted file or changes its note; returns the new name and note. */
-internal class FileDialog(file: FileEntry) : ResultDialog<Pair<String, String>>("Edit file") {
+/** A help window's table: names (keys in the heading color, if [keys]) and what they are. */
+internal fun helpTable(rows: List<Pair<String, String>>, keys: Boolean) =
+    Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpacing(0)).apply {
+        for ((name, what) in rows) {
+            addComponent(Label(name).addStyle(SGR.BOLD).let { if (keys) it.setForegroundColor(Colors.heading) else it })
+            addComponent(Label(what))
+        }
+    }
+
+/** What the file window does with the file, in the vault; each returns `null` if it didn't happen. */
+internal interface FileOps {
+    /** How the file where it was imported from compares with the vault's (may read the whole file). */
+    fun status(file: FileEntry): FileStatus
+    /** F3: decrypts it to a place chosen. */
+    fun export(file: FileEntry): Unit?
+    /** F4: imports a file chosen as its content; F6 ([fromPlace]): the one where it came from. */
+    fun reimport(file: FileEntry, fromPlace: Boolean): FileEntry?
+    /** F5: decrypts it back to where it came from. */
+    fun restore(file: FileEntry, status: FileStatus): Unit?
+    /** The title of the item it's attached to; `null`: none (or it was deleted). */
+    fun owner(file: FileEntry): String?
+    /** Shows the item it's attached to (its reveal window). */
+    fun showOwner(file: FileEntry)
+}
+
+/**
+ * A file: its name and note (F2 saves them), where it came from, its SHA-256 and whether the file
+ * there changed. F3 exports it, F4 imports it again from a file chosen, F5 restores it to where it
+ * came from, F6 (when that changed) imports it again from there, F8 deletes it (asking first; see
+ * [deleteRequested]). Importing is saved right away:
+ * [file] is the file as it is now (a new content has a new ID).
+ */
+internal class FileDialog(
+    file: FileEntry, private val ops: FileOps,
+    /** "Belongs to" is a button that shows the item; false: just its title (opened from the item). */
+    ownerButton: Boolean = true,
+) : ResultDialog<Pair<String, String>>("Edit file") {
     override val confirmDiscard = true
+
+    var file: FileEntry = file
+        private set
+
+    /** F8 was pressed and confirmed: the caller deletes the file (the dialog gives no result then). */
+    var deleteRequested = false
+        private set
+
+    private val place = Label("").setForegroundColor(Colors.url)
+    private val sha = Label("")
+    private val status = Label("")
+    private var known = FileStatus.UNKNOWN
 
     init {
         val name = field(file.name)
         val note = field(file.publicNote, rows = 3)
         val error = ErrorLabel()
         val save = {
-            if (name.text.isBlank()) error.text = "The name must not be empty." else finish(name.text.trim() to note.text.trim())
+            if (name.text.isBlank()) error.text = "The title must not be empty." else finish(name.text.trim() to note.text.trim())
+        }
+        lateinit var keys: () -> Array<Key>
+        fun shown() {
+            known = ops.status(this.file)
+            // Fits 80 columns: the path cut on the left, the checksum on two lines.
+            place.text = this.file.path?.let { shortPath(kotlin.io.path.Path(it), VALUE_WIDTH) } ?: "not known"
+            sha.text = this.file.sha256?.chunked(32)?.joinToString("\n") ?: "not known"
+            status.text = known.text
+            status.setForegroundColor(when (known) {
+                FileStatus.SAME -> Colors.available
+                FileStatus.CHANGED, FileStatus.MISSING -> Colors.warning
+                FileStatus.UNKNOWN -> Colors.hint
+            })
+            setKeys(*keys())
+            refit()
+        }
+        fun reimported(fromPlace: Boolean) {
+            val new = ops.reimport(this.file, fromPlace) ?: return
+            this.file = new
+            shown()
+            toast("Imported: saved already.")
+        }
+        keys = {
+            listOfNotNull(
+                Key(KeyType.F1, "Help") { help() },
+                Key(KeyType.F2, "Save", save),
+                Key(KeyType.F3, "Export") { ops.export(this.file)?.let { toast("Exported.") } },
+                Key(KeyType.F4, "Re-import") { reimported(fromPlace = false) },
+                if (this.file.path != null) Key(KeyType.F5, "Restore") {
+                    if (known == FileStatus.SAME) return@Key toast("The file there is the same as in the vault.")
+                    ops.restore(this.file, known) ?: return@Key
+                    shown()
+                    toast("Restored to where it came from.")
+                } else null,
+                if (known == FileStatus.CHANGED) Key(KeyType.F6, "Update") { reimported(fromPlace = true) } else null,
+                Key(KeyType.F8, "Delete") {
+                    if (confirmDelete(textGUI as WindowBasedTextGUI, "Delete", "Delete the encrypted “${this.file.name}”?\nThis cannot be undone.")) {
+                        deleteRequested = true
+                        close()
+                    }
+                }.danger(),
+                cancelKey(),
+            ).toTypedArray()
         }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 addComponent(Form().apply {
-                    row("Name", Colors.title, name)
+                    row("Title", Colors.title, name)
                     note(Label(""))
                     row("Note", Colors.note, note)
-                    note(hint("Not secret: readable when the vault is open; searchable."))
-                    note(hint("Renaming asks the Trezor once: it shows the name when decrypting."))
+                    note(hint("A new title asks the Trezor once: shown when decrypting."))
+                    note(Label(""))
+                    row("Imported from", Colors.url, place)
+                    row("SHA-256", null, sha)
+                    row("Content", null, status)
+                    ops.owner(file)?.let { title ->
+                        note(Label(""))
+                        if (ownerButton) {
+                            lateinit var button: KeyButton
+                            button = KeyButton(title, maxWidth = 40) {
+                                ops.showOwner(this@FileDialog.file)
+                                button.text = ops.owner(this@FileDialog.file) ?: "deleted"
+                            }
+                            row("Belongs to", Colors.title, Panel(LinearLayout(Direction.HORIZONTAL)).apply { addComponent(button) })
+                        } else {
+                            row("Belongs to", Colors.title, Label(title))
+                        }
+                    }
                 }, FILL)
                 addComponent(error)
             },
-            Key(KeyType.F2, "Save", save),
-            cancelKey(),
+            *keys(),
         )
+        shown()
+    }
+
+    private companion object {
+        /** What's left of 80 columns beside "Imported from". */
+        const val VALUE_WIDTH = 57
+    }
+
+    /** F1: what the fields and keys do. Fits 80×24: one line each. */
+    private fun help() {
+        val body = Panel(LinearLayout(Direction.VERTICAL)).apply {
+            addComponent(heading("Fields"))
+            addComponent(helpTable(listOf(
+                "Title" to "the Trezor shows it when decrypting; not the file name",
+                "Note" to "not secret; searchable",
+                "Imported from" to "where it was imported from, on this computer",
+                "SHA-256" to "the checksum of the content in the vault",
+                "Content" to "the file there, by checksum: same, changed or missing",
+                "Belongs to" to "the password it's attached to; its button shows it",
+            ), keys = false))
+            addComponent(EmptySpace())
+            addComponent(heading("Keys"))
+            addComponent(helpTable(listOf(
+                "F2" to "save the title and note",
+                "F3" to "export: decrypt a copy to a place you choose (confirm)",
+                "F4" to "re-import: a file you choose becomes the content",
+                "F5" to "restore: decrypt it back to where it came from (confirm)",
+                "F6" to "update: import the changed file there again",
+                "F8" to "delete it from the vault (asks first)",
+                "F10, Esc" to "close",
+            ), keys = true))
+        }
+        TextDialog("Help: Edit file", body).showDialog(textGUI as WindowBasedTextGUI)
     }
 }
 
