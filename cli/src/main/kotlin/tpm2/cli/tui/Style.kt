@@ -435,6 +435,13 @@ internal class FramePanel(titles: List<String?>) : Panel() {
         return this
     }
 
+    /** Takes a section out (its line goes with it); [section] puts one back. */
+    fun removeSection(component: Component) {
+        growing -= component
+        sectionsChanged = true
+        removeComponent(component)
+    }
+
     override fun createDefaultRenderer(): ComponentRenderer<Panel> {
         val base = super.createDefaultRenderer()
         return object : ComponentRenderer<Panel> {

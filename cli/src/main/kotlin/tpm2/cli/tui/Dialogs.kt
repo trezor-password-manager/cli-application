@@ -1199,6 +1199,7 @@ internal class SettingsDialog(
         // The check boxes on the right, lined up with the seconds field.
         val privacy = CheckBox("").setChecked(current.privacyMode)
         val showTime = CheckBox("").setChecked(current.showTime)
+        val showDetails = CheckBox("").setChecked(current.showDetails)
         val clipboardSeconds = EditField(TerminalSize(4, 1), current.clipboardSeconds.toString())
             .setValidationPattern(Regex("[0-9]{0,3}").toPattern())
         val debugLog = CheckBox("").setChecked(current.debugLog)
@@ -1230,6 +1231,7 @@ internal class SettingsDialog(
             addComponent(Form().apply {
                 row("Privacy mode", null, privacy)
                 row("Show the time in the list", null, showTime)
+                row("Show details under the list", null, showDetails)
                 row("Clear copied passwords after", null, Panel(LinearLayout(Direction.HORIZONTAL).setSpacing(1)).apply {
                     addComponent(clipboardSeconds)
                     addComponent(Label("s"))
@@ -1277,6 +1279,7 @@ internal class SettingsDialog(
                 privacyMode = privacy.isChecked,
                 generator = generator,
                 showTime = showTime.isChecked,
+                showDetails = showDetails.isChecked,
                 clipboardSeconds = clipboardSeconds.text.toIntOrNull() ?: 0,
                 debugLog = debugLog.isChecked,
             )
@@ -1353,6 +1356,7 @@ internal class SettingsDialog(
                     "This computer: these settings stay here",
                     "Privacy mode" to "on: passwords masked, typed twice, shown on request\noff: typed once, shown when revealed",
                     "Show the time" to "the list's Modified column to the minute",
+                    "Show details" to "the selected item under the list; off: the list\ntakes the room",
                     "Clear copied" to "seconds a copied password stays in the clipboard\n(${Settings.MIN_CLIPBOARD_SECONDS}–${Settings.MAX_CLIPBOARD_SECONDS})",
                     "Debug detail" to "more in the log, to find a problem; never secrets",
                     "Settings, Log" to "the files: select and Ctrl+C to copy a path",

@@ -19,6 +19,8 @@ data class Settings(
     val clipboardSeconds: Int = 30,
     /** The log gets the details too (what TPM2_LOG=debug does; that wins if set). */
     val debugLog: Boolean = false,
+    /** The selected item's details show under the list; off: the list takes their room. */
+    val showDetails: Boolean = true,
 ) {
     fun encode(): String = json.encodeToString(serializer(), this)
 

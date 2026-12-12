@@ -458,7 +458,7 @@ F1 Help F2 Reveal F3 Copy password F4 Edit F5 Import F7 New F8 Delete F9 Setting
 │2026-11-30 Card Visa Fio      1 ✓ P NOVAK    Visa •••• 1111 · 08/29           │
 │2026-11-29 Seed Black belt    1 ✓ Safe 5     BIP39 · 24 words                 │
 │2026-11-28 File passport.pdf               178 KB                 scan        │
-├Item──────────────────────────────────────────────────────────────────────────┤
+├Password──────────────────────────────────────────────────────────────────────┤
 │Title     GitHub                              Modified   2026-12-01 21:35     │
 │Username  pavel                               Versions   2 (F2 shows them)    │
 │URL       https://github.com/login            Protected  yes                  │
@@ -591,6 +591,8 @@ device.
     hidden (once after a reveal shows them) and shown only after pressing Show. Turn it off to type
     a password once in plain sight and see it as soon as it's revealed.
   - *Show the time in the list*: the Modified column to the minute.
+  - *Show details under the list*: the selected item's details, under a line naming its type
+    (Password, Card, Seed, File); off, the list takes their room.
   - *Clear copied passwords after* 30 s (5–600); a note on the bottom line says when it's done.
   - *Debug detail in the log*: more detail, to find a problem (never secrets).
   - where the settings file and the log are.

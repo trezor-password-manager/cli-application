@@ -718,6 +718,8 @@ private class TuiApp(
     private fun showDetails() {
         val e = selected()
         val kind = e?.kind
+        // The section's line names what's selected: Password, Card, Seed, File.
+        if (settings.showDetails) frame.setTitle(2, kind?.title ?: "Item")
         if (kind != keysFor || keyBar.keys.isEmpty()) {
             keysFor = kind
             keyBar.keys = keys(kind)
@@ -763,6 +765,13 @@ private class TuiApp(
     /** The settings that take effect outside the dialogs: the list's dates, the clipboard, the log. */
     private fun applySettings() {
         clipboard.clearAfterSeconds = settings.clipboardSeconds.toLong()
+        // The details under the list, or (Settings › This computer) the list in their room too.
+        val shown = detailsHolder.parent == frame
+        if (settings.showDetails && !shown) frame.section(detailsHolder)
+        if (!settings.showDetails && shown) {
+            frame.removeSection(detailsHolder)
+            frame.setTitle(2, null) // else it would land on the bottom line
+        }
         tpm2.cli.AppLog.debug(settings.debugLog)
         refresh()
     }

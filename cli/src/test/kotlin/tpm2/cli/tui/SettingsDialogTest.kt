@@ -152,9 +152,9 @@ class SettingsDialogTest {
         waitFor(terminal) { "5 to 600 seconds" in it }
         terminal.addInput(KeyStroke('a', true, false))
         "45".forEach { terminal.addInput(KeyStroke(it, false, false)) }
-        terminal.addInput(KeyStroke(KeyType.ReverseTab)) // show the time
+        repeat(2) { terminal.addInput(KeyStroke(KeyType.ReverseTab)) } // show the time (past show details)
         terminal.addInput(KeyStroke(' ', false, false))
-        repeat(2) { terminal.addInput(KeyStroke(KeyType.Tab)) } // debug detail
+        repeat(3) { terminal.addInput(KeyStroke(KeyType.Tab)) } // debug detail
         terminal.addInput(KeyStroke(' ', false, false))
         waitFor(terminal) { s -> s.lines().any { "Show the time" in it && "[x]" in it } && s.lines().any { "Debug detail" in it && "[x]" in it } }
         terminal.addInput(KeyStroke(KeyType.F2))

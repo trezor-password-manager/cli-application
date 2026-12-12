@@ -360,7 +360,7 @@ class TuiTest {
         val main = waitFor(terminal) { "Alpha" in it && "Beta" in it }
 
         // A click selects the row: its details show; nothing is revealed.
-        fun details(screen: String) = screen.lines().dropWhile { "├Item─" !in it }.drop(1).joinToString("\n")
+        fun details(screen: String) = screen.lines().dropWhile { "├Password─" !in it }.drop(1).joinToString("\n")
         val first = if (main.indexOf("Alpha") < main.indexOf("Beta")) "Alpha" else "Beta"
         val other = if (first == "Alpha") "Beta" else "Alpha"
         assertTrue(first in details(main) && other !in details(main), "the first row is selected at start:\n$main")
@@ -1052,6 +1052,57 @@ class TuiTest {
         assertTrue(Colors.available == tick.foregroundColor || Colors.available == tick.backgroundColor, "$tick")
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
+    }
+
+    @Test
+    fun theDetailsAreNamedByTypeAndCanBeHidden() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val folder = AppFolder(dir.resolve("data"))
+        val id = folder.createVault(trezor, "One").use { vault ->
+            vault.add("Bank", "me", "", Secret("pw"))
+            vault.importFile(folder.vault(vault.id), dir.resolve("scan.pdf").also { it.writeText("x") })
+            vault.id
+        }
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
+        val terminal = DefaultVirtualTerminal(TerminalSize(100, 24))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
+        openFromDialog(terminal)
+        waitFor(terminal) { "Bank" in it && "scan.pdf" in it }
+        // The first row is the newest: the file.
+        val file = waitFor(terminal) { it.lines().any { l -> l.startsWith("├File─") } }
+        assertTrue(file.lines().any { it.startsWith("├File─") }, file)
+        terminal.addInput(KeyStroke(KeyType.ArrowDown))
+        val password = waitFor(terminal) { it.lines().any { l -> l.startsWith("├Password─") } }
+        assertTrue(password.lines().any { it.startsWith("├Password─") }, password)
+        val listRows = password.lines().count { it.startsWith("│") }
+
+        // Settings › This computer: details off; the list takes their room.
+        terminal.addInput(KeyStroke(KeyType.F9))
+        waitFor(terminal) { "Protect new entries" in it }
+        terminal.addInput(KeyStroke('2', false, true)) // Alt+2: This computer
+        val page = waitFor(terminal) { "Show details under the list" in it }
+        fun boxFocused(screen: String): Boolean {
+            val row = screen.lines().indexOfFirst { "Show details under the list" in it }
+            val col = screen.lines()[row].indexOf("[x]")
+            return col >= 0 && terminal.getBufferCharacter(TerminalPosition(col, row)).backgroundColor == Colors.focusedBackground
+        }
+        assertTrue(page.lines().any { "Show details under the list" in it && "[x]" in it }, page)
+        repeat(8) {
+            if (!boxFocused(screenText(terminal))) terminal.addInput(KeyStroke(KeyType.Tab))
+            Thread.sleep(150)
+        }
+        assertTrue(boxFocused(screenText(terminal)), screenText(terminal))
+        terminal.addInput(KeyStroke(' ', false, false))
+        waitFor(terminal) { it.lines().any { l -> "Show details under the list" in l && "[ ]" in l } }
+        terminal.addInput(KeyStroke(KeyType.F2))
+        val hidden = waitFor(terminal) { "Show details" !in it && it.lines().none { l -> l.startsWith("├Password") } }
+        assertTrue(hidden.lines().none { it.startsWith("├Password") || it.startsWith("├Item") }, hidden)
+        assertTrue("Username  me" !in hidden && hidden.lines().last().startsWith("└"), hidden)
+        assertTrue(hidden.lines().count { it.startsWith("│") } > listRows, "the list is taller\n$hidden")
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+        assertEquals(false, AppConfigFile(dir.resolve("config.json")).load().settings.showDetails, "kept on this computer")
     }
 
     @Test
