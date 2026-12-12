@@ -405,6 +405,29 @@ internal class FramePanel(titles: List<String?>) : Panel() {
         invalidate()
     }
 
+    /** One piece of a [strip]: its text, colors and what a click on it does. */
+    class Segment(val text: String, val fg: TextColor, val bg: TextColor, val bold: Boolean = false, val action: (() -> Unit)? = null)
+
+    /** Segments drawn on a line in place of its title, e.g. buttons; empty: the title. */
+    private val strips = mutableMapOf<Int, List<Segment>>()
+
+    /** Where each segment was drawn last: line row, columns. */
+    private var drawnSegments: List<Triple<Int, IntRange, Segment>> = emptyList()
+
+    fun setStrip(line: Int, segments: List<Segment>) {
+        strips[line] = segments
+        invalidate()
+    }
+
+    /** A click on a strip's segment runs its action; false if [key] isn't one. */
+    fun click(key: KeyStroke): Boolean {
+        if (key !is MouseAction || key.actionType != MouseActionType.CLICK_DOWN || textGUI == null) return false
+        val local = key.position.withRelative(-globalPosition.column, -globalPosition.row)
+        val hit = drawnSegments.firstOrNull { (row, cols, _) -> row == local.row && local.column in cols }?.third ?: return false
+        hit.action?.invoke() ?: return false
+        return true
+    }
+
     fun section(component: Component, grow: Boolean = false): FramePanel {
         if (grow) growing += component
         sectionsChanged = true
@@ -430,6 +453,7 @@ internal class FramePanel(titles: List<String?>) : Panel() {
         if (width < 2 || height < 2) return
         g.applyThemeStyle(themeDefinition.normal)
         val lines = lineRows.filter { it < height }.ifEmpty { listOf(0) } + listOf(height - 1)
+        val drawn = mutableListOf<Triple<Int, IntRange, Segment>>()
         for (y in 0 until height) {
             if (y !in lines) {
                 g.setCharacter(0, y, '│')
@@ -445,12 +469,26 @@ internal class FramePanel(titles: List<String?>) : Panel() {
             g.setCharacter(0, y, left)
             g.drawLine(1, y, width - 2, y, '─')
             g.setCharacter(width - 1, y, right)
+            val strip = strips[i].orEmpty()
             val title = titles.getOrNull(i)
-            if (!title.isNullOrEmpty() && title.length <= width - 2) {
+            if (strip.isNotEmpty()) {
+                var x = 1
+                for (seg in strip) {
+                    if (x + seg.text.length > width - 1) break
+                    g.setForegroundColor(seg.fg).setBackgroundColor(seg.bg)
+                    if (seg.bold) g.enableModifiers(SGR.BOLD)
+                    g.putString(x, y, seg.text)
+                    g.disableModifiers(SGR.BOLD)
+                    drawn += Triple(y, x until x + seg.text.length, seg)
+                    x += seg.text.length
+                }
+                g.applyThemeStyle(themeDefinition.normal)
+            } else if (!title.isNullOrEmpty() && title.length <= width - 2) {
                 g.enableModifiers(SGR.BOLD).putString(1, y, title)
                 g.disableModifiers(SGR.BOLD)
             }
         }
+        drawnSegments = drawn
         val footer = footer
         if (!footer.isNullOrEmpty() && footer.length <= width - 4) {
             g.setForegroundColor(Colors.selection).setBackgroundColor(Colors.selectionBackground)

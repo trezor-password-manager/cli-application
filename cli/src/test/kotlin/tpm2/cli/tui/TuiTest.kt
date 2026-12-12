@@ -691,12 +691,25 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { "Version" !in it }
 
-        // F6: one type at a time.
+        // F6: one type at a time, on the line under the search (not in the key bar); the one shown highlighted.
+        val types = waitFor(terminal) { it.lines().any { l -> "F6 type: all | passwords | cards | seeds | files" in l } }
+        assertTrue("F6 Type" !in types.lines().first(), types)
+        val typesRow = types.lines().indexOfFirst { "F6 type:" in it }
+        assertTrue(types.lines()[typesRow].startsWith("├ F6 type:"), "where Items was\n$types")
+        fun highlighted(screen: String, name: String): Boolean {
+            val line = screen.lines()[typesRow]
+            return terminal.getBufferCharacter(TerminalPosition(line.indexOf(" $name ") + 1, typesRow)).backgroundColor == Colors.focusedBackground
+        }
+        assertTrue(highlighted(types, "all"), types)
         terminal.addInput(KeyStroke(KeyType.F6))
-        val passwords = waitFor(terminal) { it.lines().any { l -> l.startsWith("├Passwords─") } }
+        val passwords = waitFor(terminal) { highlighted(it, "passwords") }
         assertTrue("GitHub" in passwords && "Visa •••• 1111" !in passwords, passwords)
-        terminal.addInput(KeyStroke(KeyType.F6))
-        val cards = waitFor(terminal) { it.lines().any { l -> l.startsWith("├Cards─") } }
+        // A click on a type shows it.
+        val at = TerminalPosition(passwords.lines()[typesRow].indexOf(" cards ") + 2, typesRow)
+        terminal.addInput(MouseAction(MouseActionType.CLICK_DOWN, 1, at))
+        terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 0, at))
+        val cards = waitFor(terminal) { highlighted(it, "cards") }
+        assertTrue(highlighted(cards, "cards") && !highlighted(cards, "passwords"), cards)
         assertTrue("GitHub" !in cards.lines().filter { "│" in it }.joinToString() && "Visa •••• 1111" in cards, cards)
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
@@ -1011,6 +1024,37 @@ class TuiTest {
     }
 
     @Test
+    fun theListTicksProtectedItems() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val folder = AppFolder(dir.resolve("data"))
+        val id = folder.createVault(trezor, "One").use { vault ->
+            vault.add("Bank", "me", "", Secret("pw"), protected = true)
+            vault.add("Forum", "me", "", Secret("pw"), protected = false)
+            vault.importFile(folder.vault(vault.id), dir.resolve("scan.pdf").also { it.writeText("x") })
+            vault.id
+        }
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
+        val terminal = DefaultVirtualTerminal(TerminalSize(100, 24))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
+        openFromDialog(terminal)
+        val main = waitFor(terminal) { "Bank" in it && "Forum" in it && "scan.pdf" in it }
+        val lines = main.lines()
+        val header = lines.first { "Modified" in it }
+        val p = header.indexOf(" P ") + 1
+        assertTrue(p > header.indexOf("Ver") && p < header.indexOf("Username"), "P after Ver\n$header")
+        fun at(title: String) = lines.first { title in it }[p]
+        assertEquals('✓', at("Bank"), main)
+        assertEquals(' ', at("Forum"), main)
+        assertEquals(' ', at("scan.pdf"), "files: nothing\n$main")
+        // In green; on the selected row the color is the background.
+        val tick = terminal.getBufferCharacter(TerminalPosition(p, lines.indexOfFirst { "Bank" in it }))
+        assertTrue(Colors.available == tick.foregroundColor || Colors.available == tick.backgroundColor, "$tick")
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
     fun f8DeletesFromTheEditForm() {
         val (terminal, ui) = start()
         waitFor(terminal) { "GitHub" in it && "Black belt" in it }
@@ -1045,7 +1089,7 @@ class TuiTest {
         assertEquals(Colors.selectionBackground, cellAt(terminal, main, "GitHub").backgroundColor, main)
         // The new header: the app's name on top, what the list shows under the search.
         assertTrue(main.lines().first { it.startsWith("┌") }.startsWith("┌Trezor Password Manager · One"), main)
-        assertTrue(main.lines().any { it.startsWith("├Items─") }, main)
+        assertTrue(main.lines().any { it.startsWith("├ F6 type: all | passwords") }, main)
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
     }

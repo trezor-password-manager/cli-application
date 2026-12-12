@@ -1717,11 +1717,11 @@ internal fun showHelp(gui: WindowBasedTextGUI) {
     val body = Panel(LinearLayout(Direction.VERTICAL)).apply {
         addComponent(heading("Items: passwords, cards, seeds, files"))
         addComponent(keys(
-            "Enter, F2" to "reveal (confirm, if protected); a file: export it",
+            "Enter, F2" to "reveal (confirm, if protected: ✓ in P); a file: export it",
             "F3" to "copy the password or card number; cleared after ${Clipboard.CLEAR_AFTER_SECONDS} s",
             "F4" to "edit (a password's form: F4 reveals it)",
             "F5" to "import from Bitwarden",
-            "F6" to "show one type: all, passwords, cards, seeds, files",
+            "F6" to "show one type: all, passwords, cards… (or click one, under Search)",
             "F7, Ins" to "new: a password, card, seed or file",
             "F8, Del" to "delete",
             "F9" to "settings: vault name and protection, privacy, generator",

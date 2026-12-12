@@ -177,7 +177,6 @@ private class TuiApp(
         },
         Key(KeyType.F4, "Edit") { edit() },
         Key(KeyType.F5, "Import") { import() },
-        Key(KeyType.F6, "Type") { nextType() },
         Key(KeyType.F7, "New") { add() },
         Key(KeyType.F8, "Delete") { delete() }.danger(),
         Key(KeyType.F9, "Settings") { editSettings() },
@@ -226,10 +225,11 @@ private class TuiApp(
             addComponent(count)
         }
         // One frame around search, list and details; neighbouring sections share a single line.
-        frame = FramePanel(listOf(frameTitle(), listTitle(), "Item"))
+        frame = FramePanel(listOf(frameTitle(), null, "Item"))
             .section(searchRow)
             .section(table, grow = true)
             .section(detailsHolder)
+        showTypes()
         window.component = Panel(LinearLayout(Direction.VERTICAL).setSpacing(0)).apply {
             addComponent(keyBar, FILL) // at the top, like a menu bar
             addComponent(frame, FILL_GROW)
@@ -584,6 +584,9 @@ private class TuiApp(
         val tableFocused = table.isFocused
         when {
             keyBar.handle(key) -> {}
+            frame.click(key) -> {}
+            // F6 is on the list's line, not in the bar.
+            key.keyType == KeyType.F6 -> nextType()
             key.isAltDown && key.character?.lowercaseChar() in setOf('v', 'f') -> chooseVault()
             tableFocused && key.keyType == KeyType.Insert -> add()
             tableFocused && key.keyType == KeyType.Delete -> delete()
@@ -612,14 +615,34 @@ private class TuiApp(
     /** F6: the next kind of item to show: all, passwords, cards, seeds, files, all again. */
     private fun nextType() {
         val order = listOf(null) + ItemKind.entries
-        typeFilter = order[(order.indexOf(typeFilter) + 1) % order.size]
-        frame.setTitle(1, listTitle())
+        showType(order[(order.indexOf(typeFilter) + 1) % order.size])
+    }
+
+    /** Shows items of [kind] only (`null`: all). */
+    private fun showType(kind: ItemKind?) {
+        typeFilter = kind
+        showTypes()
         refresh()
         table.takeFocus()
     }
 
-    /** What the list shows, on the line under the search. */
-    private fun listTitle() = typeFilter?.plural ?: "Items"
+    /**
+     * The line under the search, like a key in the bar: "F6 type: all | passwords | cards | seeds |
+     * files", the type shown highlighted. A click on a type shows it; on "F6 type:", the next one.
+     */
+    private fun showTypes() {
+        fun plain(text: String, bold: Boolean = false, action: (() -> Unit)? = null) =
+            FramePanel.Segment(text, Colors.menu, Colors.menuBackground, bold, action)
+        val segments = mutableListOf(plain(" "), plain("F6", bold = true) { nextType() }, plain(" type: ") { nextType() })
+        (listOf(null) + ItemKind.entries).forEachIndexed { i, kind ->
+            if (i > 0) segments += plain(" | ")
+            val name = kind?.plural?.lowercase() ?: "all"
+            segments += if (kind == typeFilter) FramePanel.Segment(name, Colors.focused, Colors.focusedBackground, bold = true) { showType(kind) }
+            else plain(name) { showType(kind) }
+        }
+        segments += plain(" ")
+        frame.setStrip(1, segments)
+    }
 
     /** The app, the vault, its Trezor and how syncing goes, in the frame's top line. */
     private fun frameTitle() = listOfNotNull(
@@ -633,7 +656,7 @@ private class TuiApp(
         frame.setTitle(0, frameTitle())
     }
 
-    private fun columnColors() = listOf(Colors.date, Colors.hint, Colors.title, Colors.date, Colors.username, Colors.url, Colors.note)
+    private fun columnColors() = listOf(Colors.date, Colors.hint, Colors.title, Colors.date, Colors.available, Colors.username, Colors.url, Colors.note)
 
     private fun selected(): Entry? = shown.getOrNull(table.selectedRow)
 
@@ -675,6 +698,8 @@ private class TuiApp(
                 listOf(
                     listDate(e.modified), ItemText.type(e.kind), e.title,
                     if (e.kind == ItemKind.FILE) "" else e.versions.toString().padStart(VERSIONS_WIDTH),
+                    // P: protected (revealing asks the Trezor); files always ask, so they show nothing.
+                    if (e.kind != ItemKind.FILE && e.protected) "✓" else "",
                     ItemText.who(e), ItemText.detail(e), e.publicNote,
                 ).mapIndexed { i, cell -> fit(cell, widths[i]) },
             )
@@ -748,11 +773,11 @@ private class TuiApp(
     private fun dateWidth() = if (settings.showTime) DATE_TIME_WIDTH else DATE_WIDTH
 
     private fun itemWidths(width: Int): List<Int> {
-        val available = (width - 3 - (ITEM_COLUMNS.size - 1) - dateWidth() - TYPE_WIDTH - VERSIONS_WIDTH).coerceAtLeast(40)
+        val available = (width - 3 - (ITEM_COLUMNS.size - 1) - dateWidth() - TYPE_WIDTH - VERSIONS_WIDTH - PROTECTED_WIDTH).coerceAtLeast(40)
         val title = available * 22 / 100
         val user = available * 17 / 100
         val detail = available * 34 / 100
-        return listOf(dateWidth(), TYPE_WIDTH, title, VERSIONS_WIDTH, user, detail, available - title - user - detail)
+        return listOf(dateWidth(), TYPE_WIDTH, title, VERSIONS_WIDTH, PROTECTED_WIDTH, user, detail, available - title - user - detail)
     }
 
     private fun fit(text: String, width: Int): String {
@@ -863,7 +888,7 @@ private class TuiApp(
         refresh()
         if (shown.none { it.id == id }) {
             typeFilter = null
-            frame.setTitle(1, listTitle())
+            showTypes()
             refresh()
         }
         table.selectedRow = shown.indexOfFirst { it.id == id }.coerceAtLeast(0)
@@ -1185,7 +1210,7 @@ private class TuiApp(
         }
 
     private companion object {
-        val ITEM_COLUMNS = arrayOf("Modified", "Type", "Title", "Ver", "Username", "URL, details", "Note")
+        val ITEM_COLUMNS = arrayOf("Modified", "Type", "Title", "Ver", "P", "Username", "URL, details", "Note")
         const val TITLE_COLUMN = 2
         const val TYPE_WIDTH = 4
         /** What each kind holds, when F7 asks which to add. */
@@ -1200,5 +1225,7 @@ private class TuiApp(
         const val SYNCING = " ⇅ Syncing… "
         /** The number of versions, right-aligned under "Ver". */
         const val VERSIONS_WIDTH = 3
+        /** "P": a tick for a protected item. */
+        const val PROTECTED_WIDTH = 1
     }
 }

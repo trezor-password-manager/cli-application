@@ -449,15 +449,15 @@ unprotected entry). If there's no vault
 yet, F7 in the dialog creates one.
 
 ```
-F1 Help F2 Reveal F3 Copy password F4 Edit F5 Import F6 Type F7 New F8 Delete F9 Settings  F10 Quit
+F1 Help F2 Reveal F3 Copy password F4 Edit F5 Import F7 New F8 Delete F9 Settings          F10 Quit
 ┌Trezor Password Manager · Personal · Trezor “Black belt” · ⇅ 14:02───────────┐
 │Search:                                                               4 of 4 │
-├Items─────────────────────────────────────────────────────────────────────────┤
-│Modified   Type Title       Ver Username   URL, details           Note        │
-│2026-12-01 Pass GitHub        2 pavel      https://github.com     work acco…  │
-│2026-11-30 Card Visa Fio      1 P NOVAK    Visa •••• 1111 · 08/29             │
-│2026-11-29 Seed Black belt    1 Safe 5     BIP39 · 24 words                   │
-│2026-11-28 File passport.pdf             178 KB                   scan        │
+├ F6 type: all | passwords | cards | seeds | files ────────────────────────────┤
+│Modified   Type Title       Ver P Username   URL, details         Note        │
+│2026-12-01 Pass GitHub        2 ✓ pavel      https://github.com   work acco…  │
+│2026-11-30 Card Visa Fio      1 ✓ P NOVAK    Visa •••• 1111 · 08/29           │
+│2026-11-29 Seed Black belt    1 ✓ Safe 5     BIP39 · 24 words                 │
+│2026-11-28 File passport.pdf               178 KB                 scan        │
 ├Item──────────────────────────────────────────────────────────────────────────┤
 │Title     GitHub                              Modified   2026-12-01 21:35     │
 │Username  pavel                               Versions   2 (F2 shows them)    │
@@ -490,7 +490,7 @@ while, like F3's copy (30 s; Settings › This computer).
 | F3, Ctrl+C | copy the password or card number to the clipboard (confirm on the Trezor, unless unprotected); seeds aren't copied |
 | F4 / F7, Ins / F8, Del | edit / new item (asks which type: password, card, seed or file) / delete |
 | F5 | import from Bitwarden (see [Importing](#importing)) |
-| F6 | show one type of item: all, passwords, cards, seeds, files, then all again |
+| F6 | show one type of item: all, passwords, cards, seeds, files, then all again (or click one on the line under the search) |
 | `/` or just start typing | search (same syntax as `list`, below); Esc clears it |
 | F9 | settings, in tabs (Alt+1…4, ←/→ on the tabs, or a click): General (the vault), This computer (privacy mode, the list's time, the clipboard, the log), Generator, Sync (where vaults are synced) |
 | Alt+V | the vault dialog: another vault, folder or Trezor (also Settings › F6) |
@@ -499,8 +499,8 @@ while, like F3's copy (30 s; Settings › This computer).
 
 The list shows every item, the most recently changed first: *Type* says what it is (Pass, Card,
 Seed, File), *Username* who (a card's holder, a seed's wallet) and *URL, details* what (a card's
-brand, last digits and expiry, a seed's kind and length, a file's size). F6 (or `type:card` in the
-search) shows one type; F7 then adds that type right away.
+brand, last digits and expiry, a seed's kind and length, a file's size); *P* ticks the protected
+ones. F6 (or `type:card` in the search) shows one type; F7 then adds that type right away.
 
 **Folders and vaults.** The vault dialog opens at the start (and with Alt+V or Settings › *Change
 vault…*). On top, the connected Trezors, numbered: green when unlocked (PIN entered), gray when
