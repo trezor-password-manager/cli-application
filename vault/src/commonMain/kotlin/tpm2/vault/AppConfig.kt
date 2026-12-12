@@ -13,12 +13,25 @@ data class AppConfig(
     val settings: Settings = Settings(),
     /** Most recently used first. */
     val recent: List<RecentFolder> = emptyList(),
-    /** Where vaults are synced to: every vault to every place (all are the user's own). */
+    /** Where vaults are synced to: every vault whose sync is on, to every place (all are the user's own). */
     val sync: List<SyncTarget> = emptyList(),
+    /**
+     * Whether each vault (by ID) is synced, as chosen (Settings › Vault › Sync). One not here is
+     * synced if it was before (see [syncTargets]); a new one isn't.
+     */
+    val syncVaults: Map<String, Boolean> = emptyMap(),
 ) {
-    /** The sync targets [vault] is synced with: all of them. */
-    @Suppress("UNUSED_PARAMETER")
-    fun syncTargets(vault: String): List<SyncTarget> = sync
+    /**
+     * The sync targets [vault] is synced with: all of them if its sync is on, else none.
+     * [syncedBefore]: whether it was synced before sync was chosen per vault (it stays on then).
+     */
+    fun syncTargets(vault: String, syncedBefore: Boolean = false): List<SyncTarget> =
+        if (syncOn(vault, syncedBefore)) sync else emptyList()
+
+    fun syncOn(vault: String, syncedBefore: Boolean = false): Boolean = syncVaults[vault] ?: syncedBefore
+
+    /** Sync turned on or off for [vault]. */
+    fun withSync(vault: String, on: Boolean): AppConfig = copy(syncVaults = syncVaults + (vault to on))
 
     fun syncTarget(id: String): SyncTarget? = sync.find { it.id == id }
 

@@ -6,6 +6,7 @@ import tpm2.vault.AppDirs
 import tpm2.vault.AppFolder
 import tpm2.vault.Settings
 import tpm2.vault.SyncTarget
+import tpm2.vault.VaultFolder
 import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.io.path.absolute
@@ -55,8 +56,16 @@ class Workspace(private val file: AppConfigFile = AppConfigFile()) {
 
     fun saveSettings(settings: Settings) = update(config.copy(settings = settings))
 
-    /** Where the vault [vaultId] is synced to. */
-    fun syncTargets(vaultId: String): List<SyncTarget> = config.syncTargets(vaultId)
+    /** Where the vault in [folder] is synced to: every place, if its sync is on; else nowhere. */
+    fun syncTargets(folder: VaultFolder): List<SyncTarget> = config.syncTargets(folder.id, syncedBefore(folder))
+
+    /** Whether the vault in [folder] is synced (Settings › Vault › Sync). */
+    fun syncOn(folder: VaultFolder): Boolean = config.syncOn(folder.id, syncedBefore(folder))
+
+    fun setSync(vaultId: String, on: Boolean) = update(config.withSync(vaultId, on))
+
+    /** Synced before sync was chosen per vault: it has a sync record. Such a vault stays synced. */
+    private fun syncedBefore(folder: VaultFolder) = folder.path.resolve(tpm2.sync.VaultSync.SYNC_DIR).isDirectory()
 
     fun saveSyncTarget(target: SyncTarget) = update(config.withSyncTarget(target))
 

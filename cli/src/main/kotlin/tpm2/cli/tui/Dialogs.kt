@@ -1107,6 +1107,10 @@ internal data class SettingsResult(
     val changeVault: Boolean = false,
     /** A vault chosen while browsing a place: it opens next. */
     val open: VaultChoice.Open? = null,
+    /** Whether the open vault is synced; `null`: no vault open. */
+    val syncOn: Boolean? = null,
+    /** Import… was pressed: importing into the open vault comes next. */
+    val importNext: Boolean = false,
 )
 
 /** Where things are kept, shown in the settings so they can be found (and copied). */
@@ -1138,9 +1142,9 @@ internal class SyncSetup(
 internal data class NewVaultForm(val label: String, val trezor: String?)
 
 /**
- * The settings, in tabs: General (the open vault's name and Trezors, privacy), Generator, and Sync
- * (where vaults are synced: Google Drive accounts and folders; every vault goes to every place, and
- * F3 lists the vaults in one to check them out).
+ * The settings, in tabs: Vault (the open vault's name, Trezors, whether it's synced; F5 imports into
+ * it), This computer, Generator, and Sync (where vaults are synced: Google Drive accounts and folders;
+ * every vault whose sync is on goes to every place, and F3 lists the vaults in one to check them out).
  */
 internal class SettingsDialog(
     current: Settings,
@@ -1148,16 +1152,21 @@ internal class SettingsDialog(
     devices: List<DeviceHint>,
     private val sync: SyncSetup = SyncSetup(null, emptyList()),
     private val paths: SettingsPaths? = null,
-    /** The tab to start on: [GENERAL], [COMPUTER], [GENERATOR] or [SYNC]. */
-    private val initialTab: Int = GENERAL,
+    /** The tab to start on: [VAULT], [COMPUTER], [GENERATOR] or [SYNC]. */
+    private val initialTab: Int = VAULT,
     /** Whether to offer Change vault… (which saves, then opens the vault dialog). */
     private val canChangeVault: Boolean = false,
     /** The connected Trezors, to tell which of the vault's are here (asked only with a vault open). */
     trezors: () -> List<ConnectedTrezor> = { emptyList() },
     /** The open vault's setting: whether new entries are protected. */
     protectNew: Boolean = true,
+    /** Whether the open vault is synced (this computer's choice). */
+    syncOn: Boolean = false,
+    /** Whether to offer Import (which saves, then imports into the open vault). */
+    private val canImport: Boolean = false,
 ) : ResultDialog<SettingsResult>("Settings") {
     private var changeVault = false
+    private var importNext = false
     private var openVault: VaultChoice.Open? = null
     override val confirmDiscard = true
 
@@ -1184,8 +1193,9 @@ internal class SettingsDialog(
     private val error = ErrorLabel()
     private val saveKey: Key
     private val helpKey: Key
-    /** F6 on General: another vault, folder or Trezor (also Alt+V); saves the settings first. */
+    /** F6 on Vault: another vault, folder or Trezor (also Alt+V); saves the settings first. */
     private val changeVaultKey: Key
+    private val importKey: Key
     private val browseKey: Key
     private val addGoogleKey: Key
     private val addFolderKey: Key
@@ -1195,6 +1205,7 @@ internal class SettingsDialog(
     init {
         val label = vaultLabel?.let { field(it) }
         val protect = CheckBox("").setChecked(protectNew)
+        val syncBox = CheckBox("").setChecked(syncOn)
         val g = current.generator
         // The check boxes on the right, lined up with the seconds field.
         val privacy = CheckBox("").setChecked(current.privacyMode)
@@ -1218,6 +1229,10 @@ internal class SettingsDialog(
                 addComponent(Form().apply {
                     row("Name", Colors.title, label)
                     row("Protect new entries", null, protect)
+                    row("Sync", null, Panel(LinearLayout(Direction.HORIZONTAL)).apply {
+                        addComponent(syncBox)
+                        addComponent(hint(if (sync.targets.isEmpty()) "no places yet: Sync tab" else "to the places in the Sync tab"))
+                    })
                     paths?.vaults?.let { row("Folder", null, PathField(it)) }
                     row("Trezors", null, trezorStatus(devices, runCatching(trezors).getOrDefault(emptyList())))
                 }, FILL)
@@ -1296,6 +1311,8 @@ internal class SettingsDialog(
                         settings,
                         label?.text?.trim(),
                         protectNew = protect.isChecked.takeIf { label != null },
+                        syncOn = syncBox.isChecked.takeIf { label != null },
+                        importNext = importNext,
                         sync = targets.toList().takeIf { otherChanges() },
                         addedTargets = added.toSet(),
                         removedTargets = removed.toList(),
@@ -1308,6 +1325,7 @@ internal class SettingsDialog(
         saveKey = Key(KeyType.F2, "Save", save)
         helpKey = Key(KeyType.F1, "Help") { help() }
         changeVaultKey = Key(KeyType.F6, "Change vault") { changeVault = true; saveKey.action() }
+        importKey = Key(KeyType.F5, "Import") { importNext = true; saveKey.action() }
         browseKey = Key(KeyType.F3, "Browse") { browse() }
         addGoogleKey = Key(KeyType.F5, "Google") { addGoogle() }
         addFolderKey = Key(KeyType.F6, "Folder") { addFolder() }
@@ -1320,10 +1338,10 @@ internal class SettingsDialog(
                 addComponent(pages, FILL_GROW)
                 addComponent(error)
             },
-            *generalKeys(),
+            *vaultKeys(),
         )
         showSync()
-        if (initialTab != GENERAL) tabs.select(initialTab)
+        if (initialTab != VAULT) tabs.select(initialTab)
     }
 
     override fun formParts(): List<Component> = listOf(component) + pageList
@@ -1341,15 +1359,18 @@ internal class SettingsDialog(
         }
         val body = Panel(LinearLayout(Direction.VERTICAL)).apply {
             when (tabs.selected) {
-                GENERAL -> addComponent(section(
+                VAULT -> addComponent(section(
                     "Vault: kept in the vault, the same on every computer",
                     "Name" to "shown in the vault list and the title; not secret",
                     "Protect new" to "on: new entries' secrets are sealed to their own key;\n" +
                         "revealing one asks the Trezor. Off: for passwords that\n" +
                         "matter less: shown without asking. Each entry can be\n" +
                         "changed in its form (Protect)",
+                    "Sync" to "this computer syncs it to every place in the Sync tab;\n" +
+                        "off: it stays here only (kept on this computer)",
                     "Folder" to "where the vault is on this computer",
                     "Trezors" to "the ones that opened it; any with the same seed\nand passphrase does. Armed: connected and unlocked;\nlocked: connected, PIN not entered; missing: not\nconnected",
+                    "F5 Import" to "from Bitwarden into this vault; saves the settings first",
                     "F6 Change vault" to "another vault, folder or Trezor (also Alt+V);\nsaves the settings first",
                 ))
                 COMPUTER -> addComponent(section(
@@ -1369,7 +1390,7 @@ internal class SettingsDialog(
                 ))
                 else -> addComponent(section(
                     "Sync: where vaults are copied",
-                    "Places" to "every vault goes to every place, right after a change\nis saved and every minute; copies merge without conflicts",
+                    "Places" to "every vault whose sync is on (Vault tab) goes to every\nplace, right after a change is saved and every minute;\ncopies merge without conflicts",
                     "F3 Browse" to "the vaults in a place: check out, open, remove",
                     "F5, F6" to "add a Google Drive account, or a folder another app\nsyncs (Dropbox, Proton Drive, a USB stick)",
                     "F7 Sign in" to "sign in to Google again (the same account)",
@@ -1429,13 +1450,13 @@ internal class SettingsDialog(
         error.text = ""
         when (index) {
             SYNC -> updateSyncKeys()
-            GENERAL -> setKeys(*generalKeys())
+            VAULT -> setKeys(*vaultKeys())
             else -> setKeys(helpKey, saveKey, cancelKey())
         }
     }
 
-    private fun generalKeys(): Array<Key> =
-        listOfNotNull(helpKey, saveKey, changeVaultKey.takeIf { canChangeVault }, cancelKey()).toTypedArray()
+    private fun vaultKeys(): Array<Key> =
+        listOfNotNull(helpKey, saveKey, importKey.takeIf { canImport }, changeVaultKey.takeIf { canChangeVault }, cancelKey()).toTypedArray()
 
     /** Whether [t] can be looked into now: signed in, or the folder is there. */
     private fun usable(t: SyncTarget): Boolean = when (t.type) {
@@ -1606,11 +1627,11 @@ internal class SettingsDialog(
     }
 
     companion object {
-        const val GENERAL = 0
+        const val VAULT = 0
         const val COMPUTER = 1
         const val GENERATOR = 2
         const val SYNC = 3
-        private val TAB_NAMES = listOf("General", "This computer", "Generator", "Sync")
+        private val TAB_NAMES = listOf("Vault", "This computer", "Generator", "Sync")
         private const val SYNC_ROWS = 6
     }
 
@@ -1724,11 +1745,10 @@ internal fun showHelp(gui: WindowBasedTextGUI) {
             "Enter, F2" to "reveal (confirm, if protected: ✓ in P); a file: export it",
             "F3" to "copy the password or card number; cleared after ${Clipboard.CLEAR_AFTER_SECONDS} s",
             "F4" to "edit (a password's form: F4 reveals it)",
-            "F5" to "import from Bitwarden",
             "F6" to "show one type: all, passwords, cards… (or click one, under Search)",
             "F7, Ins" to "new: a password, card, seed or file",
             "F8, Del" to "delete",
-            "F9" to "settings: vault name and protection, privacy, generator",
+            "F9" to "settings: the vault (its sync, F5 import from Bitwarden), this computer…",
             "F10, ^Q" to "quit",
             "/, Esc" to "search (or just type in the list); clear it",
             "Alt+V" to "another vault, folder or Trezor (also Settings › F6)",

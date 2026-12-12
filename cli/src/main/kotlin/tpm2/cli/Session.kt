@@ -85,7 +85,7 @@ fun <T> Target.withVault(block: (Vault) -> T): T {
     val info = (location as? VaultLocation.Found)?.let { runCatching { it.folder.info() }.getOrNull() }
     return withVaultTrezor(info) { client ->
         if (location is VaultLocation.Found) println("Unlocking vault ${describe(location.folder, info)}")
-        val targets = (location as? VaultLocation.Found)?.let { workspace.syncTargets(it.folder.id) }.orEmpty()
+        val targets = (location as? VaultLocation.Found)?.let { workspace.syncTargets(it.folder) }.orEmpty()
         if (targets.isNotEmpty()) report(syncVault((location as VaultLocation.Found).folder, targets), quiet = true)
         folder.open(location, TrezorDeviceCipher(client)).use { vault ->
             workspace.opened(folder, vault.id)

@@ -30,8 +30,9 @@ internal class SyncCommand : CliktCommand("sync") {
     override fun run() {
         if (currentContext.invokedSubcommand != null) return
         val folder = target.vaultFolder()
-        val targets = target.workspace.syncTargets(folder.id)
-        if (targets.isEmpty()) throw CliktError("The vault isn't synced anywhere yet. Set it up with: tpm2 sync add gdrive (or: tpm2 sync add folder PATH)")
+        if (target.workspace.config.sync.isEmpty()) throw CliktError("The vault isn't synced anywhere yet. Set it up with: tpm2 sync add gdrive (or: tpm2 sync add folder PATH)")
+        if (!target.workspace.syncOn(folder)) throw CliktError("Sync is off for this vault. Turn it on with: tpm2 sync on")
+        val targets = target.workspace.syncTargets(folder)
         val results = syncVault(folder, targets)
         report(results, quiet = false)
         if (results.any { it.error != null }) throw ProgramResult(1)
@@ -48,7 +49,7 @@ internal class SyncAddCommand : CliktCommand("add") {
     private val clientSecret by option("--client-secret", envvar = "TPM2_GOOGLE_CLIENT_SECRET", help = "For gdrive: its client secret")
 
     override fun help(context: Context) =
-        "Sync with Google Drive or a folder from now on: every vault is synced to every place. " +
+        "Sync with Google Drive or a folder from now on, and turn sync on for this vault. Every vault whose sync is on goes to every place. " +
             "Without a vault here yet (a second computer), it only signs in; then get the vaults with: tpm2 sync clone"
 
     override fun run() {
@@ -89,7 +90,9 @@ internal class SyncAddCommand : CliktCommand("add") {
         }
         place = place.copy(vaults = (place.vaults + folder.id).distinct())
         workspace.saveSyncTarget(place)
-        echo("Vaults are synced with ${place.title} (as “${place.id}”) from now on.")
+        // Adding a place here is asking to sync this vault.
+        workspace.setSync(folder.id, true)
+        echo("The vault is synced with ${place.title} (as “${place.id}”) from now on; other vaults when their sync is on (tpm2 sync on).")
         report(syncVault(folder, listOf(place)), quiet = false)
     }
 
@@ -127,10 +130,28 @@ internal class SyncAddCommand : CliktCommand("add") {
     }
 }
 
+/** `tpm2 sync on` / `off`: whether this vault is synced (as Settings › Vault › Sync). */
+internal class SyncSwitchCommand(private val on: Boolean) : CliktCommand(if (on) "on" else "off") {
+    private val target by requireObject<Target>()
+
+    override fun help(context: Context) =
+        if (on) "Sync this vault to every place from now on (and now)." else "Stop syncing this vault (what's synced stays there)."
+
+    override fun run() {
+        val folder = target.vaultFolder()
+        target.workspace.setSync(folder.id, on)
+        if (!on) return echo("This vault isn't synced any more.")
+        val targets = target.workspace.syncTargets(folder)
+        if (targets.isEmpty()) return echo("Sync is on for this vault. Set up where with: tpm2 sync add gdrive (or: tpm2 sync add folder PATH)")
+        echo("Sync is on for this vault.")
+        report(syncVault(folder, targets), quiet = false)
+    }
+}
+
 internal class SyncListCommand : CliktCommand("list") {
     private val target by requireObject<Target>()
 
-    override fun help(context: Context) = "Show where vaults are synced to (every vault to every place)."
+    override fun help(context: Context) = "Show where vaults are synced to (every vault whose sync is on, to every place)."
 
     override fun run() {
         val places = target.workspace.config.sync
@@ -207,6 +228,7 @@ internal class SyncCloneCommand : CliktCommand("clone") {
         }
         for (v in wanted) {
             val (folder, result) = tpm2.sync.cloneVault(target.folder, place.id, provider, v.id)
+            workspace.setSync(v.id, true) // got from a place: kept in sync with it
             echo("${if (v.id in local) "Synced" else "Copied"} vault ${v.label.ifEmpty { v.id.take(8) }} into ${folder.path}: $result")
         }
         if (wanted.isNotEmpty()) workspace.config.syncTarget(place.id)?.let { workspace.saveSyncTarget(it.copy(vaults = (it.vaults + wanted.map { v -> v.id }).distinct())) }

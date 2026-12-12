@@ -176,7 +176,6 @@ private class TuiApp(
             else -> Key(KeyType.F3, "Copy password") { copy() }
         },
         Key(KeyType.F4, "Edit") { edit() },
-        Key(KeyType.F5, "Import") { import() },
         Key(KeyType.F7, "New") { add() },
         Key(KeyType.F8, "Delete") { delete() }.danger(),
         Key(KeyType.F9, "Settings") { editSettings() },
@@ -288,6 +287,8 @@ private class TuiApp(
             settings, vault?.label, vault?.devices.orEmpty(), setup, paths, tab, canChangeVault = true,
             trezors = { device.connectedTrezors() },
             protectNew = vault?.protectNew ?: true,
+            syncOn = vaultFolder?.let { workspace.syncOn(it) } ?: false,
+            canImport = vault != null,
         ).showDialog(gui) ?: return
         if (attempt { workspace.saveSettings(result.settings) } == null) return
         if (result.settings != settings) appLog.info { "settings saved: privacy mode ${if (result.settings.privacyMode) "on" else "off"}, generator ${result.settings.generator}" }
@@ -299,6 +300,13 @@ private class TuiApp(
         }
         if (vault != null && result.protectNew != null && result.protectNew != vault.protectNew) {
             attempt { vault.setProtectNew(result.protectNew) } ?: return
+        }
+        val target = vaultFolder
+        if (vault != null && target != null && result.syncOn != null && result.syncOn != workspace.syncOn(target)) {
+            attempt { workspace.setSync(vault.id, result.syncOn) } ?: return
+            appLog.info { "vault ${vault.id.take(8)}: sync ${if (result.syncOn) "on" else "off"}" }
+            stopSync()
+            startSync(target, vault) // nothing, if off
         }
         result.sync?.let { targets ->
             if (attempt { workspace.saveSyncTargets(targets) } == null) return
@@ -317,6 +325,7 @@ private class TuiApp(
             if (result.open == null) fetchVaults(targets.filter { it.id in result.addedTargets })
         }
         message("Settings saved")
+        if (result.importNext) return import()
         result.open?.let { openChosen(it) }
         if (result.changeVault) chooseVault()
     }
@@ -412,6 +421,7 @@ private class TuiApp(
                 )
             }
             appLog.info { "vault ${v.id.take(8)} checked out from ${place.id} into $destination" }
+            workspace.setSync(v.id, true) // got from a place: kept in sync with it
             destination
         } catch (e: tpm2.sync.SyncCancelledException) {
             // Half a vault would look like one: away with it (unless it was there before).
@@ -1150,12 +1160,12 @@ private class TuiApp(
      * change, and every minute to pick up changes made elsewhere.
      */
     private fun startSync(target: VaultFolder, opened: Vault) {
-        if (workspace.syncTargets(opened.id).isEmpty()) return
+        if (workspace.syncTargets(target).isEmpty()) return
         syncText = "⇅ …"
         updateTitle()
         lateinit var service: SyncService
         service = SyncService(
-            target, { workspace.syncTargets(opened.id) },
+            target, { workspace.syncTargets(target) },
             onStart = { gui.guiThread.invokeLater { if (service === sync) frame.footer = SYNCING } },
         ) { results ->
             gui.guiThread.invokeLater { synced(service, results) }

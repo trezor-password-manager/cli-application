@@ -43,7 +43,7 @@ the clear *inside* the vault layer (in the
 records encrypted with the vault key), so once the vault is open they're shown and copied without
 asking the Trezor, and the note is searchable (the forms call it *Second note* then, as it isn't
 secret). Malware that has opened the vault can read them. *Protect* (under the title in every form) (`--protect` / `--no-protect` on the command line) chooses, per
-entry; new entries start as the vault's setting says (Settings › General › *Protect new entries*,
+entry; new entries start as the vault's setting says (Settings › Vault › *Protect new entries*,
 on by default; kept in the vault, the same on every computer, and followed by imports). Protecting
 an entry later needs no confirmation (sealing needs only the public key); unprotecting a protected
 one needs its secrets, so it reveals it first (one confirmation). Either way, the versions made
@@ -284,7 +284,7 @@ with the vault opened last there. Nothing in it is secret:
 Earlier versions kept the settings in `settings.json` in the data folder. They're taken over the
 first time, and the old file can be deleted.
 
-Settings → *General* shows which settings belong to the vault (its name, kept in the vault and the
+Settings → *Vault* shows which settings belong to the vault (its name, kept in the vault and the
 same on every computer) and which to this computer (the rest, in `config.json`), and where the
 vaults, the settings and the log are.
 
@@ -353,8 +353,13 @@ written.
   opening the vault too.
 - Since records are never changed and merging never conflicts (see *Merging* above), two computers
   can change the vault at the same time, even offline, and sync later.
-- A place keeps one folder per vault, named by its ID, laid out as on disk. Every vault is synced to
-  every place (they're all your own); each is synced in turn and a failing one doesn't stop the others.
+- **Which vaults:** sync is turned on per vault, on each computer: Settings › Vault › *Sync* (or
+  `tpm2 sync on` / `off`). A new vault isn't synced until then; one got from a place (check out,
+  `sync clone`) is, and so is the vault `tpm2 sync add` runs in. A vault synced before this choice
+  existed stays synced.
+- A place keeps one folder per vault, named by its ID, laid out as on disk. A vault whose sync is on
+  goes to every place (they're all your own); each is synced in turn and a failing one doesn't stop
+  the others.
 - Which files were deleted on purpose (squashed records, removed files) and which are just new is
   told by the list of files both sides had after the last sync, kept in `.sync/<place>.json`. A
   deletion is followed only after the snapshot that replaces the records is copied. If a place is
@@ -423,7 +428,8 @@ Places are kept in `config.json`:
 ]
 ```
 
-(A `vaults` list there, from older versions, is ignored: every vault syncs to every place.)
+(A `vaults` list there, from older versions, is ignored.) `syncVaults` holds the choice per vault
+(`{ "<vault id>": true }`).
 
 Other services (Dropbox's and Proton Drive's APIs, WebDAV, S3, IPFS) only need to list, copy and
 delete files (`RemoteStore` in `vault/src/jvmMain/kotlin/tpm2/sync/`).
@@ -449,7 +455,7 @@ unprotected entry). If there's no vault
 yet, F7 in the dialog creates one.
 
 ```
-F1 Help F2 Reveal F3 Copy password F4 Edit F5 Import F7 New F8 Delete F9 Settings          F10 Quit
+F1 Help F2 Reveal F3 Copy password F4 Edit F7 New F8 Delete F9 Settings                    F10 Quit
 ┌Trezor Password Manager · Personal · Trezor “Black belt” · ⇅ 14:02───────────┐
 │Search:                                                               4 of 4 │
 ├ F6 type: all | passwords | cards | seeds | files ────────────────────────────┤
@@ -489,10 +495,9 @@ while, like F3's copy (30 s; Settings › This computer).
 | Enter, F2 | reveal the item and its history (confirm on the Trezor, unless it's unprotected): a password with its 2FA key and live code, a card, a seed; the secret note. There F4 edits it without another confirmation, F5 copies the 2FA code (or a card's CVC), PgUp/PgDn page through versions, F8 deletes it, F9 shows an unprotected entry's older, protected versions too (confirm). A file: export it (decrypt it to a chosen place; confirm) |
 | F3, Ctrl+C | copy the password or card number to the clipboard (confirm on the Trezor, unless unprotected); seeds aren't copied |
 | F4 / F7, Ins / F8, Del | edit / new item (asks which type: password, card, seed or file) / delete |
-| F5 | import from Bitwarden (see [Importing](#importing)) |
 | F6 | show one type of item: all, passwords, cards, seeds, files, then all again (or click one on the line under the search) |
 | `/` or just start typing | search (same syntax as `list`, below); Esc clears it |
-| F9 | settings, in tabs (Alt+1…4, ←/→ on the tabs, or a click): General (the vault), This computer (privacy mode, the list's time, the clipboard, the log), Generator, Sync (where vaults are synced) |
+| F9 | settings, in tabs (Alt+1…4, ←/→ on the tabs, or a click): Vault (the vault, whether it's synced; F5 imports into it), This computer (privacy mode, the list's time, the clipboard, the log), Generator, Sync (where vaults are synced) |
 | Alt+V | the vault dialog: another vault, folder or Trezor (also Settings › F6) |
 | F1 | help |
 | F10, Ctrl+Q | quit |
@@ -583,9 +588,10 @@ a second factor elsewhere too if you want the password and the code not to depen
 device.
 
 **Settings** (F9; F1 there explains each tab):
-- *General*: the open vault's name, *Protect new entries* (see *Unprotected entries* above), its
-  folder, and the Trezors known to open it, each *armed* (connected and unlocked), *locked* or
-  *missing*; F6 changes the vault.
+- *Vault*: the open vault's name, *Protect new entries* (see *Unprotected entries* above), *Sync*
+  (whether this computer syncs it; see *Sync*), its folder, and the Trezors known to open it, each
+  *armed* (connected and unlocked), *locked* or *missing*; F5 imports into it (see *Importing*), F6
+  changes the vault.
 - *This computer*:
   - *Privacy mode* (on by default): passwords are masked, typed twice in the entry form while
     hidden (once after a reveal shows them) and shown only after pressing Show. Turn it off to type
@@ -637,7 +643,8 @@ tpm2 [--dir FOLDER] [--vault ID] [<command>]
 
   sync                   sync the vault now (no Trezor needed)
   sync add gdrive [--client-id ID --client-secret S] | add folder PATH  [--id NAME]
-                         sync vaults there from now on (every vault, every place)
+                         sync there from now on; turns sync on for this vault
+  sync on | off          whether this vault is synced (Settings › Vault › Sync)
   sync list              where vaults are synced
   sync remove PLACE      stop syncing there, and sign out
   sync vaults PLACE      the vaults a place holds, by name
@@ -647,8 +654,8 @@ tpm2 [--dir FOLDER] [--vault ID] [<command>]
 ### Importing
 
 Importing needs one confirmation on the Trezor in total (to open the vault), not one per entry:
-secrets are sealed without confirmation, only revealing asks. In the full-screen interface press
-**F5** and pick the export in the file selector: it shows what will happen (new / changed / unchanged entries) before doing it, and offers to
+secrets are sealed without confirmation, only revealing asks. In the full-screen interface open
+Settings (F9) › Vault and press **F5**, then pick the export in the file selector: it shows what will happen (new / changed / unchanged entries) before doing it, and offers to
 delete the export afterwards. The vault is written once at the end, so an interrupted import changes
 nothing.
 

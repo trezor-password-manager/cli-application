@@ -88,7 +88,7 @@ internal class BrowseDialog(
         val here = localCopy(v.id)
         val text = "Delete “$name” from $placeTitle, for good?" +
             (if (here == null) "\n\nIt isn't on this computer: unless another computer has it, it's gone." else "\n\nThe copy in ${shortPath(here, 50)} stays.") +
-            "\nA computer that has it puts it back there when it opens it (every vault syncs\nto every place)."
+            "\nA computer that has it, with its sync on, puts it back there when it opens it."
         if (!confirmDelete(textGUI as WindowBasedTextGUI, "Remove from $placeTitle", text, action = "Remove")) return
         if (!remove(v)) return
         vaults.remove(v)
