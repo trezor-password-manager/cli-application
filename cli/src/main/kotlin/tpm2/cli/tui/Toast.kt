@@ -21,6 +21,9 @@ internal object Toast {
     private var window: BasicWindow? = null
     private var shown = 0
 
+    /** Lines under the one messages go on: the F-key bar's, when it's shown (they go on the frame's bottom line). */
+    @Volatile var linesBelow = 0
+
     /** How long a message stays bright, then each fading step. */
     var holdMillis = 3000L
     private const val STEP_MILLIS = 400L
@@ -52,7 +55,7 @@ internal object Toast {
         paint(0)
         val toast = BasicWindow().apply {
             setHints(listOf(Window.Hint.NO_DECORATIONS, Window.Hint.FIXED_POSITION, Window.Hint.NO_FOCUS))
-            position = TerminalPosition(2, size.rows - 1)
+            position = TerminalPosition(2, size.rows - 1 - linesBelow)
             component = label
         }
         window = toast

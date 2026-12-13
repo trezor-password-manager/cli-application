@@ -4,6 +4,11 @@ import tpm2.sync.RemoteVault
 import tpm2.sync.cloneVault
 import tpm2.sync.remoteVaults
 import tpm2.cli.appLog
+import tpm2.app.CommandId
+import tpm2.app.CommandState
+import tpm2.app.Commands
+import tpm2.app.MenuId
+import com.googlecode.lanterna.input.MouseAction
 import kotlin.io.path.deleteIfExists
 import tpm2.vault.SyncTarget
 import tpm2.sync.SyncTargets
@@ -166,23 +171,13 @@ private class TuiApp(
     private val detailsHolder = Panel(LinearLayout(Direction.VERTICAL).setSpacing(0))
     private val frame: FramePanel
 
-    /** The main keys; F2 and F3 say what they do with the selected item's kind. */
-    private fun keys(kind: ItemKind?) = listOfNotNull(
-        Key(KeyType.F1, "Help") { showHelp(gui) },
-        Key(KeyType.F2, if (kind == ItemKind.FILE) "Export" else "Reveal") { open() },
-        when (kind) {
-            ItemKind.CARD -> Key(KeyType.F3, "Copy number") { copy() }
-            ItemKind.SEED, ItemKind.FILE -> null
-            else -> Key(KeyType.F3, "Copy password") { copy() }
-        },
-        Key(KeyType.F4, "Edit") { edit() },
-        Key(KeyType.F7, "New") { add() },
-        Key(KeyType.F8, "Delete") { delete() }.danger(),
-        Key(KeyType.F9, "Settings") { editSettings() },
-        Key(KeyType.F10, "Quit") { quit() },
-    )
-    private val keyBar = KeyBar(keys(null), hidden = { dialogOpen() }) // a dialog shows its own keys
-    private var keysFor: ItemKind? = null
+    /** The F-key bar, at the bottom (View › Show the F-key bar): built from the command table. */
+    private val keyBar = KeyBar(emptyList(), hidden = { dialogOpen() }) // a dialog shows its own keys
+    /** The menus, on the top line. */
+    private val menuBar: MenuBar = MenuBar { clicked ->
+        // The open menu's title clicked again: that click closed it already. Another title: its menu.
+        if (clicked != menuBar.open) openMenu(clicked)
+    }
 
     init {
         search.setTextChangeListener { _, _ -> refresh() }
@@ -230,8 +225,9 @@ private class TuiApp(
             .section(detailsHolder)
         showTypes()
         window.component = Panel(LinearLayout(Direction.VERTICAL).setSpacing(0)).apply {
-            addComponent(keyBar, FILL) // at the top, like a menu bar
+            addComponent(menuBar, FILL)
             addComponent(frame, FILL_GROW)
+            addComponent(keyBar, FILL) // at the bottom, as in Midnight Commander
         }
         window.setHints(listOf(Window.Hint.FULL_SCREEN, Window.Hint.NO_DECORATIONS))
         window.addWindowListener(object : WindowListenerAdapter() {
@@ -592,19 +588,17 @@ private class TuiApp(
 
     private fun handleKey(key: KeyStroke): Boolean {
         val tableFocused = table.isFocused
+        val commandKey = commandKey(key)
+        val command = commandKey?.let { Commands.forKey(it, commandState(), inList = tableFocused) }
+        val refusal = if (command == null) commandKey?.let { Commands.refusal(it, commandState(), inList = tableFocused) } else null
         when {
-            keyBar.handle(key) -> {}
-            frame.click(key) -> {}
-            // F6 is on the list's line, not in the bar.
-            key.keyType == KeyType.F6 -> nextType()
-            key.isAltDown && key.character?.lowercaseChar() in setOf('v', 'f') -> chooseVault()
-            tableFocused && key.keyType == KeyType.Insert -> add()
-            tableFocused && key.keyType == KeyType.Delete -> delete()
-            key.isCtrlDown && key.character?.lowercaseChar() == 'q' -> quit()
-            // Ctrl+C: in the table, copies the password or card number (like F3); in a field, its selection.
-            key.isCtrlDown && key.character?.lowercaseChar() == 'c' -> {
-                if (tableFocused) copy() else return false
-            }
+            key is MouseAction && (menuBar.handle(key) || keyBar.handle(key) || frame.click(key)) -> {}
+            // Alt+letter: a menu.
+            key.isAltDown && key.keyType == KeyType.Character && MenuId.entries.any { it.mnemonic == key.character.lowercaseChar() } ->
+                openMenu(MenuId.entries.first { it.mnemonic == key.character.lowercaseChar() })
+            // A command's key (F-keys, Ctrl+C in the list, Del, Ins…): see the command table.
+            command != null -> run(command)
+            refusal != null -> message(refusal)
             key.keyType == KeyType.Escape -> {
                 if (search.text.isNotEmpty()) search.text = ""
                 table.takeFocus()
@@ -620,6 +614,101 @@ private class TuiApp(
             else -> return false
         }
         return true
+    }
+
+    /** What the commands depend on, now. */
+    private fun commandState() = CommandState(
+        vaultOpen = vault != null,
+        selected = selected()?.kind,
+        typeFilter = typeFilter,
+        syncOn = vaultFolder?.let { workspace.syncOn(it) } ?: false,
+        showDetails = settings.showDetails,
+        showTime = settings.showTime,
+        showKeyBar = settings.showKeyBar,
+        privacy = settings.privacyMode,
+    )
+
+    /** The F-key bar for the selected item: the enabled commands with an F-key. */
+    private fun updateKeyBar() {
+        keyBar.keys = Commands.keyBar(commandState()).map { k ->
+            Key(KeyType.entries[KeyType.F1.ordinal + k.key.n - 1], k.label) { run(k.command) }.apply { if (k.danger) danger() }
+        }
+    }
+
+    /** [key] as the command table names keys; `null`: none of its kind. */
+    private fun commandKey(key: KeyStroke): tpm2.app.Key? = when {
+        key.keyType.ordinal in KeyType.F1.ordinal..KeyType.F19.ordinal -> tpm2.app.Key.F(key.keyType.ordinal - KeyType.F1.ordinal + 1)
+        key.isCtrlDown && !key.isAltDown && key.keyType == KeyType.Character -> tpm2.app.Key.Ctrl(key.character.lowercaseChar())
+        key.keyType == KeyType.Enter && !key.isCtrlDown && !key.isAltDown -> tpm2.app.Key.Enter
+        key.keyType == KeyType.Insert -> tpm2.app.Key.Insert
+        key.keyType == KeyType.Delete -> tpm2.app.Key.Delete
+        else -> null
+    }
+
+    /** Opens [start]'s menu; Left/Right go to the neighbouring ones. */
+    private fun openMenu(start: MenuId) {
+        if (dialogOpen()) return
+        var menu = start
+        try {
+            while (true) {
+                menuBar.open = menu
+                val result = MenuPopup(Commands.menu(menu, commandState()), menuBar.columnOf(menu)).choose(gui) ?: return
+                when (result) {
+                    is MenuPopup.Result.Run -> {
+                        menuBar.open = null
+                        return run(result.command)
+                    }
+                    is MenuPopup.Result.Move -> menu = MenuId.entries[(menu.ordinal + result.step + MenuId.entries.size) % MenuId.entries.size]
+                    is MenuPopup.Result.Open -> menu = result.menu
+                }
+            }
+        } finally {
+            menuBar.open = null
+        }
+    }
+
+    /** Runs a command from the table: by its key, the menus or the F-key bar. */
+    private fun run(id: CommandId) {
+        when (id) {
+            CommandId.OPEN_VAULT -> chooseVault()
+            CommandId.IMPORT -> import()
+            CommandId.SYNC_NOW -> sync?.let { it.request(); message("Syncing…") }
+            CommandId.LOCK -> lock()
+            CommandId.VAULT_SETTINGS -> editSettings(SettingsDialog.VAULT)
+            CommandId.QUIT -> quit()
+            CommandId.REVEAL -> open()
+            CommandId.COPY_PASSWORD -> copy()
+            CommandId.EDIT -> edit()
+            CommandId.DELETE -> delete()
+            CommandId.NEW -> add()
+            CommandId.NEW_PASSWORD -> add(ItemKind.LOGIN)
+            CommandId.NEW_CARD -> add(ItemKind.CARD)
+            CommandId.NEW_SEED -> add(ItemKind.SEED)
+            CommandId.NEW_FILE -> add(ItemKind.FILE)
+            CommandId.SHOW_ALL -> showType(null)
+            CommandId.SHOW_PASSWORDS -> showType(ItemKind.LOGIN)
+            CommandId.SHOW_CARDS -> showType(ItemKind.CARD)
+            CommandId.SHOW_SEEDS -> showType(ItemKind.SEED)
+            CommandId.SHOW_FILES -> showType(ItemKind.FILE)
+            CommandId.NEXT_TYPE -> nextType()
+            CommandId.SHOW_DETAILS -> changeSettings { it.copy(showDetails = !it.showDetails) }
+            CommandId.SHOW_TIME -> changeSettings { it.copy(showTime = !it.showTime) }
+            CommandId.SHOW_KEY_BAR -> changeSettings { it.copy(showKeyBar = !it.showKeyBar) }
+            CommandId.PRIVACY -> changeSettings { it.copy(privacyMode = !it.privacyMode) }
+            CommandId.SETTINGS -> editSettings(SettingsDialog.COMPUTER)
+            CommandId.GENERATOR_SETTINGS -> editSettings(SettingsDialog.GENERATOR)
+            CommandId.SYNC_PLACES -> editSettings(SettingsDialog.SYNC)
+            CommandId.HELP -> showHelp(gui)
+            CommandId.ABOUT -> showAbout(gui)
+        }
+    }
+
+    /** A setting switched from the View menu: saved on this computer and applied. */
+    private fun changeSettings(change: (Settings) -> Settings) {
+        val changed = change(settings)
+        attempt { workspace.saveSettings(changed) } ?: return
+        settings = changed
+        applySettings()
     }
 
     /** F6: the next kind of item to show: all, passwords, cards, seeds, files, all again. */
@@ -730,10 +819,7 @@ private class TuiApp(
         val kind = e?.kind
         // The section's line names what's selected: Password, Card, Seed, File.
         if (settings.showDetails) frame.setTitle(2, kind?.title ?: "Item")
-        if (kind != keysFor || keyBar.keys.isEmpty()) {
-            keysFor = kind
-            keyBar.keys = keys(kind)
-        }
+        updateKeyBar()
         val left = when (kind) {
             ItemKind.CARD -> listOf("Title", "Holder", "Card", "Note")
             ItemKind.SEED -> listOf("Title", "Wallet", "Seed", "Note")
@@ -744,7 +830,7 @@ private class TuiApp(
         left.forEachIndexed { i, name -> leftNames[i].text = name }
         right.forEachIndexed { i, name -> rightNames[i].text = name }
         detailTitle.text = e?.title ?: when {
-            vault == null -> "No vault open: Alt+V opens one."
+            vault == null -> "No vault open: Vault › Open or change vault (Alt+V, O) opens one."
             shown.isEmpty() && search.text.isEmpty() && typeFilter == null -> "The vault is empty. Press F7 to add an item."
             shown.isEmpty() && search.text.isEmpty() -> "No ${typeFilter!!.plural.lowercase()} yet. Press F7 to add one, F6 to see the others."
             else -> "Nothing selected."
@@ -775,6 +861,12 @@ private class TuiApp(
     /** The settings that take effect outside the dialogs: the list's dates, the clipboard, the log. */
     private fun applySettings() {
         clipboard.clearAfterSeconds = settings.clipboardSeconds.toLong()
+        // The F-key bar at the bottom, or (View › Show the F-key bar) the list in its room too.
+        val main = window.component as Panel
+        val barShown = keyBar.parent == main
+        if (settings.showKeyBar && !barShown) main.addComponent(keyBar, FILL)
+        if (!settings.showKeyBar && barShown) main.removeComponent(keyBar)
+        Toast.linesBelow = if (settings.showKeyBar) 1 else 0
         // The details under the list, or (Settings › This computer) the list in their room too.
         val shown = detailsHolder.parent == frame
         if (settings.showDetails && !shown) frame.section(detailsHolder)
@@ -859,11 +951,12 @@ private class TuiApp(
     /** F7 / Ins: a new item of the kind the list shows, or (showing all) of the kind chosen. */
     private fun add() {
         if (vault == null) return
-        val kind = typeFilter ?: ChooseDialog(
-            "New", "What to add:", listOf("Type", "Holds"), ItemKind.entries,
-            cells = { listOf(it.title, NEW_HINTS.getValue(it)) },
-            colors = listOf(Colors.hint, null), compact = true,
-        ).showDialog(gui) ?: return
+        typeFilter?.let { add(it) } ?: openMenu(MenuId.NEW)
+    }
+
+    /** New › Password, Card, Seed or File. */
+    private fun add(kind: ItemKind) {
+        if (vault == null) return
         when (kind) {
             ItemKind.LOGIN -> addLogin()
             ItemKind.FILE -> addFile()
@@ -1023,7 +1116,7 @@ private class TuiApp(
         refresh()
     }
 
-    /** F7 › File: encrypts a file into the vault folder. The original stays where it is. */
+    /** New › File: encrypts a file into the vault folder. The original stays where it is. */
     private fun addFile() {
         val vault = vault ?: return
         val source = FileChooserDialog("Encrypt a file", lastDir).showDialog(gui) ?: return
@@ -1232,13 +1325,6 @@ private class TuiApp(
         val ITEM_COLUMNS = arrayOf("Modified", "Type", "Title", "Ver", "P", "Username", "URL, details", "Note")
         const val TITLE_COLUMN = 2
         const val TYPE_WIDTH = 4
-        /** What each kind holds, when F7 asks which to add. */
-        val NEW_HINTS = mapOf(
-            ItemKind.LOGIN to "a password, username, URL, 2FA key",
-            ItemKind.CARD to "a payment card: number, expiry, CVC, PIN",
-            ItemKind.SEED to "a Trezor's recovery seed (BIP39 or Shamir)",
-            ItemKind.FILE to "an encrypted file (documents, scans, keys…)",
-        )
         const val DATE_WIDTH = 10 // yyyy-MM-dd
         const val DATE_TIME_WIDTH = 16 // yyyy-MM-dd HH:mm
         const val SYNCING = " ⇅ Syncing… "

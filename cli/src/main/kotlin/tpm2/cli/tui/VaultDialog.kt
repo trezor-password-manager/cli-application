@@ -25,7 +25,7 @@ internal sealed interface VaultChoice {
 }
 
 /**
- * Chooses the vault to open: shown at the start and on request (Settings, Alt+V). The connected
+ * Chooses the vault to open: shown at the start and on request (Settings, Vault › Open or change vault). The connected
  * Trezors on top (green unlocked, gray locked), then the folder, then its vaults; those a
  * connected Trezor is known to open come first, their names in green.
  */

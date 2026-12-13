@@ -86,19 +86,24 @@ internal class TuiGui(screen: Screen, background: com.googlecode.lanterna.TextCo
         val prior = activeWindow
         val stack = windows.toList() // bottom to top
         // Nothing below the topmost modal dialog takes a click; what's above it (its dropdown list) does.
-        val floor = stack.indexOfLast { Window.Hint.MODAL in it.hints }.coerceAtLeast(0)
+        // A menu (MENU_POPUP) isn't such a floor: a click beside it closes it and goes where it lands.
+        val floor = stack.indexOfLast { Window.Hint.MODAL in it.hints && Window.Hint.MENU_POPUP !in it.hints }.coerceAtLeast(0)
         val target = stack.withIndex().lastOrNull { (i, w) ->
             i >= floor && Window.Hint.NO_FOCUS !in w.hints && w.bounds.contains(keyStroke.position)
         }?.value
         if (target != null && target != prior) activeWindow = target
-        // A dropdown's list closes on a click elsewhere.
-        if (prior != null && Window.Hint.MENU_POPUP in prior.hints && target != prior) prior.close()
+        // A dropdown's list (or a menu) closes on a click elsewhere.
+        if (prior != null && Window.Hint.MENU_POPUP in prior.hints && target != prior) {
+            prior.close()
+            target?.let { activeWindow = it }
+        }
     }
 
     override fun handleInput(keyStroke: KeyStroke): Boolean {
         val active = activeWindow
-        // Swallow the click (and its release) outside a modal dialog, rather than give it to the dialog.
-        if (keyStroke is MouseAction && active != null && Window.Hint.MODAL in active.hints &&
+        // Swallow the click (and its release) outside a modal dialog, rather than give it to the dialog;
+        // not beside a menu: that click closes it and goes on (see above).
+        if (keyStroke is MouseAction && active != null && Window.Hint.MODAL in active.hints && Window.Hint.MENU_POPUP !in active.hints &&
             !active.bounds.contains(keyStroke.position) &&
             keyStroke.actionType in setOf(MouseActionType.CLICK_DOWN, MouseActionType.CLICK_RELEASE)
         ) return true

@@ -21,6 +21,8 @@ data class Settings(
     val debugLog: Boolean = false,
     /** The selected item's details show under the list; off: the list takes their room. */
     val showDetails: Boolean = true,
+    /** The F-key bar shows at the bottom; off: the keys still work, the menus name them. */
+    val showKeyBar: Boolean = true,
 ) {
     fun encode(): String = json.encodeToString(serializer(), this)
 

@@ -43,6 +43,16 @@ list with reveal and copy, then the entry form, then settings and sync. The TUI 
 the tests stay green after each step; most of `TuiTest` becomes plain tests of the core. Then the
 GUI is written against a core that has stopped moving.
 
+## Progress
+
+- **Commands** (done): the `:app` module (no UI) holds the command table, `tpm2.app.Commands`:
+  each command's ID, menu and group, label, shortcuts, F-key bar label, when it's enabled or ticked,
+  and why it's refused. The TUI builds its menu bar (Vault, New, Item, View, Tools; Help on the right,
+  as in KeePassXC), the F-key bar and its shortcuts from it, and runs commands with an exhaustive
+  `when (id)`; the GUI does the same with Compose's `MenuBar`.
+- Next: the selected item's context menu (the Item menu's first groups) from the same table; dialog
+  buttons; then the dialogs as models.
+
 ## Both open at once (runtime)
 
 - The vault format already allows it: records are written once and merge without conflicts.

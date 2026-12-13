@@ -1,0 +1,67 @@
+package tpm2.app
+
+import tpm2.vault.ItemKind
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class CommandsTest {
+    private val open = CommandState(vaultOpen = true, selected = ItemKind.LOGIN)
+
+    @Test
+    fun everyCommandIsDefinedOnceAndNoKeyRunsTwo() {
+        assertEquals(CommandId.entries.toSet(), Commands.all.map { it.id }.toSet())
+        assertEquals(Commands.all.size, Commands.all.map { it.id }.toSet().size)
+        val keys = Commands.all.flatMap { c -> c.shortcuts.map { it.key } }
+        assertEquals(keys.size, keys.toSet().size, "a key runs one command: $keys")
+    }
+
+    @Test
+    fun menusAreGroupedAndFollowTheState() {
+        val item = Commands.menu(MenuId.ITEM, open)
+        assertEquals(
+            listOf("Reveal", "Copy password", null, "Edit…", "Delete…"),
+            item.map { (it as? MenuLine.Item)?.label },
+        )
+        val copy = item.filterIsInstance<MenuLine.Item>().single { it.command.id == CommandId.COPY_PASSWORD }
+        assertEquals("F3  Ctrl+C", copy.shortcut)
+        // A seed isn't copied; a file is exported.
+        assertFalse(Commands.menu(MenuId.ITEM, open.copy(selected = ItemKind.SEED)).filterIsInstance<MenuLine.Item>().single { it.command.id == CommandId.COPY_PASSWORD }.enabled)
+        assertEquals("Export…", Commands.menu(MenuId.ITEM, open.copy(selected = ItemKind.FILE)).filterIsInstance<MenuLine.Item>().first().label)
+        // View: the type shown is ticked, the settings show whether they're on.
+        val view = Commands.menu(MenuId.VIEW, open.copy(typeFilter = ItemKind.CARD, showKeyBar = false)).filterIsInstance<MenuLine.Item>()
+        assertEquals(listOf("Cards"), view.filter { it.checked == true && it.command.id.name.startsWith("SHOW_") && it.command.group == 0 }.map { it.label })
+        assertEquals(false, view.single { it.command.id == CommandId.SHOW_KEY_BAR }.checked)
+        assertNull(Commands.menu(MenuId.VAULT, open).filterIsInstance<MenuLine.Item>().first().checked, "not a setting")
+    }
+
+    @Test
+    fun newIsAMenuOfItsOwnAndTheSettingsAreWindowsInTools() {
+        assertEquals(listOf("Password…", "Card…", "Seed…", "File…"), Commands.menu(MenuId.NEW, open).map { (it as MenuLine.Item).label })
+        assertEquals(listOf("This computer…", "Password generator…", "Sync places…"), Commands.menu(MenuId.TOOLS, open).map { (it as MenuLine.Item).label })
+        assertEquals(listOf(MenuId.VAULT, MenuId.NEW, MenuId.ITEM, MenuId.VIEW, MenuId.TOOLS, MenuId.HELP), MenuId.entries)
+        assertEquals(CommandId.NEW, Commands.forKey(Key.F(7), open, inList = false))
+    }
+
+    @Test
+    fun theKeyBarHasTheEnabledCommandsByFKey() {
+        assertEquals(
+            listOf("F1 Help", "F2 Reveal", "F3 Copy password", "F4 Edit", "F7 New", "F8 Delete", "F9 Settings", "F10 Quit"),
+            Commands.keyBar(open).map { "${it.key.text} ${it.label}" },
+        )
+        assertTrue(Commands.keyBar(open).single { it.command == CommandId.DELETE }.danger)
+        assertEquals(listOf("F1 Help", "F9 Settings", "F10 Quit"), Commands.keyBar(CommandState()).map { "${it.key.text} ${it.label}" }, "no vault open")
+    }
+
+    @Test
+    fun keysFindTheirCommandWhereTheyApply() {
+        assertEquals(CommandId.EDIT, Commands.forKey(Key.F(4), open, inList = false))
+        assertEquals(CommandId.COPY_PASSWORD, Commands.forKey(Key.Ctrl('c'), open, inList = true))
+        assertNull(Commands.forKey(Key.Ctrl('c'), open, inList = false), "in a field Ctrl+C copies its text")
+        assertNull(Commands.forKey(Key.Delete, open, inList = false))
+        assertNull(Commands.forKey(Key.F(4), CommandState(vaultOpen = true), inList = true), "nothing selected")
+        assertEquals(CommandId.QUIT, Commands.forKey(Key.Ctrl('q'), CommandState(), inList = false))
+    }
+}

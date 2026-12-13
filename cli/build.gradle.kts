@@ -10,6 +10,7 @@ kotlin {
 dependencies {
     implementation(project(":trezor"))
     implementation(project(":vault"))
+    implementation(project(":app"))
     implementation(libs.clikt)
     implementation(libs.lanterna)
     implementation(libs.kotlin.logging)

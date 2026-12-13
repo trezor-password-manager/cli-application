@@ -107,8 +107,9 @@ class TuiTest {
         assertTrue("Folder:" !in main, main)
         val title = main.lines().first { "Trezor Password Manager" in it }
         assertTrue("Personal" in title && "Black belt" in title, title)
-        // The key bar: compact keys in the menu colors, F10 at the right edge after a gap.
-        val bar = main.lines().first()
+        // The menus on top; the key bar at the bottom: compact keys in the menu colors, F10 at the right edge after a gap.
+        assertTrue(main.lines().first().trimStart().startsWith("Vault  New  Item  View  Tools") && main.lines().first().trimEnd().endsWith("Help"), main)
+        val bar = main.lines().last()
         assertTrue(bar.trimEnd().endsWith("F10 Quit"), bar)
         assertTrue("  F9 Setup" !in bar || bar.indexOf("F10") - bar.indexOf("F9 Settings") > 12, "a gap before F10: $bar")
         assertEquals(Colors.menuBackground, cellAt(terminal, main, "F1").backgroundColor)
@@ -129,7 +130,7 @@ class TuiTest {
         }
         terminal.addInput(KeyStroke(KeyType.ReverseTab))
         // Settings: the check box looks like a field.
-        terminal.addInput(KeyStroke(KeyType.F9))
+        terminal.addInput(KeyStroke('v', false, true)); terminal.addInput(KeyStroke('v', false, false)) // Vault › Vault settings
         waitFor(terminal) { "F6 Change vault" in it }
         terminal.addInput(KeyStroke('2', false, true)) // This computer
         val settings = waitFor(terminal) { "Privacy mode" in it }
@@ -144,7 +145,7 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { "rivacy" !in it }
 
-        terminal.addInput(KeyStroke('v', false, true)) // Alt+V: the dialog again, to change
+        terminal.addInput(KeyStroke('v', false, true)); terminal.addInput(KeyStroke('o', false, false)) // Vault › Open or change vault
         val again = waitFor(terminal) { "Open a vault" in it }
         assertTrue("F10 Cancel" in again, "a vault is open: cancelling keeps it\n$again")
         terminal.addInput(KeyStroke(KeyType.Escape))
@@ -265,7 +266,7 @@ class TuiTest {
             terminal.addInput(MouseAction(MouseActionType.CLICK_DOWN, 1, at))
             terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 0, at))
         }
-        terminal.addInput(KeyStroke(KeyType.F9))
+        terminal.addInput(KeyStroke('v', false, true)); terminal.addInput(KeyStroke('v', false, false)) // Vault › Vault settings
         click(waitFor(terminal) { "F6 Change vault" in it }, "F6 Change vault")
         click(waitFor(terminal) { "Open a vault" in it && "▼" in it }, "▼")
         click(waitFor(terminal) { "Open another folder" in it }, "/other", last = true)
@@ -384,7 +385,7 @@ class TuiTest {
         assertTrue(ui.isAlive, "the app is still running")
 
         // A double click in the vault dialog opens the vault.
-        terminal.addInput(KeyStroke('v', false, true))
+        terminal.addInput(KeyStroke('v', false, true)); terminal.addInput(KeyStroke('o', false, false)) // Vault › Open or change vault
         val dialog = waitFor(terminal) { "Open a vault" in it }
         assertTrue("Mouse" in dialog, dialog)
         terminal.addInput(KeyStroke(KeyType.Escape))
@@ -429,7 +430,7 @@ class TuiTest {
         assertTrue("F5 Copy code" in coded, coded)
         terminal.addInput(KeyStroke(KeyType.F5))
         val toast = waitFor(terminal) { "2FA code copied" in it }
-        assertTrue("2FA code copied" in toast.lines().last(), toast)
+        assertTrue("2FA code copied" in toast.lines().dropLast(1).last(), "on the frame's bottom line, above the key bar\n$toast")
         val code = Regex("""(\d{3}) (\d{3}) · \d+ s""").find(coded)!!.groupValues.let { it[1] + it[2] }
         assertTrue(code == Totp.parse(key)!!.code() || code == Totp.parse(key)!!.code(System.currentTimeMillis() - 30_000), coded)
         terminal.addInput(KeyStroke(KeyType.F2))
@@ -474,7 +475,7 @@ class TuiTest {
         assertTrue(protectedRow.containsMatchIn(waitFor(terminal) { protectedRow.containsMatchIn(it) }))
 
         // The vault's setting: new entries unprotected.
-        terminal.addInput(KeyStroke(KeyType.F9))
+        terminal.addInput(KeyStroke('v', false, true)); terminal.addInput(KeyStroke('v', false, false)) // Vault › Vault settings
         val settings = waitFor(terminal) { "Protect new entries" in it }
         assertTrue(settings.lines().any { "Protect new entries" in it && "[x]" in it }, settings)
         // Tab to the box (it has the focus colors then), Space unchecks it.
@@ -499,7 +500,7 @@ class TuiTest {
 
         // F7: Protect on the password's line, as the vault says; F1 explains (the 2FA key too).
         terminal.addInput(KeyStroke(KeyType.F7))
-        waitFor(terminal) { "What to add" in it }
+        waitFor(terminal) { "Seed…" in it && "File…" in it } // the New menu
         terminal.addInput(KeyStroke(KeyType.Enter)) // a password, the first
         val form = waitFor(terminal) { "New entry" in it }
         assertTrue(form.lines().any { "Protect" in it && "[ ]" in it }, form)
@@ -589,7 +590,7 @@ class TuiTest {
         openFromDialog(terminal)
         waitFor(terminal) { "GitHub" in it }
 
-        terminal.addInput(KeyStroke('v', false, true)) // Alt+V: the vault dialog
+        terminal.addInput(KeyStroke('v', false, true)); terminal.addInput(KeyStroke('o', false, false)) // Vault › Open or change vault
         waitFor(terminal) { "Get from sync" in it }
         terminal.addInput(KeyStroke(KeyType.F5))
         val list = waitFor(terminal) { "Vaults in Folder cloud" in it }
@@ -614,7 +615,7 @@ class TuiTest {
         assertEquals(listOf("folder"), AppConfigFile(dir.resolve("config.json")).load().syncTargets(family).map { it.id })
 
         // Browsing again: checked out already, so it opens instead; and it can be removed from there.
-        terminal.addInput(KeyStroke('v', false, true))
+        terminal.addInput(KeyStroke('v', false, true)); terminal.addInput(KeyStroke('o', false, false)) // Vault › Open or change vault
         waitFor(terminal) { "Get from sync" in it }
         terminal.addInput(KeyStroke(KeyType.F5))
         val again = waitFor(terminal) { "Vaults in Folder cloud" in it && "The open vault" in it }
@@ -660,7 +661,7 @@ class TuiTest {
         val (terminal, ui) = start(rows = 40)
         waitFor(terminal) { "GitHub" in it && "Black belt" in it }
         terminal.addInput(KeyStroke(KeyType.F7))
-        waitFor(terminal) { "What to add" in it }
+        waitFor(terminal) { "Seed…" in it && "File…" in it } // the New menu
         terminal.addInput(KeyStroke(KeyType.ArrowDown))
         terminal.addInput(KeyStroke(KeyType.Enter))
         val form = waitFor(terminal) { "New card" in it }
@@ -693,7 +694,7 @@ class TuiTest {
 
         // F6: one type at a time, on the line under the search (not in the key bar); the one shown highlighted.
         val types = waitFor(terminal) { it.lines().any { l -> "F6 type: all | passwords | cards | seeds | files" in l } }
-        assertTrue("F6 Type" !in types.lines().first(), types)
+        assertTrue("F6 Type" !in types.lines().last(), types)
         val typesRow = types.lines().indexOfFirst { "F6 type:" in it }
         assertTrue(types.lines()[typesRow].startsWith("├ F6 type:"), "where Items was\n$types")
         fun highlighted(screen: String, name: String): Boolean {
@@ -726,7 +727,7 @@ class TuiTest {
         val (terminal, ui) = start(rows = 44)
         waitFor(terminal) { "GitHub" in it && "Black belt" in it }
         terminal.addInput(KeyStroke(KeyType.F7))
-        waitFor(terminal) { "What to add" in it }
+        waitFor(terminal) { "Seed…" in it && "File…" in it } // the New menu
         repeat(2) { terminal.addInput(KeyStroke(KeyType.ArrowDown)) }
         terminal.addInput(KeyStroke(KeyType.Enter))
         val form = waitFor(terminal) { "New seed" in it }
@@ -757,7 +758,7 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.F2))
         val saved = waitFor(terminal) { "New seed" !in it && "BIP39 · 12 words" in it }
         assertTrue(saved.lines().any { "Seed" in it && "Black belt" in it && "BIP39 · 12 words" in it }, saved)
-        assertTrue("F3 Copy" !in saved.lines().first(), "nothing to copy: ${saved.lines().first()}")
+        assertTrue("F3 Copy" !in saved.lines().last(), "nothing to copy: ${saved.lines().last()}")
         terminal.addInput(KeyStroke('c', true, false))
         assertTrue("aren't copied" in waitFor(terminal) { "aren't copied" in it })
 
@@ -772,7 +773,7 @@ class TuiTest {
 
         // One that doesn't check out is saved all the same, marked not valid.
         terminal.addInput(KeyStroke(KeyType.F7))
-        waitFor(terminal) { "What to add" in it }
+        waitFor(terminal) { "Seed…" in it && "File…" in it } // the New menu
         repeat(2) { terminal.addInput(KeyStroke(KeyType.ArrowDown)) }
         terminal.addInput(KeyStroke(KeyType.Enter))
         waitFor(terminal) { "New seed" in it }
@@ -1098,7 +1099,7 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.F2))
         val hidden = waitFor(terminal) { "Show details" !in it && it.lines().none { l -> l.startsWith("├Password") } }
         assertTrue(hidden.lines().none { it.startsWith("├Password") || it.startsWith("├Item") }, hidden)
-        assertTrue("Username  me" !in hidden && hidden.lines().last().startsWith("└"), hidden)
+        assertTrue("Username  me" !in hidden && hidden.lines().dropLast(1).last().startsWith("└"), hidden)
         assertTrue(hidden.lines().count { it.startsWith("│") } > listRows, "the list is taller\n$hidden")
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
@@ -1106,11 +1107,80 @@ class TuiTest {
     }
 
     @Test
+    fun theMenusRunCommandsAndTheKeyBarCanBeHidden() {
+        val (terminal, ui) = start(rows = 30)
+        val main = waitFor(terminal) { "GitHub" in it && "Black belt" in it }
+        val top = main.lines().first()
+        assertTrue(top.trimEnd().endsWith("Help") && top.indexOf("Help") > 80, "Help on the right: $top")
+
+        // Alt+I: the selected item's menu, its shortcuts on the right; disabled ones aren't run.
+        terminal.addInput(KeyStroke('i', false, true))
+        val item = waitFor(terminal) { "Copy password" in it && "Ctrl+C" in it }
+        assertTrue(item.lines().any { "Reveal" in it && "F2  Enter" in it }, item)
+        assertTrue(item.lines().any { "Delete…" in it && "F8  Del" in it }, item)
+        assertTrue("Settings" !in item.lines().drop(1).take(10).joinToString(), "only item commands: $item")
+        // Right: the next menu (View), its ticks; Left back.
+        terminal.addInput(KeyStroke(KeyType.ArrowRight))
+        val view = waitFor(terminal) { "Show the F-key bar" in it }
+        assertTrue(view.lines().any { "✓" in it && "All items" in it } && view.lines().any { "✓" in it && "Show the F-key bar" in it }, view)
+        // End, Up: the line between groups is skipped; Enter runs the one chosen.
+        terminal.addInput(KeyStroke(KeyType.End))
+        terminal.addInput(KeyStroke(KeyType.ArrowUp)) // Privacy is last; up (past the line) to Show the F-key bar
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val hidden = waitFor(terminal) { "Show the F-key bar" !in it && it.lines().last().startsWith("└") }
+        assertTrue(hidden.lines().last().startsWith("└"), "no key bar: the frame reaches the bottom\n$hidden")
+        // The keys still work: F1 is help.
+        terminal.addInput(KeyStroke(KeyType.F1))
+        waitFor(terminal) { "Alt+V N I W T H" in it }
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Alt+V N I W T H" !in it }
+
+        // A click on View, then on Show the F-key bar: back.
+        fun click(screen: String, text: String) {
+            val lines = screen.lines()
+            val row = lines.indexOfFirst { text in it }
+            assertTrue(row >= 0, "no “$text” on:\n$screen")
+            val at = TerminalPosition(lines[row].indexOf(text) + 1, row)
+            terminal.addInput(MouseAction(MouseActionType.CLICK_DOWN, 1, at))
+            terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 0, at))
+        }
+        click(hidden, "View")
+        click(waitFor(terminal) { "Show the F-key bar" in it }, "Show the F-key bar")
+        val shown = waitFor(terminal) { "F10 Quit" in it }
+        assertTrue("F10 Quit" in shown.lines().last(), shown)
+
+        // The mouse closes a menu too: its title again, another title (that one opens), or anywhere else.
+        click(shown, "Vault")
+        val vaultMenu = waitFor(terminal) { "Open or change vault" in it }
+        click(vaultMenu, "Vault")
+        val afterTitle = waitFor(terminal) { "Open or change vault" !in it && "F10 Quit" in it }
+        assertTrue("Open or change vault" !in afterTitle, "closed by its title\n$afterTitle")
+        click(waitFor(terminal) { "F10 Quit" in it }, "Vault")
+        click(waitFor(terminal) { "Open or change vault" in it }, "Item")
+        val itemMenu = waitFor(terminal) { "Copy password" in it && "Open or change vault" !in it }
+        assertTrue("Copy password" in itemMenu, "another title: its menu instead\n$itemMenu")
+        click(itemMenu, "1 of 1")
+        val elsewhere = waitFor(terminal) { "Ctrl+C" !in it && "F10 Quit" in it }
+        assertTrue("Ctrl+C" !in elsewhere, "closed by a click elsewhere (Ctrl+C is the menu's)\n$elsewhere")
+
+        // Alt+H, A: About.
+        terminal.addInput(KeyStroke('h', false, true))
+        waitFor(terminal) { "Keys and search" in it }
+        terminal.addInput(KeyStroke('a', false, false))
+        waitFor(terminal) { "Free software" in it }
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Free software" !in it }
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+        assertTrue(AppConfigFile(dir.resolve("config.json")).load().settings.showKeyBar, "saved on")
+    }
+
+    @Test
     fun f8DeletesFromTheEditForm() {
         val (terminal, ui) = start()
         waitFor(terminal) { "GitHub" in it && "Black belt" in it }
         terminal.addInput(KeyStroke(KeyType.F7))
-        waitFor(terminal) { "What to add" in it }
+        waitFor(terminal) { "Seed…" in it && "File…" in it } // the New menu
         terminal.addInput(KeyStroke(KeyType.Enter))
         val new = waitFor(terminal) { "New entry" in it }
         assertTrue("New entry" in new && "F8 Delete" !in new, "nothing to delete yet\n$new")
@@ -1178,11 +1248,12 @@ class TuiTest {
         terminal.addInput(KeyStroke('c', true, false)) // in the table
         val after = waitFor(terminal) { "copied" in it.lowercase() || "clipboard" in it.lowercase() }
         assertTrue(ui.isAlive, after)
-        // Said over the bottom border, then gone.
-        val bottom = after.lines().last()
+        // Said over the frame's bottom border (above the key bar), then gone.
+        val bottom = after.lines().dropLast(1).last()
         assertTrue(bottom.startsWith("└─") && ("copied" in bottom.lowercase() || "clipboard" in bottom.lowercase()), bottom)
+        assertTrue("F10 Quit" in after.lines().last(), "the key bar stays readable: ${after.lines().last()}")
         val faded = waitFor(terminal) { "copied" !in it.lowercase() && "clipboard" !in it.lowercase() }
-        assertTrue(faded.lines().last().trim('└', '─', '┘').isEmpty(), faded.lines().last())
+        assertTrue(faded.lines().dropLast(1).last().trim('└', '─', '┘').isEmpty(), faded.lines().dropLast(1).last())
         terminal.addInput(KeyStroke('/', false, false)) // to the search field
         terminal.addInput(KeyStroke('c', true, false))
         Thread.sleep(300)

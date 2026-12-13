@@ -43,7 +43,7 @@ the clear *inside* the vault layer (in the
 records encrypted with the vault key), so once the vault is open they're shown and copied without
 asking the Trezor, and the note is searchable (the forms call it *Second note* then, as it isn't
 secret). Malware that has opened the vault can read them. *Protect* (under the title in every form) (`--protect` / `--no-protect` on the command line) chooses, per
-entry; new entries start as the vault's setting says (Settings › Vault › *Protect new entries*,
+entry; new entries start as the vault's setting says (Vault › Vault settings › *Protect new entries*,
 on by default; kept in the vault, the same on every computer, and followed by imports). Protecting
 an entry later needs no confirmation (sealing needs only the public key); unprotecting a protected
 one needs its secrets, so it reveals it first (one confirmation). Either way, the versions made
@@ -284,7 +284,7 @@ with the vault opened last there. Nothing in it is secret:
 Earlier versions kept the settings in `settings.json` in the data folder. They're taken over the
 first time, and the old file can be deleted.
 
-Settings → *Vault* shows which settings belong to the vault (its name, kept in the vault and the
+Vault › *Vault settings* shows which settings belong to the vault (its name, kept in the vault and the
 same on every computer) and which to this computer (the rest, in `config.json`), and where the
 vaults, the settings and the log are.
 
@@ -305,7 +305,7 @@ notes, keys, PINs, passphrases, sign-in tokens):
 - reveals and copies of a password, files decrypted, imports, settings saved, errors shown.
 
 Entries and files are named by the start of their ID. Titles, file names and paths, encrypted in the
-vault, are only written at the debug level: Settings › This computer › *Debug detail in the log*, or
+vault, are only written at the debug level: Tools › This computer › *Debug detail in the log*, or
 `TPM2_LOG=debug tpm2` (also `trace`, `warn`, `error`; it overrides the setting).
 
 ```
@@ -353,7 +353,7 @@ written.
   opening the vault too.
 - Since records are never changed and merging never conflicts (see *Merging* above), two computers
   can change the vault at the same time, even offline, and sync later.
-- **Which vaults:** sync is turned on per vault, on each computer: Settings › Vault › *Sync* (or
+- **Which vaults:** sync is turned on per vault, on each computer: Vault › Vault settings › *Sync* (or
   `tpm2 sync on` / `off`). A new vault isn't synced until then; one got from a place (check out,
   `sync clone`) is, and so is the vault `tpm2 sync add` runs in. A vault synced before this choice
   existed stays synced.
@@ -365,8 +365,7 @@ written.
   deletion is followed only after the snapshot that replaces the records is copied. If a place is
   emptied, everything is copied there again.
 
-**Setting it up** in the full-screen interface: F9 Settings → *Sync* tab (or Alt+3) lists the
-places. F5 adds a Google Drive account, F6 a folder; F7 signs in again (Google), F8 removes a
+**Setting it up** in the full-screen interface: Tools › *Sync places* lists the places. F5 adds a Google Drive account, F6 a folder; F7 signs in again (Google), F8 removes a
 place. F2 saves. Several places, of either kind, are fine.
 
 **Browsing a place** (a **second computer**, or a vault not here yet): F3 *Browse* (or Enter), shown
@@ -380,7 +379,7 @@ name, with their size there, the Trezors that open them and where they are on th
 - F8 deletes a vault's copy in the place, for good, after asking (not the open vault's: its sync
   would put it back right away). A computer that has the vault puts it back there when it opens it.
 
-The vault dialog's F5 *Get from sync* (at the start, or Alt+V) opens the same window, and adding a
+The vault dialog's F5 *Get from sync* (at the start, or Vault › *Open or change vault*) opens the same window, and adding a
 place that holds vaults this computer doesn't have offers it.
 
 Or with commands:
@@ -455,7 +454,7 @@ unprotected entry). If there's no vault
 yet, F7 in the dialog creates one.
 
 ```
-F1 Help F2 Reveal F3 Copy password F4 Edit F7 New F8 Delete F9 Settings                    F10 Quit
+ Vault  New  Item  View  Tools                                                  Help
 ┌Trezor Password Manager · Personal · Trezor “Black belt” · ⇅ 14:02───────────┐
 │Search:                                                               4 of 4 │
 ├ F6 type: all | passwords | cards | seeds | files ────────────────────────────┤
@@ -469,7 +468,17 @@ F1 Help F2 Reveal F3 Copy password F4 Edit F7 New F8 Delete F9 Settings         
 │Username  pavel                               Versions   2 (F2 shows them)    │
 │URL       https://github.com/login            Protected  yes                  │
 └──────────────────────────────────────────────────────────────── ⇅ Syncing… ──┘
+F1 Help F2 Reveal F3 Copy password F4 Edit F7 New F8 Delete F9 Settings    F10 Quit
 ```
+
+**Menus**, as in KeePassXC: *Vault* (open or change, import, sync now, lock, the vault's settings,
+quit), *New* (a password, card, seed or file; F7 opens it, or adds the type the list shows), *Item*
+(what acts on the selected item: reveal, copy, edit, delete), *View* (which type the list shows,
+details, the time, the F-key bar, privacy mode), *Tools* (this computer's settings, the password
+generator, sync places: a window each) and, on the right, *Help* (keys and search, about). Alt and
+the underlined letter opens one (Alt+V, N, I, W, T, H), or a click (a click elsewhere closes it); in it, ↑/↓ and Enter, a letter runs the command starting with it, ←/→ go to the
+next menu, Esc closes. Each command shows its keys; the F-key bar at the bottom shows the main ones
+(View › *Show the F-key bar* hides it: the keys still work).
 
 The top line names the vault, its Trezor and the last sync (`⇅ 14:02`); while a sync runs, the bottom
 line says so.
@@ -480,7 +489,7 @@ input, light blue (cyan) is the focus: the focused field and the selected row of
 username, a green vault name). The function keys are on white. Red warns: a dialog showing revealed
 secrets has a red frame, and deleting asks in red (F8 or y deletes; Enter doesn't).
 
-The **mouse** works too: click a key in the bar at the top, a row to select it (double-click to
+The **mouse** works too: click a menu or a key in the bar at the bottom, a row to select it (double-click to
 reveal), fields and buttons in dialogs; the wheel
 scrolls lists. While tpm2 has the mouse, most terminals select text with **Shift** held down.
 
@@ -488,17 +497,17 @@ In text fields, **Shift+arrows** (and Shift+Home/End) select, **Ctrl+A** selects
 **Ctrl+C** copies, **Ctrl+X** cuts and **Ctrl+V** pastes; typing replaces the selection. With
 the mouse, drag to select and double-click to select a word. A hidden
 password can't be copied; a shown password or secret note is cleared from the clipboard after a
-while, like F3's copy (30 s; Settings › This computer).
+while, like F3's copy (30 s; Tools › This computer).
 
 | Key | Action |
 |---|---|
 | Enter, F2 | reveal the item and its history (confirm on the Trezor, unless it's unprotected): a password with its 2FA key and live code, a card, a seed; the secret note. There F4 edits it without another confirmation, F5 copies the 2FA code (or a card's CVC), PgUp/PgDn page through versions, F8 deletes it, F9 shows an unprotected entry's older, protected versions too (confirm). A file: export it (decrypt it to a chosen place; confirm) |
 | F3, Ctrl+C | copy the password or card number to the clipboard (confirm on the Trezor, unless unprotected); seeds aren't copied |
-| F4 / F7, Ins / F8, Del | edit / new item (asks which type: password, card, seed or file) / delete |
+| F4 / F7, Ins / F8, Del | edit / new item (the New menu: password, card, seed or file) / delete |
 | F6 | show one type of item: all, passwords, cards, seeds, files, then all again (or click one on the line under the search) |
 | `/` or just start typing | search (same syntax as `list`, below); Esc clears it |
-| F9 | settings, in tabs (Alt+1…4, ←/→ on the tabs, or a click): Vault (the vault, whether it's synced; F5 imports into it), This computer (privacy mode, the list's time, the clipboard, the log), Generator, Sync (where vaults are synced) |
-| Alt+V | the vault dialog: another vault, folder or Trezor (also Settings › F6) |
+| F9 | Tools › *This computer* (privacy mode, the list's time and details, the clipboard, the log); Tools also has the *Password generator* and *Sync places*, Vault the *Vault settings* (the vault, whether it's synced; F5 imports into it) |
+| Alt+V, I, W, T, H | the menus: Vault, Item, View, Tools, Help; Vault › *Open or change vault* is the vault dialog (another vault, folder or Trezor) |
 | F1 | help |
 | F10, Ctrl+Q | quit |
 
@@ -507,8 +516,8 @@ Seed, File), *Username* who (a card's holder, a seed's wallet) and *URL, details
 brand, last digits and expiry, a seed's kind and length, a file's size); *P* ticks the protected
 ones. F6 (or `type:card` in the search) shows one type; F7 then adds that type right away.
 
-**Folders and vaults.** The vault dialog opens at the start (and with Alt+V or Settings › *Change
-vault…*). On top, the connected Trezors, numbered: green when unlocked (PIN entered), gray when
+**Folders and vaults.** The vault dialog opens at the start (and with Vault › *Open or change
+vault* or Vault settings › *Change vault…*). On top, the connected Trezors, numbered: green when unlocked (PIN entered), gray when
 locked (F3 looks again after plugging one in); then the *Folder* (a recent one, or *Open another
 folder…*); then the folder's vaults, the one used last highlighted, their names in green when a
 connected Trezor is known to open them.
@@ -556,7 +565,7 @@ seed in a vault Trezor B opens, and the other way round. Lose one, and the other
 vault, which holds the seed to restore the first. The seed form and the revealed seed say so, with
 a link to get another Trezor.
 
-**Files** (encrypted into the vault folder): F7 › *File* encrypts one (no confirmation); Enter or
+**Files** (encrypted into the vault folder): New › *File* encrypts one (no confirmation); Enter or
 F2 exports it, decrypting it to a chosen place (confirm on the Trezor); F4 changes its title or its
 note (renaming confirms once: the Trezor shows the name); F8 deletes it.
 
@@ -566,7 +575,7 @@ shows hidden files, and you can also type a name or path (`~` is your home folde
 
 Every dialog has its own key bar in the same style (the main one is hidden while a dialog is open):
 F2 saves or confirms, F10 or Esc cancels or closes. Feedback such as "Password copied" appears on the
-bottom line of the screen and fades after a few seconds (it's in the log too); errors still open a dialog to be
+frame's bottom line and fades after a few seconds (it's in the log too); errors still open a dialog to be
 dismissed. In the entry form F1 explains the fields, F3 generates a password, F8 deletes the entry
 (when editing, after asking), and
 when editing, F4 reveals the current password, secret note and 2FA key (one confirmation on the
@@ -587,12 +596,12 @@ password, so seeing a code asks the Trezor if the entry is protected. Bitwarden 
 a second factor elsewhere too if you want the password and the code not to depend on the same
 device.
 
-**Settings** (F9; F1 there explains each tab):
-- *Vault*: the open vault's name, *Protect new entries* (see *Unprotected entries* above), *Sync*
+**Settings**, a window each (F1 in each explains it):
+- Vault › *Vault settings*: the open vault's name, *Protect new entries* (see *Unprotected entries* above), *Sync*
   (whether this computer syncs it; see *Sync*), its folder, and the Trezors known to open it, each
   *armed* (connected and unlocked), *locked* or *missing*; F5 imports into it (see *Importing*), F6
   changes the vault.
-- *This computer*:
+- Tools › *This computer* (F9):
   - *Privacy mode* (on by default): passwords are masked, typed twice in the entry form while
     hidden (once after a reveal shows them) and shown only after pressing Show. Turn it off to type
     a password once in plain sight and see it as soon as it's revealed.
@@ -602,10 +611,10 @@ device.
   - *Clear copied passwords after* 30 s (5–600); a note on the bottom line says when it's done.
   - *Debug detail in the log*: more detail, to find a problem (never secrets).
   - where the settings file and the log are.
-- *Generator*: length and which characters to use (lowercase, uppercase, digits, symbols, avoiding
+- Tools › *Password generator*: length and which characters to use (lowercase, uppercase, digits, symbols, avoiding
   look-alikes such as `l`, `1`, `O`, `0`). F3 (Generate) in the entry form fills in a new password
   following these rules.
-- *Sync*: where vaults are synced (see Sync above).
+- Tools › *Sync places*: where vaults are synced (see Sync above).
 
 Copied passwords are removed from the clipboard after 30 seconds (or as set) and when you quit (if the clipboard
 still holds them). Clipboard managers may keep their own copy. The clipboard needs a graphical
@@ -644,7 +653,7 @@ tpm2 [--dir FOLDER] [--vault ID] [<command>]
   sync                   sync the vault now (no Trezor needed)
   sync add gdrive [--client-id ID --client-secret S] | add folder PATH  [--id NAME]
                          sync there from now on; turns sync on for this vault
-  sync on | off          whether this vault is synced (Settings › Vault › Sync)
+  sync on | off          whether this vault is synced (Vault › Vault settings › Sync)
   sync list              where vaults are synced
   sync remove PLACE      stop syncing there, and sign out
   sync vaults PLACE      the vaults a place holds, by name
@@ -655,7 +664,7 @@ tpm2 [--dir FOLDER] [--vault ID] [<command>]
 
 Importing needs one confirmation on the Trezor in total (to open the vault), not one per entry:
 secrets are sealed without confirmation, only revealing asks. In the full-screen interface open
-Settings (F9) › Vault and press **F5**, then pick the export in the file selector: it shows what will happen (new / changed / unchanged entries) before doing it, and offers to
+Vault › *Vault settings* and press **F5** (or Vault › *Import from Bitwarden*), then pick the export in the file selector: it shows what will happen (new / changed / unchanged entries) before doing it, and offers to
 delete the export afterwards. The vault is written once at the end, so an interrupted import changes
 nothing.
 

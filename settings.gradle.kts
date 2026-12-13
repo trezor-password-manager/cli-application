@@ -17,4 +17,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "tpm2"
 
-include(":trezor", ":vault", ":cli")
+include(":trezor", ":vault", ":app", ":cli")
