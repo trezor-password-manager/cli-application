@@ -82,7 +82,7 @@ internal data class ItemForm(
 /** How an item reads in the list and the details, by its kind. */
 internal object ItemText {
     /** Files shown as entries keep their size here. */
-    const val SIZE = "size"
+    const val SIZE = tpm2.app.FILE_SIZE_FIELD
 
     /** The list's Type column (4 wide). */
     fun type(kind: ItemKind) = when (kind) {

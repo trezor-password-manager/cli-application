@@ -164,12 +164,7 @@ internal class FileChooserDialog(
 }
 
 /** "1.4 MB" style sizes. */
-internal fun formatSize(bytes: Long): String = when {
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "%.1f kB".format(bytes / 1024.0)
-    bytes < 1024L * 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024))
-    else -> "%.1f GB".format(bytes / (1024.0 * 1024 * 1024))
-}
+internal fun formatSize(bytes: Long): String = tpm2.app.formatSize(bytes)
 
 /** [path] with the home folder as "~", cut from the left to at most [max] characters. */
 internal fun shortPath(path: Path, max: Int): String {

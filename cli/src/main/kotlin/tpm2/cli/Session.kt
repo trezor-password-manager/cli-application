@@ -137,5 +137,4 @@ private fun <T> withVaultTrezor(info: VaultInfo?, block: (TrezorClient) -> T): T
 }
 
 /** The default order of entries: most recently modified first, then by title. */
-val NEWEST_FIRST: Comparator<tpm2.vault.Entry> =
-    compareByDescending<tpm2.vault.Entry> { it.modified }.thenBy { it.title.lowercase() }
+val NEWEST_FIRST: Comparator<tpm2.vault.Entry> = tpm2.app.NEWEST_FIRST

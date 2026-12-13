@@ -10,6 +10,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":vault"))
+            api(libs.coroutines.core)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))

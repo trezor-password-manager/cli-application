@@ -30,7 +30,7 @@ import com.googlecode.lanterna.screen.TerminalScreen
 import com.googlecode.lanterna.terminal.DefaultTerminalFactory
 import com.googlecode.lanterna.terminal.MouseCaptureMode
 import com.googlecode.lanterna.terminal.ansi.UnixLikeTerminal
-import tpm2.cli.NEWEST_FIRST
+import tpm2.app.AppSession
 import tpm2.cli.SyncService
 import tpm2.sync.SignInRequiredException
 import tpm2.sync.TargetResult
@@ -137,12 +137,14 @@ private class TuiApp(
     private val worker = Worker(gui)
     private val device = newDevice(worker)
     private val clipboard = Clipboard().also { EditField.clipboard = it }
-    private var vault: Vault? = null
+    /** The app without its UI: the open vault and the list as shown; this draws it. */
+    private val session = AppSession()
+    private val vault: Vault? get() = session.vault
     /** The open vault's folder, with its encrypted files. */
     private var vaultFolder: VaultFolder? = null
     private var settings = Settings()
     /** F6: which kind of item the list shows; `null`: all. */
-    private var typeFilter: ItemKind? = null
+    private val typeFilter: ItemKind? get() = session.list.value.typeFilter
     /** Where the file selector opens; it remembers the last folder used. */
     private var lastDir: Path = downloadsOrHome()
 
@@ -155,8 +157,8 @@ private class TuiApp(
     private val search = EditField(TerminalSize(30, 1))
     private val count = Label("")
     /** The list's rows: entries, and files as entries of kind [ItemKind.FILE]. */
-    private var shown: List<Entry> = emptyList()
-    private val table = ClickableTable("") { showDetails() }
+    private val shown: List<Entry> get() = session.list.value.items
+    private val table = ClickableTable("") { moved() }
 
     private val detailTitle = Label("").setForegroundColor(Colors.title).addStyle(SGR.BOLD)
     private val detailUsername = Label("").setForegroundColor(Colors.username)
@@ -182,7 +184,7 @@ private class TuiApp(
     }
 
     init {
-        search.setTextChangeListener { _, _ -> refresh() }
+        search.setTextChangeListener { _, _ -> session.search(search.text); drawList() }
         table.setSelectAction { open() }
         // The selected row keeps the column colors (as its background).
         table.tableCellRenderer = ColoredCellRenderer({ _, column -> columnColors()[column] }, { it == TITLE_COLUMN })
@@ -565,7 +567,7 @@ private class TuiApp(
     /** Makes [opened] the open vault, locking the previous one. */
     private fun install(target: VaultFolder, opened: Vault, trezor: DeviceHint?) {
         lock()
-        vault = opened
+        session.open(opened)
         vaultFolder = target
         attempt { workspace.opened(folder, opened.id) }
         trezorText = trezor?.let { Vault.describe(it) } ?: ""
@@ -581,7 +583,7 @@ private class TuiApp(
         stopSync()
         vault?.let { appLog.info { "vault ${it.id.take(8)} locked (its keys wiped from memory)" } }
         vault?.close()
-        vault = null
+        session.close()
         vaultFolder = null
         trezorText = ""
         updateTitle()
@@ -739,15 +741,17 @@ private class TuiApp(
 
     /** F6: the next kind of item to show: all, passwords, cards, seeds, files, all again. */
     private fun nextType() {
-        val order = listOf(null) + ItemKind.entries
-        showType(order[(order.indexOf(typeFilter) + 1) % order.size])
+        session.nextType()
+        showTypes()
+        drawList()
+        table.takeFocus()
     }
 
     /** Shows items of [kind] only (`null`: all). */
     private fun showType(kind: ItemKind?) {
-        typeFilter = kind
+        session.showType(kind)
         showTypes()
-        refresh()
+        drawList()
         table.takeFocus()
     }
 
@@ -783,40 +787,29 @@ private class TuiApp(
 
     private fun columnColors() = listOf(Colors.date, Colors.hint, Colors.title, Colors.date, Colors.available, Colors.username, Colors.url, Colors.note)
 
-    private fun selected(): Entry? = shown.getOrNull(table.selectedRow)
+    private fun selected(): Entry? = session.list.value.selected
+
+    /** The list's selection moved (keys, the mouse): the session follows, then the details. */
+    private fun moved() {
+        session.select(shown.getOrNull(table.selectedRow)?.id)
+        showDetails()
+    }
 
     private fun selectedFile(): FileEntry? =
         selected()?.takeIf { it.kind == ItemKind.FILE }?.let { e -> vault?.files?.find { it.id == e.id } }
 
-    /** A file as a row of the list. */
-    private fun fileItem(f: FileEntry) = Entry(
-        f.id, f.name, "", "", f.publicNote, f.added, f.added, versions = 0, kind = ItemKind.FILE,
-        fields = mapOf(ItemText.SIZE to formatSize(f.size)),
-    )
-
+    /** The vault changed (or the screen did): the list again from the session, then drawn. */
     private fun refresh() {
-        val vault = vault
-        val width = gui.screen.terminalSize.columns
-        val widths = itemWidths(width)
-        if (vault == null) {
-            shown = emptyList()
-            table.tableModel = TableModel(*ITEM_COLUMNS.mapIndexed { i, name -> fit(name, widths[i]) }.toTypedArray())
-            count.text = ""
-            showDetails()
-            return
-        }
-        val query = try {
-            EntryQuery.parse(search.text)
-        } catch (e: IllegalArgumentException) {
-            null.also {
-                count.text = " ${e.message}"
-                count.foregroundColor = TextColor.ANSI.RED
-            }
-        }
-        val previous = shown.getOrNull(table.selectedRow)?.id
-        val all = (vault.entries + vault.files.map(::fileItem)).filter { typeFilter == null || it.kind == typeFilter }
-        shown = if (query == null) emptyList() else all.filter(query::matches).sortedWith(NEWEST_FIRST)
-        if (query != null) countText(shown.size, all.size)
+        session.refresh()
+        drawList()
+    }
+
+    /** Draws the session's list: the rows, the count, the selection, the details. */
+    private fun drawList() {
+        val list = session.list.value
+        val widths = itemWidths(gui.screen.terminalSize.columns)
+        count.text = list.countText.takeIf { it.isNotEmpty() }?.let { " $it" } ?: ""
+        count.foregroundColor = if (list.searchError != null) TextColor.ANSI.RED else null
         val model = TableModel<String>(*ITEM_COLUMNS.mapIndexed { i, name -> fit(name, widths[i]) }.toTypedArray())
         for (e in shown) {
             model.addRow(
@@ -829,15 +822,9 @@ private class TuiApp(
                 ).mapIndexed { i, cell -> fit(cell, widths[i]) },
             )
         }
-        val previousRow = shown.indexOfFirst { it.id == previous }
         table.tableModel = model
-        if (model.rowCount > 0) table.selectedRow = previousRow.coerceAtLeast(0)
+        if (model.rowCount > 0) table.selectedRow = list.selectedIndex.coerceAtLeast(0)
         showDetails()
-    }
-
-    private fun countText(shown: Int, all: Int) {
-        count.text = " $shown of $all"
-        count.foregroundColor = null
     }
 
     private fun showDetails() {
@@ -855,12 +842,7 @@ private class TuiApp(
         val right = if (kind == ItemKind.FILE) listOf("Added", "", "", "") else listOf("Modified", "Versions", "Protected", "Last read")
         left.forEachIndexed { i, name -> leftNames[i].text = name }
         right.forEachIndexed { i, name -> rightNames[i].text = name }
-        detailTitle.text = e?.title ?: when {
-            vault == null -> "No vault open: Vault › Open or change vault (Alt+V, O) opens one."
-            shown.isEmpty() && search.text.isEmpty() && typeFilter == null -> "The vault is empty. Press F7 to add an item."
-            shown.isEmpty() && search.text.isEmpty() -> "No ${typeFilter!!.plural.lowercase()} yet. Press F7 to add one, F6 to see the others."
-            else -> "Nothing selected."
-        }
+        detailTitle.text = e?.title ?: session.list.value.emptyText
         detailUsername.text = e?.let(ItemText::who) ?: ""
         detailUrl.text = e?.let(ItemText::detail) ?: ""
         detailNote.text = e?.publicNote?.lines()?.joinToString(" ") ?: ""
@@ -1022,15 +1004,10 @@ private class TuiApp(
 
     /** Shows the item [id] selected, the search cleared (and the type, if it hides it). */
     private fun select(id: String) {
-        search.text = ""
-        refresh()
-        if (shown.none { it.id == id }) {
-            typeFilter = null
-            showTypes()
-            refresh()
-        }
-        table.selectedRow = shown.indexOfFirst { it.id == id }.coerceAtLeast(0)
-        showDetails()
+        search.text = "" // (the session follows the field)
+        session.reveal(id)
+        showTypes()
+        drawList()
     }
 
     /** F4: edits [entry] (the selected item); [already] revealed (the caller closes it): its secrets open right away. */

@@ -1,0 +1,66 @@
+package tpm2.app
+
+import tpm2.vault.Entry
+import tpm2.vault.FileEntry
+import tpm2.vault.ItemKind
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ItemListTest {
+    private fun entry(id: String, title: String, modified: Long, kind: ItemKind = ItemKind.LOGIN) =
+        Entry(id, title, "me", "", "", 0, modified, kind = kind)
+
+    private val github = entry("g", "GitHub", 30)
+    private val bank = entry("b", "Bank", 20)
+    private val visa = entry("v", "Visa", 40, ItemKind.CARD)
+    private val scan = FileEntry("f", "scan.pdf", 1536, "", 10).asItem()
+    private val all = listOf(github, bank, visa, scan)
+
+    @Test
+    fun newestFirstWithTheFirstSelected() {
+        val list = ItemList.of(true, all, "", null, null)
+        assertEquals(listOf("Visa", "GitHub", "Bank", "scan.pdf"), list.items.map { it.title })
+        assertEquals("v", list.selectedId)
+        assertEquals("4 of 4", list.countText)
+        assertEquals("1.5 kB", scan.fields[FILE_SIZE_FIELD])
+        assertEquals(ItemKind.FILE, scan.kind)
+    }
+
+    @Test
+    fun theSearchAndTheTypeNarrowItAndTheSelectionStaysWhileShown() {
+        val logins = ItemList.of(true, all, "", ItemKind.LOGIN, "b")
+        assertEquals(listOf("GitHub", "Bank"), logins.items.map { it.title })
+        assertEquals("b", logins.selectedId, "still shown: kept")
+        assertEquals("2 of 2", logins.countText)
+        val searched = ItemList.of(true, all, "github", ItemKind.LOGIN, "b")
+        assertEquals(listOf("GitHub"), searched.items.map { it.title })
+        assertEquals("g", searched.selectedId, "hidden: the first instead")
+        assertEquals("1 of 2", searched.countText)
+        val none = ItemList.of(true, all, "nothing", null, "g")
+        assertNull(none.selectedId)
+        assertEquals("Nothing selected.", none.emptyText)
+    }
+
+    @Test
+    fun aSearchThatCantBeReadSaysWhy() {
+        val list = ItemList.of(true, all, "nosuchfield:x", null, "g")
+        assertTrue(list.items.isEmpty())
+        assertEquals(list.searchError, list.countText)
+        assertTrue(!list.searchError.isNullOrEmpty())
+    }
+
+    @Test
+    fun emptyTextsSayWhatToDo() {
+        assertEquals("", ItemList.of(false, all, "", null, null).countText)
+        assertTrue("No vault open" in ItemList.of(false, all, "", null, null).emptyText)
+        assertTrue("The vault is empty" in ItemList.of(true, emptyList(), "", null, null).emptyText)
+        assertEquals("No cards yet. Press F7 to add one, F6 to see the others.", ItemList.of(true, listOf(github), "", ItemKind.CARD, null).emptyText)
+    }
+
+    @Test
+    fun sizesForPeople() {
+        assertEquals(listOf("512 B", "1.0 kB", "1.5 MB", "2.0 GB"), listOf(512L, 1024L, 1572864L, 2147483648L).map(::formatSize))
+    }
+}

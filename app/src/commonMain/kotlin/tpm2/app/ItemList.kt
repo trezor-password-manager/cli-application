@@ -1,0 +1,83 @@
+package tpm2.app
+
+import tpm2.vault.Entry
+import tpm2.vault.EntryQuery
+import tpm2.vault.FileEntry
+import tpm2.vault.ItemKind
+import kotlin.math.roundToLong
+
+/** The list as the front ends show it: what's in it, why it's empty, what's selected. */
+data class ListState(
+    val vaultOpen: Boolean = false,
+    /** The items shown: the matches of the search among the type shown, newest first. */
+    val items: List<Entry> = emptyList(),
+    /** How many items there are of the type shown (the search left aside). */
+    val total: Int = 0,
+    val search: String = "",
+    /** Why the search can't be read (e.g. an unknown field); nothing is shown then. */
+    val searchError: String? = null,
+    /** The type shown; `null`: all. */
+    val typeFilter: ItemKind? = null,
+    val selectedId: String? = null,
+) {
+    val selected: Entry? get() = items.find { it.id == selectedId }
+
+    /** Where the selected item is in [items]; -1 if nothing is selected. */
+    val selectedIndex: Int get() = items.indexOfFirst { it.id == selectedId }
+
+    /** "3 of 12", or the search's error; empty with no vault open. */
+    val countText: String get() = when {
+        !vaultOpen -> ""
+        searchError != null -> searchError
+        else -> "${items.size} of $total"
+    }
+
+    /** What to say where the details go when nothing is selected. */
+    val emptyText: String get() = when {
+        !vaultOpen -> "No vault open: Vault › Open or change vault (Alt+V, O) opens one."
+        items.isEmpty() && search.isEmpty() && typeFilter == null -> "The vault is empty. Press F7 to add an item."
+        items.isEmpty() && search.isEmpty() -> "No ${typeFilter!!.plural.lowercase()} yet. Press F7 to add one, F6 to see the others."
+        else -> "Nothing selected."
+    }
+}
+
+/** The order of the list: the most recently changed first, then by title. */
+val NEWEST_FIRST: Comparator<Entry> = compareByDescending<Entry> { it.modified }.thenBy { it.title.lowercase() }
+
+/** A file's field holding its size as shown ("1.5 MB"), when it's a row of the list. */
+const val FILE_SIZE_FIELD = "size"
+
+/** A file as a row of the list: an entry of kind [ItemKind.FILE], its size in [FILE_SIZE_FIELD]. */
+fun FileEntry.asItem(): Entry = Entry(
+    id, name, "", "", publicNote, added, added, versions = 0, kind = ItemKind.FILE,
+    fields = mapOf(FILE_SIZE_FIELD to formatSize(size)),
+)
+
+/** A size for people: "512 B", "1.5 kB", "3.2 MB", "1.0 GB". */
+fun formatSize(bytes: Long): String {
+    fun tenths(value: Double): String = (value * 10).roundToLong().let { "${it / 10}.${it % 10}" }
+    return when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> "${tenths(bytes / 1024.0)} kB"
+        bytes < 1024L * 1024 * 1024 -> "${tenths(bytes / (1024.0 * 1024))} MB"
+        else -> "${tenths(bytes / (1024.0 * 1024 * 1024))} GB"
+    }
+}
+
+/** The list's rules: which items show, in what order, and which is selected. */
+internal object ItemList {
+    /** The list for [items] (all the vault's, files as items), keeping the selection if it's still shown. */
+    fun of(vaultOpen: Boolean, items: List<Entry>, search: String, typeFilter: ItemKind?, selectedId: String?): ListState {
+        if (!vaultOpen) return ListState(search = search, typeFilter = typeFilter)
+        val ofType = items.filter { typeFilter == null || it.kind == typeFilter }
+        val query = try {
+            EntryQuery.parse(search)
+        } catch (e: IllegalArgumentException) {
+            return ListState(true, emptyList(), ofType.size, search, e.message ?: "Can't read the search", typeFilter, null)
+        }
+        val shown = ofType.filter(query::matches).sortedWith(NEWEST_FIRST)
+        // The selection stays if it's still shown; else the first item.
+        val selected = selectedId?.takeIf { id -> shown.any { it.id == id } } ?: shown.firstOrNull()?.id
+        return ListState(true, shown, ofType.size, search, null, typeFilter, selected)
+    }
+}

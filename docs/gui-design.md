@@ -1,59 +1,84 @@
-# A desktop GUI next to the TUI (design, not started)
+# One core, several front ends (design)
 
-Goal: a desktop GUI (Linux, macOS, Windows) that looks and works much like the full-screen
-terminal interface, and stays in step with it: a feature added once shows up in both.
+Goal: the full-screen terminal interface (TUI) today, a desktop GUI next, maybe Android or iOS
+later; all working alike, a feature written once. The app's logic moves out of the Lanterna classes
+into a core without any UI first, with the TUI as its first user: every step leaves the TUI working
+on the core and the tests green, so nothing is built that isn't used. Then a GUI is mostly drawing.
 
-## The obstacle today
+## Modules
 
-The app's logic lives in the Lanterna classes: `TuiApp` (`cli/.../tui/Tui.kt`) and the dialogs in
-`Dialogs.kt` are Lanterna windows, with validation, actions and the F-key bars written inside the
-widgets. A GUI written next to them would copy all of it, and the two would drift apart.
+```
+:trezor   the device protocol (Kotlin Multiplatform); the transport per platform: USB on the desktop,
+          later Android's USB or Bluetooth
+:vault    the format, crypto, merging, sync (Kotlin Multiplatform)
+:app      the app's logic without any UI (commonMain only: no Lanterna, no Compose, no java.*)
+:cli      the commands and the TUI (Lanterna): draws :app's state, sends it actions
+:gui      Compose Multiplatform: draws the same state (desktop first; Android, iOS later)
+```
 
-## Approach: one core, two thin front ends
+## Inside `:app`
 
-Pull a UI-free `app` module out from under the TUI:
+- **State**: immutable data in `StateFlow`s: the open vault, the list as shown (search, type filter,
+  selection), sync status, what's busy and how far, messages, the dialog open. Front ends draw it
+  and never keep a copy of their own.
+- **Actions**: functions the front ends call: `search(text)`, `select(id)`, `reveal(id)`,
+  `save(form)`… Long ones are `suspend` (kotlinx.coroutines): unlocking, revealing, syncing.
+- **Commands** (done): every action in the menus, the F-key bar and the shortcuts, once:
+  `tpm2.app.Commands`. A front end runs them with an exhaustive `when (id)`, so a new command doesn't
+  compile until each front end does it.
+- **Dialogs as models**: a sealed `Dialog` (Entry, Card, Seed, File, Reveal, each settings window,
+  VaultChoice, SyncBrowse, Pin, Passphrase…), each with its fields, validation, error texts and what
+  saving does. A front end draws them with an exhaustive `when (dialog)`: a new dialog doesn't
+  compile until each front end draws it. This is what keeps them alike.
+- **Ports**: what the platform does, as interfaces the front end provides: the Trezor's prompts (PIN,
+  passphrase, "confirm on the device"), the clipboard, choosing a file or folder, opening a web page,
+  timers. The desktop's implementations serve the TUI and the GUI alike.
 
-- **State**: the open vault, the list, selection, search, sync status and the current dialog, as
-  `StateFlow`s.
-- **Commands**: every action defined once (ID, label, key, `enabled(state)`, suspend `run`). Both
-  front ends build their menus, key bars and shortcuts from this table, so a new command appears in
-  both.
-- **Dialogs as models**: a sealed `DialogModel` (Entry, Reveal, Settings, VaultChoice, Pin,
-  Passphrase…), each with its fields, validation and result. The front ends only draw them, each
-  with an exhaustive `when (dialog)`: a new dialog in the core doesn't compile until both draw it.
-  This is what enforces parity.
-- **Trezor prompts**: an interface (`suspend fun pin(): String?`, `passphrase()`,
-  `awaitConfirm(label)`); `TuiDevice` and `Worker` are close to it already.
-- **Coroutines instead of the Lanterna GUI thread**: the TUI adapter collects the flows and posts to
-  Lanterna's GUI thread; Compose uses them directly.
+Rules, so nothing needs redoing later:
+- Front ends decide nothing: what's enabled, valid or said comes from the core (as with commands).
+- `:app` stays in commonMain: files and time through ports or `expect`/`actual`.
+- Nothing assumes USB: a phone, or a Trezor over Bluetooth, is a different transport.
+- No Android or desktop framework in the core: plain classes with `StateFlow`, not Android
+  ViewModels.
 
-**GUI toolkit: Compose Multiplatform for desktop.** Kotlin, fits the multiplatform setup, and the
-same core would serve an Android front end (on the roadmap). Styled after Midnight Commander (dark
-panels, an F-key bar, the same shortcuts) it feels like the TUI's sibling.
+## Order
 
-**Not chosen:**
+Each step a commit; the TUI keeps working on the core and the tests stay green.
+
+1. **The list**: kotlinx.coroutines; the core's session holds the open vault and the list as shown
+   (entries and files, newest first; search, type filter, counts, the selection) as a `StateFlow`.
+   The TUI's list draws it.
+2. **Ports**: the Trezor's prompts, the clipboard, choosing files, messages; the TUI provides them.
+3. **Flows into the core**: opening and locking, reveal, copy, delete, saving, attaching, importing
+   and exporting, sync.
+4. **Dialog models**, one a step: the entry form first (the biggest), then card, seed, file, reveal,
+   the settings windows, choosing a vault, browsing a sync place.
+5. Most of `TuiTest` becomes fast tests of the core; a few screen tests stay.
+
+Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dialogs.
+
+## Progress
+
+- **Commands** (done): `tpm2.app.Commands` holds each command's ID, menu and group, label,
+  shortcuts, F-key bar label, when it's enabled or ticked, and why it's refused. The TUI builds its
+  menu bar (Vault, New, Item, View, Tools; Help on the right, as in KeePassXC), the F-key bar and its
+  shortcuts from it; the GUI will with Compose's `MenuBar`.
+- **Step 1, the list** (done): `tpm2.app.AppSession` holds the open vault and `list:
+  StateFlow<ListState>`: the items shown (entries and files, newest first), the search and why it
+  can't be read, the type shown, the counts, the selection, and what to say when nothing is
+  selected; the rules are `ItemList`'s, tested without any UI. The TUI's table draws it and tells
+  it when the selection moves.
+- **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
+  table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
+  their own).
+
+## Not chosen
+
 - One declarative UI drawn twice (Mosaic for the terminal + Compose Desktop, or a widget language
   of our own): it means rewriting a working TUI; Mosaic lacks editable fields, dialogs and good
   mouse support; character cells and pixel layouts differ too much to share well.
 - The TUI's character grid in a window (Lanterna's Swing terminal, which `javaw` already gets):
   never drifts, but isn't a GUI. Fine as the stopgap it is now.
-
-**Migration**, step by step while the TUI is still the only front end: the vault dialog, then the
-list with reveal and copy, then the entry form, then settings and sync. The TUI keeps working and
-the tests stay green after each step; most of `TuiTest` becomes plain tests of the core. Then the
-GUI is written against a core that has stopped moving.
-
-## Progress
-
-- **Commands** (done): the `:app` module (no UI) holds the command table, `tpm2.app.Commands`:
-  each command's ID, menu and group, label, shortcuts, F-key bar label, when it's enabled or ticked,
-  and why it's refused. The TUI builds its menu bar (Vault, New, Item, View, Tools; Help on the right,
-  as in KeePassXC), the F-key bar and its shortcuts from it, and runs commands with an exhaustive
-  `when (id)`; the GUI does the same with Compose's `MenuBar`.
-- **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
-  table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
-  their own).
-- Next: dialog buttons; then the dialogs as models.
 
 ## Both open at once (runtime)
 
@@ -69,4 +94,4 @@ GUI is written against a core that has stopped moving.
 - Compose Desktop bundles Skia's native libraries per platform: one fat JAR for all platforms gets
   much bigger; or a JAR or `jpackage` installer per OS.
 - Entry point `tpm2 gui`; started without a console (a desktop shortcut), the GUI instead of
-  Lanterna's window.
+  Lanterna's window. The browser extension's helper would start it too.
