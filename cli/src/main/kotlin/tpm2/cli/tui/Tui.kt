@@ -31,6 +31,9 @@ import com.googlecode.lanterna.terminal.DefaultTerminalFactory
 import com.googlecode.lanterna.terminal.MouseCaptureMode
 import com.googlecode.lanterna.terminal.ansi.UnixLikeTerminal
 import tpm2.app.AppSession
+import tpm2.app.AppPorts
+import tpm2.app.FolderFiles
+import kotlinx.coroutines.runBlocking
 import tpm2.app.ConnectedTrezor
 import tpm2.app.FilePicker
 import tpm2.app.Notices
@@ -120,8 +123,11 @@ private class TuiApp(
     /** Choosing files and the fading messages, as the core's ports. */
     private val files: FilePicker = TuiFilePicker(gui)
     private val notices: Notices = TuiNotices(gui)
-    /** The app without its UI: the open vault and the list as shown; this draws it. */
-    private val session = AppSession()
+    /** The app without its UI: the open vault, the list as shown, what's done with them; this draws it. */
+    private val session = AppSession(AppPorts(TuiTasks(worker), notices, clipboard))
+
+    /** Runs one of the session's actions from the GUI thread (its blocking work runs in the busy window). */
+    private fun <T> act(action: suspend AppSession.() -> T): T = runBlocking { session.action() }
     private val vault: Vault? get() = session.vault
     /** The open vault's folder, with its encrypted files. */
     private var vaultFolder: VaultFolder? = null
@@ -550,7 +556,7 @@ private class TuiApp(
     /** Makes [opened] the open vault, locking the previous one. */
     private fun install(target: VaultFolder, opened: Vault, trezor: DeviceHint?) {
         lock()
-        session.open(opened)
+        session.open(opened, FolderFiles(opened, target))
         vaultFolder = target
         attempt { workspace.opened(folder, opened.id) }
         trezorText = trezor?.let { Vault.describe(it) } ?: ""
@@ -894,40 +900,28 @@ private class TuiApp(
 
     /** F3 / Ctrl+C: copies a password or card number; seeds are written down, not copied. */
     private fun copy() {
-        when (selected()?.kind) {
-            null, ItemKind.FILE -> {}
-            ItemKind.SEED -> message("Seeds aren't copied: F2 shows the words to write down.")
-            else -> reveal(copy = true)
-        }
+        val entry = selected() ?: return
+        act { copySecret(entry.id) }
+        drawList() // the read time
     }
 
     private fun reveal(copy: Boolean) {
+        if (copy) return copy()
         val entry = selected() ?: return
         val vault = vault ?: return
-        val what = if (entry.kind == ItemKind.CARD) "card number" else "password"
-        val doing = if (copy) "Copying the $what of “${entry.title}”…" else "Revealing “${entry.title}”…"
         try {
-            revealLoop(entry, vault, doing, copy)
+            revealLoop(entry, vault)
         } finally {
-            refresh() // the read time
+            drawList() // the read time
         }
     }
 
-    /** Reveals [entry] to copy or show it; an unprotected one without the Trezor (its older, protected versions on request). */
-    private fun revealLoop(entry: Entry, vault: Vault, doing: String, copy: Boolean) {
+    /** Reveals [entry] to show it; an unprotected one without the Trezor (its older, protected versions on request). */
+    private fun revealLoop(entry: Entry, vault: Vault) {
         var all = false
         while (true) {
-            val revealed = attempt { worker.run(doing) { vault.reveal(entry.id, all) } } ?: return
+            val revealed = act { reveal(entry.id, all) } ?: return
             revealed.use {
-                if (copy) {
-                    val card = entry.kind == ItemKind.CARD
-                    val secret = it.latest.secret
-                    val status = if (card) clipboard.copySecret(secret.fields[ItemFields.NUMBER].orEmpty(), "Card number") else clipboard.copySecret(secret.password)
-                    appLog.info { "entry ${entry.id.take(8)}: ${if (card) "card number" else "password"} copied to the clipboard ($status)" }
-                    message(status)
-                    return
-                }
-                appLog.info { "entry ${entry.id.take(8)}: shown (${it.versions.size} versions)" }
                 when (RevealDialog(entry, it, clipboard, settings, vault.attachedFiles(entry.id), editFile = { file -> editFile(file, fromOwner = true) }).showDialog(gui)) {
                     // F4 there: edit, with the secrets revealed already (no second confirmation).
                     RevealDialog.Next.EDIT -> return edit(entry, already = it)
@@ -988,7 +982,7 @@ private class TuiApp(
     /** Shows the item [id] selected, the search cleared (and the type, if it hides it). */
     private fun select(id: String) {
         search.text = "" // (the session follows the field)
-        session.reveal(id)
+        session.showItem(id)
         showTypes()
         drawList()
     }
@@ -1097,9 +1091,8 @@ private class TuiApp(
 
     /** Deletes [entry] (asked already). */
     private fun remove(entry: Entry) {
-        val vault = vault ?: return
-        attempt { vault.remove(entry.id) }?.also { appLog.info { "entry ${entry.id.take(8)}: deleted" } }
-        refresh()
+        session.delete(entry.id)
+        drawList()
     }
 
     /** New › File: encrypts a file into the vault folder. The original stays where it is. */
@@ -1141,7 +1134,7 @@ private class TuiApp(
             override fun showOwner(file: FileEntry) {
                 val entry = file.entryId?.let { id -> vault.entries.find { it.id == id } } ?: return
                 try {
-                    revealLoop(entry, vault, "Revealing “${entry.title}”…", copy = false)
+                    revealLoop(entry, vault)
                 } finally {
                     refresh() // the read time
                 }
@@ -1180,8 +1173,7 @@ private class TuiApp(
         val now = dialog.file
         val imported = now.takeIf { it != file }?.let { FileChange.Saved(it) }
         if (dialog.deleteRequested) {
-            attempt { vault.deleteFile(folder, now.id) } ?: return imported
-            appLog.info { "file ${now.id.take(8)}: deleted" }
+            if (!session.delete(now.id)) return imported
             return FileChange.Deleted
         }
         if (form == null) return imported
@@ -1217,8 +1209,8 @@ private class TuiApp(
         val vault = vault ?: return
         val file = selectedFile() ?: return
         if (!confirmDelete(gui, "Delete", "Delete the encrypted “${file.name}”?\nThis cannot be undone.")) return
-        attempt { vault.deleteFile(vaultFolder!!, file.id) }
-        refresh()
+        session.delete(file.id)
+        drawList()
     }
 
     /** Progress for the busy window, updated at most once per percent. */

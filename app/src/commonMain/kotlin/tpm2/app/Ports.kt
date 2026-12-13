@@ -69,7 +69,29 @@ interface FilePicker {
 interface Notices {
     fun info(text: String)
     fun error(text: String)
+
+    /** Something failed: shown so it's seen and dismissed (an error dialog). */
+    fun problem(error: Throwable)
 }
+
+/** Runs blocking work (a Trezor or disk call) off the UI thread, showing that it's busy. */
+interface Tasks {
+    /** Runs [task] while showing [message]; returns its result, or throws what it threw. */
+    suspend fun <T> run(message: String, task: () -> T): T
+}
+
+/** The open vault's encrypted files, where they're kept (the vault's folder, on the desktop). */
+interface ItemFiles {
+    /** Forgets the file and deletes its encrypted content. */
+    fun delete(id: String)
+}
+
+/** The ports a session works with; the front end provides them. */
+class AppPorts(
+    val tasks: Tasks,
+    val notices: Notices,
+    val clipboard: Clipboard,
+)
 
 /** The Trezor for a whole session: connects when first needed, keeps the passphrase, reconnects if unplugged. */
 interface SessionDevice : DeviceCipher, AutoCloseable {

@@ -7,6 +7,7 @@ import tpm2.app.Notices
 import tpm2.app.PassphraseAnswer
 import tpm2.app.PinKind
 import tpm2.app.Progress
+import tpm2.app.Tasks
 import kotlin.io.path.Path
 
 /*
@@ -39,8 +40,14 @@ internal class TuiFilePicker(private val gui: WindowBasedTextGUI) : FilePicker {
     override fun folder(title: String, start: String): String? = FolderChooserDialog(title, Path(start)).showDialog(gui)?.toString()
 }
 
-/** Messages on the frame's bottom line, fading. */
+/** Messages on the frame's bottom line, fading; problems in an error dialog. */
 internal class TuiNotices(private val gui: WindowBasedTextGUI) : Notices {
     override fun info(text: String) = Toast.show(gui, text)
     override fun error(text: String) = Toast.show(gui, text, error = true)
+    override fun problem(error: Throwable) = showError(gui, error as? Exception ?: Exception(error))
+}
+
+/** Blocking work on the [worker]'s thread, the busy window showing meanwhile (the GUI thread keeps drawing). */
+internal class TuiTasks(private val worker: Worker) : Tasks {
+    override suspend fun <T> run(message: String, task: () -> T): T = worker.run(message, task)
 }
