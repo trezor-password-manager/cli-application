@@ -50,8 +50,10 @@ GUI is written against a core that has stopped moving.
   and why it's refused. The TUI builds its menu bar (Vault, New, Item, View, Tools; Help on the right,
   as in KeePassXC), the F-key bar and its shortcuts from it, and runs commands with an exhaustive
   `when (id)`; the GUI does the same with Compose's `MenuBar`.
-- Next: the selected item's context menu (the Item menu's first groups) from the same table; dialog
-  buttons; then the dialogs as models.
+- **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
+  table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
+  their own).
+- Next: dialog buttons; then the dialogs as models.
 
 ## Both open at once (runtime)
 

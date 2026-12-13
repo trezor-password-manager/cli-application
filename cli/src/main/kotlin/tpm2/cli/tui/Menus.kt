@@ -9,9 +9,28 @@ import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
 import com.googlecode.lanterna.input.MouseAction
 import com.googlecode.lanterna.input.MouseActionType
-import tpm2.app.CommandId
 import tpm2.app.MenuId
 import tpm2.app.MenuLine
+
+/** The right mouse button, as Lanterna (and our SGR decoding) numbers it: a context menu. */
+internal const val RIGHT_BUTTON = 3
+
+/** A line of a [MenuPopup]: a choice ([id] is what choosing it returns), or a line between groups. */
+internal sealed interface PopupLine {
+    data class Item(
+        val id: Any, val label: String, val shortcut: String = "", val enabled: Boolean = true,
+        val checked: Boolean? = null, val danger: Boolean = false,
+    ) : PopupLine
+    data object Separator : PopupLine
+}
+
+/** A menu of the command table, as popup lines (their ids are the commands' ids). */
+internal fun List<MenuLine>.toPopup(): List<PopupLine> = map { line ->
+    when (line) {
+        MenuLine.Separator -> PopupLine.Separator
+        is MenuLine.Item -> PopupLine.Item(line.command.id, line.label, line.shortcut, line.enabled, line.checked, line.command.danger)
+    }
+}
 
 /**
  * The menu bar on the top line: "Vault  Item  View  Tools", Help at the right end, in the key bar's
@@ -72,15 +91,16 @@ internal class MenuBar(private val onClick: (MenuId) -> Unit) : AbstractComponen
 }
 
 /**
- * A menu dropped down from the bar at [column]: its commands with their shortcuts, the ticked ones
- * ✓, the disabled ones gray, a line between groups. Up/Down choose, Enter (or a click) runs, a
+ * A menu dropped down from the bar at [column] (or a context menu where it's asked for, kept on the
+ * screen): its commands with their shortcuts, the ticked ones ✓, the disabled ones gray, a line
+ * between groups. Up/Down choose, Enter (or a click) runs, a
  * letter runs the command starting with it (or goes to the next, if several do), Left/Right go to
  * the next menu, Esc (or F10, or a click elsewhere) closes; the click goes on to what's there.
  */
-internal class MenuPopup(private val lines: List<MenuLine>, column: Int, row: Int = 1) : BasicWindow() {
+internal class MenuPopup(private val lines: List<PopupLine>, private val column: Int, private val row: Int = 1) : BasicWindow() {
     /** What closing the menu asks for. */
     sealed interface Result {
-        data class Run(val command: CommandId) : Result
+        data class Run(val command: Any) : Result
         /** Left (-1) or Right (+1): the neighbouring menu. */
         data class Move(val step: Int) : Result
         /** Alt+its letter: another menu. */
@@ -88,8 +108,8 @@ internal class MenuPopup(private val lines: List<MenuLine>, column: Int, row: In
     }
 
     private var result: Result? = null
-    private val items = lines.filterIsInstance<MenuLine.Item>()
-    private var selected = lines.indexOfFirst { it is MenuLine.Item && it.enabled }
+    private val items = lines.filterIsInstance<PopupLine.Item>()
+    private var selected = lines.indexOfFirst { it is PopupLine.Item && it.enabled }
     private val labelWidth = items.maxOfOrNull { it.label.length } ?: 0
     private val keyWidth = items.maxOfOrNull { it.shortcut.length } ?: 0
     /** "│ ✓ label   F3  Ctrl+C │" */
@@ -98,12 +118,17 @@ internal class MenuPopup(private val lines: List<MenuLine>, column: Int, row: In
     init {
         // MENU_POPUP: a click elsewhere closes it (Lanterna sends that click to the window under it).
         setHints(listOf(Window.Hint.NO_DECORATIONS, Window.Hint.FIXED_POSITION, Window.Hint.MODAL, Window.Hint.MENU_POPUP))
-        position = TerminalPosition(column, row)
         component = Body()
     }
 
     fun choose(gui: WindowBasedTextGUI): Result? {
         result = null
+        // On the screen: moved left, or up above where it was asked for, if it would stick out.
+        val screen = gui.screen.terminalSize
+        val height = lines.size + 2
+        val x = column.coerceAtMost(screen.columns - width).coerceAtLeast(0)
+        val y = if (row + height <= screen.rows) row else (row - height - 1).coerceAtLeast(0)
+        position = TerminalPosition(x, y)
         gui.addWindowAndWait(this)
         return result
     }
@@ -138,7 +163,7 @@ internal class MenuPopup(private val lines: List<MenuLine>, column: Int, row: In
         repeat(lines.size) {
             i += step
             if (i !in lines.indices) return
-            if ((lines[i] as? MenuLine.Item)?.enabled == true) {
+            if ((lines[i] as? PopupLine.Item)?.enabled == true) {
                 selected = i
                 return
             }
@@ -147,7 +172,7 @@ internal class MenuPopup(private val lines: List<MenuLine>, column: Int, row: In
 
     /** A letter: runs the one command starting with it, or (several do) goes to the next of them. */
     private fun letter(c: Char) {
-        val matching = lines.indices.filter { (lines[it] as? MenuLine.Item)?.let { item -> item.enabled && item.label.firstOrNull()?.lowercaseChar() == c } == true }
+        val matching = lines.indices.filter { (lines[it] as? PopupLine.Item)?.let { item -> item.enabled && item.label.firstOrNull()?.lowercaseChar() == c } == true }
         when (matching.size) {
             0 -> return
             1 -> { selected = matching.single(); runSelected() }
@@ -156,8 +181,8 @@ internal class MenuPopup(private val lines: List<MenuLine>, column: Int, row: In
     }
 
     private fun runSelected() {
-        val item = lines.getOrNull(selected) as? MenuLine.Item ?: return
-        if (item.enabled) finish(Result.Run(item.command.id))
+        val item = lines.getOrNull(selected) as? PopupLine.Item ?: return
+        if (item.enabled) finish(Result.Run(item.id))
     }
 
     /** A click on a command runs it; anywhere else closes the menu. */
@@ -166,7 +191,7 @@ internal class MenuPopup(private val lines: List<MenuLine>, column: Int, row: In
         val local = key.position.withRelative(-position.column, -position.row)
         val line = local.row - 1
         if (local.column in 0 until width && line in lines.indices) {
-            if ((lines[line] as? MenuLine.Item)?.enabled == true) {
+            if ((lines[line] as? PopupLine.Item)?.enabled == true) {
                 selected = line
                 runSelected()
             }
@@ -188,14 +213,14 @@ internal class MenuPopup(private val lines: List<MenuLine>, column: Int, row: In
                     val y = i + 1
                     plain()
                     when (line) {
-                        MenuLine.Separator -> graphics.putString(0, y, "├" + "─".repeat(width - 2) + "┤")
-                        is MenuLine.Item -> {
+                        PopupLine.Separator -> graphics.putString(0, y, "├" + "─".repeat(width - 2) + "┤")
+                        is PopupLine.Item -> {
                             graphics.putString(0, y, "│")
                             graphics.putString(width - 1, y, "│")
                             when {
                                 i == selected -> graphics.setForegroundColor(Colors.focused).setBackgroundColor(Colors.focusedBackground)
                                 !line.enabled -> graphics.setForegroundColor(DISABLED)
-                                line.command.danger -> graphics.setForegroundColor(TextColor.ANSI.RED)
+                                line.danger -> graphics.setForegroundColor(TextColor.ANSI.RED)
                             }
                             val check = if (line.checked == true) "✓ " else "  "
                             val text = " $check${line.label.padEnd(labelWidth)}" +

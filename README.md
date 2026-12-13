@@ -477,7 +477,8 @@ quit), *New* (a password, card, seed or file; F7 opens it, or adds the type the 
 details, the time, the F-key bar, privacy mode), *Tools* (this computer's settings, the password
 generator, sync places: a window each) and, on the right, *Help* (keys and search, about). Alt and
 the underlined letter opens one (Alt+V, N, I, W, T, H), or a click (a click elsewhere closes it); in it, ↑/↓ and Enter, a letter runs the command starting with it, ←/→ go to the
-next menu, Esc closes. Each command shows its keys; the F-key bar at the bottom shows the main ones
+next menu, Esc closes. A **right-click on a row** (or Shift+F10 in the list) opens the Item menu
+there, as a context menu. Each command shows its keys; the F-key bar at the bottom shows the main ones
 (View › *Show the F-key bar* hides it: the keys still work).
 
 The top line names the vault, its Trezor and the last sync (`⇅ 14:02`); while a sync runs, the bottom
@@ -495,7 +496,8 @@ scrolls lists. While tpm2 has the mouse, most terminals select text with **Shift
 
 In text fields, **Shift+arrows** (and Shift+Home/End) select, **Ctrl+A** selects everything,
 **Ctrl+C** copies, **Ctrl+X** cuts and **Ctrl+V** pastes; typing replaces the selection. With
-the mouse, drag to select and double-click to select a word. A hidden
+the mouse, drag to select and double-click to select a word; a **right-click** (or Shift+F10)
+opens *Cut, Copy, Paste, Select all*. A hidden
 password can't be copied; a shown password or secret note is cleared from the clipboard after a
 while, like F3's copy (30 s; Tools › This computer).
 

@@ -15,6 +15,7 @@ import java.util.regex.Pattern
  * A text field with a selection and the clipboard: Shift+arrows (and Shift+Home/End) select,
  * Ctrl+A selects everything, Ctrl+C copies, Ctrl+X cuts and Ctrl+V pastes. Typing, Backspace or
  * Delete replace the selection. With the mouse: press and drag to select, double-click for a word.
+ * A right-click (or Shift+F10) opens a menu: Cut, Copy, Paste, Select all.
  *
  * A masked field (a hidden password) can't be copied from. A [secret] field copies like the
  * passwords do: the clipboard is cleared after a while.
@@ -55,6 +56,7 @@ internal open class EditField(
 
     override fun handleKeyStroke(key: KeyStroke): Interactable.Result {
         if (key is MouseAction) return mouse(key)
+        if (key.keyType == KeyType.F10 && key.isShiftDown) return Interactable.Result.HANDLED.also { contextMenu(caretOnScreen()) }
         val ctrl = key.isCtrlDown && !key.isAltDown && key.keyType == KeyType.Character
         if (ctrl) {
             when (key.character.lowercaseChar()) {
@@ -87,6 +89,19 @@ internal open class EditField(
 
     /** A press puts the caret there, a drag selects up to the mouse, a double-click selects a word. */
     private fun mouse(action: MouseAction): Interactable.Result {
+        // A right-click: the menu, the selection kept if it was clicked (else the caret goes there).
+        if (action.actionType == MouseActionType.CLICK_DOWN && action.button == RIGHT_BUTTON) {
+            if (!isFocused) takeFocus()
+            val at = positionAt(action.position)
+            val inSelection = selection()?.let { (from, to) -> !before(at, from) && before(at, to) } == true
+            if (!inSelection) {
+                anchor = null
+                setCaretPosition(at.row, at.column)
+            }
+            invalidate()
+            contextMenu(action.position.withRelativeRow(1))
+            return Interactable.Result.HANDLED
+        }
         when (action.actionType) {
             MouseActionType.CLICK_DOWN -> {
                 if (!isFocused) takeFocus()
@@ -143,6 +158,38 @@ internal open class EditField(
         // Shift+↑/↓ in a one-line field: no move to the next field.
         return if (result == Interactable.Result.HANDLED) result else Interactable.Result.HANDLED
     }
+
+    /** Cut, Copy, Paste and Select all, at [at] on the screen; what can't be done now is gray. */
+    private fun contextMenu(at: TerminalPosition) {
+        val gui = textGUI as? com.googlecode.lanterna.gui2.WindowBasedTextGUI ?: return
+        val selected = selectedText.isNotEmpty()
+        val hidden = mask != null
+        val lines = listOf(
+            PopupLine.Item(FieldAction.CUT, "Cut", "Ctrl+X", enabled = selected && !hidden && !isReadOnly),
+            PopupLine.Item(FieldAction.COPY, "Copy", "Ctrl+C", enabled = selected && !hidden),
+            PopupLine.Item(FieldAction.PASTE, "Paste", "Ctrl+V", enabled = !isReadOnly && clipboard != null),
+            PopupLine.Separator,
+            PopupLine.Item(FieldAction.SELECT_ALL, "Select all", "Ctrl+A", enabled = text.isNotEmpty()),
+        )
+        val chosen = (MenuPopup(lines, at.column, at.row).choose(gui) as? MenuPopup.Result.Run)?.command ?: return
+        when (chosen as FieldAction) {
+            FieldAction.CUT -> if (copy() && !isReadOnly) replaceSelection("")
+            FieldAction.COPY -> copy()
+            FieldAction.PASTE -> paste()
+            FieldAction.SELECT_ALL -> selectAll()
+        }
+        invalidate()
+    }
+
+    private enum class FieldAction { CUT, COPY, PASTE, SELECT_ALL }
+
+    /** Where the caret is on the screen, just below it (for the menu Shift+F10 opens). */
+    private fun caretOnScreen(): TerminalPosition {
+        val view = renderer.viewTopLeft
+        return globalPosition.withRelative(caretPosition.column - view.column, caretPosition.row - view.row + 1)
+    }
+
+    private fun before(a: TerminalPosition, b: TerminalPosition) = a.row < b.row || (a.row == b.row && a.column < b.column)
 
     /** Copies the selection; false if there was nothing to copy (or it's hidden). */
     private fun copy(): Boolean {

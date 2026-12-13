@@ -1176,6 +1176,36 @@ class TuiTest {
     }
 
     @Test
+    fun aRowsContextMenuHasOnlyItsCommands() {
+        val (terminal, ui) = start(rows = 30)
+        val main = waitFor(terminal) { "GitHub" in it && "Black belt" in it }
+        // A right-click on the row: the Item menu there, nothing global in it.
+        val lines = main.lines()
+        val row = lines.indexOfFirst { "GitHub" in it && "pavel" in it }
+        val at = TerminalPosition(lines[row].indexOf("pavel"), row)
+        terminal.addInput(MouseAction(MouseActionType.CLICK_DOWN, RIGHT_BUTTON, at))
+        terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 0, at))
+        val menu = waitFor(terminal) { "Ctrl+C" in it }
+        val menuRows = menu.lines().filter { "│" in it && ("F2" in it || "F3" in it || "F4" in it || "F8" in it) }
+        assertEquals(4, menuRows.size, menu)
+        assertTrue(menu.lines().indexOfFirst { "Reveal" in it && "F2  Enter" in it } > row, "under the click\n$menu")
+        assertTrue("Password…" !in menu && "This computer…" !in menu && "Quit" !in menu, "only the item's commands\n$menu")
+        // E: Edit.
+        terminal.addInput(KeyStroke('e', false, false))
+        waitFor(terminal) { "Edit entry" in it }
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Edit entry" !in it }
+        // Shift+F10 in the list: the same menu; Esc closes it (not F10's quit).
+        terminal.addInput(KeyStroke(KeyType.F10, false, false, true))
+        waitFor(terminal) { "Ctrl+C" in it }
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Ctrl+C" !in it }
+        assertTrue(ui.isAlive, "still running")
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
     fun f8DeletesFromTheEditForm() {
         val (terminal, ui) = start()
         waitFor(terminal) { "GitHub" in it && "Black belt" in it }

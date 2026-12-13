@@ -1,6 +1,15 @@
 package tpm2.cli.tui
 
+import com.googlecode.lanterna.TerminalPosition
 import com.googlecode.lanterna.TerminalSize
+import com.googlecode.lanterna.TextColor
+import com.googlecode.lanterna.gui2.BasicWindow
+import com.googlecode.lanterna.input.MouseAction
+import com.googlecode.lanterna.input.MouseActionType
+import com.googlecode.lanterna.screen.TerminalScreen
+import com.googlecode.lanterna.terminal.virtual.DefaultVirtualTerminal
+import kotlin.concurrent.thread
+import kotlin.test.assertTrue
 import com.googlecode.lanterna.gui2.TextBox
 import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
@@ -221,6 +230,67 @@ class EditFieldTest {
         assertEquals(true, second.isFocused)
         assertEquals(Colors.fieldBackground, background(0))
         assertEquals(Colors.focusedBackground, background(1))
+        screen.stopScreen()
+    }
+
+    @Test
+    fun aRightClickOpensCutCopyPasteAndSelectAll() {
+        val terminal = DefaultVirtualTerminal(TerminalSize(60, 16))
+        val screen = TerminalScreen(terminal).also { it.startScreen() }
+        val f = field("hello world")
+        val window = BasicWindow().apply { component = f; setCloseWindowWithEscape(true) }
+        val ui = thread {
+            val gui = TuiGui(screen, TextColor.ANSI.DEFAULT)
+            gui.theme = tuiTheme()
+            gui.addWindowAndWait(window)
+        }
+        fun screenText() = (0 until 16).joinToString("\n") { row -> (0 until 60).joinToString("") { terminal.getBufferCharacter(TerminalPosition(it, row)).characterString } }
+        fun waitFor(condition: (String) -> Boolean): String {
+            val deadline = System.currentTimeMillis() + 5000
+            while (true) {
+                val text = screenText()
+                if (condition(text) || System.currentTimeMillis() > deadline) return text
+                Thread.sleep(50)
+            }
+        }
+        fun rightClick(text: String, offset: Int = 0) {
+            val lines = waitFor { text in it }.lines()
+            val row = lines.indexOfFirst { text in it }
+            val at = TerminalPosition(lines[row].indexOf(text) + offset, row)
+            terminal.addInput(MouseAction(MouseActionType.CLICK_DOWN, RIGHT_BUTTON, at))
+            terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 0, at))
+        }
+        fun disabled(menu: String, label: String) =
+            menu.lines().indexOfFirst { label in it && "Ctrl+" in it }.let { row ->
+                terminal.getBufferCharacter(TerminalPosition(menu.lines()[row].indexOf(label), row)).foregroundColor == TextColor.ANSI.BLACK_BRIGHT
+            }
+
+        // Nothing selected: Cut and Copy are gray; S runs Select all.
+        rightClick("world", 2)
+        val menu = waitFor { "Select all" in it }
+        assertTrue("Ctrl+X" in menu && "Ctrl+V" in menu, menu)
+        assertTrue(disabled(menu, "Cut") && disabled(menu, "Copy") && !disabled(menu, "Paste"), menu)
+        terminal.addInput(KeyStroke('s', false, false))
+        waitFor { "Select all" !in it }
+        assertEquals("hello world", f.selectedText)
+
+        // In the selection: it stays; Copy (down from Cut) copies it.
+        rightClick("world", 2)
+        waitFor { "Select all" in it }
+        terminal.addInput(KeyStroke(KeyType.ArrowDown))
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        waitFor { "Select all" !in it }
+        assertEquals("hello world", clipboard.text)
+
+        // Shift+F10: the same menu at the caret; P pastes over the selection.
+        terminal.addInput(KeyStroke(KeyType.F10, false, false, true))
+        waitFor { "Select all" in it }
+        clipboard.text = "hi"
+        terminal.addInput(KeyStroke('p', false, false))
+        waitFor { "Select all" !in it }
+        assertEquals("hi", f.text)
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        ui.join(5000)
         screen.stopScreen()
     }
 }

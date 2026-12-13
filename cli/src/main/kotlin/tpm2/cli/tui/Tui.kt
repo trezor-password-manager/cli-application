@@ -9,6 +9,8 @@ import tpm2.app.CommandState
 import tpm2.app.Commands
 import tpm2.app.MenuId
 import com.googlecode.lanterna.input.MouseAction
+import com.googlecode.lanterna.input.MouseActionType
+import com.googlecode.lanterna.TerminalPosition
 import kotlin.io.path.deleteIfExists
 import tpm2.vault.SyncTarget
 import tpm2.sync.SyncTargets
@@ -588,6 +590,20 @@ private class TuiApp(
 
     private fun handleKey(key: KeyStroke): Boolean {
         val tableFocused = table.isFocused
+        // The context menus: Shift+F10 in the list (in a field, the field's own), or a right-click on a row.
+        if (key.keyType == KeyType.F10 && key.isShiftDown) {
+            if (!tableFocused) return false
+            table.selectedOnScreen()?.let { itemMenu(it.withRelative(2, 1)) }
+            return true
+        }
+        if (key is MouseAction && key.actionType == MouseActionType.CLICK_DOWN && key.button == RIGHT_BUTTON) {
+            val row = table.rowAt(key.position) ?: return false
+            table.takeFocus()
+            table.selectedRow = row
+            showDetails()
+            itemMenu(key.position.withRelativeRow(1))
+            return true
+        }
         val commandKey = commandKey(key)
         val command = commandKey?.let { Commands.forKey(it, commandState(), inList = tableFocused) }
         val refusal = if (command == null) commandKey?.let { Commands.refusal(it, commandState(), inList = tableFocused) } else null
@@ -652,11 +668,11 @@ private class TuiApp(
         try {
             while (true) {
                 menuBar.open = menu
-                val result = MenuPopup(Commands.menu(menu, commandState()), menuBar.columnOf(menu)).choose(gui) ?: return
+                val result = MenuPopup(Commands.menu(menu, commandState()).toPopup(), menuBar.columnOf(menu)).choose(gui) ?: return
                 when (result) {
                     is MenuPopup.Result.Run -> {
                         menuBar.open = null
-                        return run(result.command)
+                        return run(result.command as CommandId)
                     }
                     is MenuPopup.Result.Move -> menu = MenuId.entries[(menu.ordinal + result.step + MenuId.entries.size) % MenuId.entries.size]
                     is MenuPopup.Result.Open -> menu = result.menu
@@ -664,6 +680,16 @@ private class TuiApp(
             }
         } finally {
             menuBar.open = null
+        }
+    }
+
+    /** The selected item's context menu (the Item menu) at [at] on the screen. */
+    private fun itemMenu(at: TerminalPosition) {
+        if (dialogOpen() || selected() == null) return
+        when (val result = MenuPopup(Commands.menu(MenuId.ITEM, commandState()).toPopup(), at.column, at.row).choose(gui)) {
+            is MenuPopup.Result.Run -> run(result.command as CommandId)
+            is MenuPopup.Result.Open -> openMenu(result.menu)
+            else -> {}
         }
     }
 

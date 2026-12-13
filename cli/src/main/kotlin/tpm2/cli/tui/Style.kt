@@ -228,6 +228,8 @@ internal class KeyBar(keys: List<Key> = emptyList(), private val hidden: () -> B
             match.action()
             return true
         }
+        // Shift+F10 is a context menu, not F10.
+        if (key.isShiftDown || key.isCtrlDown || key.isAltDown) return false
         val match = keys.firstOrNull { it.type == key.keyType } ?: return false
         match.action()
         return true
@@ -297,6 +299,19 @@ internal open class ClickableTable(vararg columns: String, private val onMove: (
     override fun setSelectAction(selectAction: Runnable?): Table<String> {
         action = selectAction
         return super.setSelectAction(selectAction)
+    }
+
+    /** The row under a screen position; `null` if it's not on one (e.g. the header). */
+    fun rowAt(screen: TerminalPosition): Int? {
+        val row = firstViewedRowIndex + screen.row - globalPosition.row - 1 // the header takes a line
+        val inside = screen.column >= globalPosition.column && screen.column < globalPosition.column + size.columns
+        return row.takeIf { inside && screen.row > globalPosition.row && it in 0 until tableModel.rowCount && it <= lastViewedRowIndex }
+    }
+
+    /** Where the selected row is on the screen; `null` if none is shown. */
+    fun selectedOnScreen(): TerminalPosition? {
+        if (selectedRow !in firstViewedRowIndex..lastViewedRowIndex) return null
+        return globalPosition.withRelative(0, selectedRow - firstViewedRowIndex + 1)
     }
 
     override fun handleKeyStroke(keyStroke: KeyStroke): Interactable.Result {
