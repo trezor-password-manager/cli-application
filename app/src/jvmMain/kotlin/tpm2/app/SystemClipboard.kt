@@ -1,4 +1,4 @@
-package tpm2.cli.tui
+package tpm2.app
 
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
@@ -13,15 +13,7 @@ import java.util.concurrent.TimeUnit
  *
  * Clipboard managers may still keep a copy in their history.
  */
-/** What text fields need from a clipboard. */
-internal interface TextClipboard {
-    fun copy(text: String): String
-    /** Copies [text] for a while; the message names it as [what]. */
-    fun copySecret(text: String, what: String = "Password"): String
-    fun paste(): String?
-}
-
-internal class Clipboard : TextClipboard, AutoCloseable {
+class SystemClipboard : Clipboard, AutoCloseable {
     private val clipboard by lazy {
         System.setProperty("apple.awt.UIElement", "true") // no Dock icon on macOS
         runCatching { Toolkit.getDefaultToolkit().systemClipboard }.getOrNull()
@@ -30,7 +22,7 @@ internal class Clipboard : TextClipboard, AutoCloseable {
     private var secret: String? = null
     private var pendingClear: ScheduledFuture<*>? = null
 
-    /** How long a copied secret stays (Settings › General). */
+    /** How long a copied secret stays (Tools › This computer). */
     @Volatile var clearAfterSeconds: Long = CLEAR_AFTER_SECONDS
 
     /** Told when the timer cleared a secret (from the timer's thread). */

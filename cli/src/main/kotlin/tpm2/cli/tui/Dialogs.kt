@@ -8,7 +8,6 @@ import com.googlecode.lanterna.gui2.*
 import com.googlecode.lanterna.gui2.dialogs.DialogWindow
 import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
-import com.satoshilabs.trezor.lib.protobuf.PinMatrixRequest
 import tpm2.cli.openBrowser
 import tpm2.sync.GoogleAuth
 import tpm2.sync.GoogleDriveProvider
@@ -22,6 +21,9 @@ import tpm2.vault.ItemKind
 import tpm2.vault.PaymentCard
 import tpm2.vault.Version
 import tpm2.vault.FileEntry
+import tpm2.app.PinKind
+import tpm2.app.Clipboard
+import tpm2.app.ConnectedTrezor
 import tpm2.vault.FileStatus
 import tpm2.vault.GeneratorSettings
 import tpm2.vault.ImportAction
@@ -202,15 +204,11 @@ internal class Form : Panel(GridLayout(2).setHorizontalSpacing(2).setVerticalSpa
 internal fun field(text: String = "", rows: Int = 1): EditField =
     if (rows == 1) EditField(TerminalSize(30, 1), text) else EditField(TerminalSize(30, rows), text, TextBox.Style.MULTI_LINE)
 
-internal class PinDialog(type: PinMatrixRequest.PinMatrixRequestType?) : ResultDialog<String>("Trezor PIN") {
+internal class PinDialog(kind: PinKind) : ResultDialog<String>("Trezor PIN") {
     override val widthPercent = 0
 
     init {
-        val what = when (type) {
-            PinMatrixRequest.PinMatrixRequestType.PinMatrixRequestType_NewFirst -> "new PIN"
-            PinMatrixRequest.PinMatrixRequestType.PinMatrixRequestType_NewSecond -> "new PIN again"
-            else -> "PIN"
-        }
+        val what = kind.what
         val pin = EditField(TerminalSize(20, 1)).setMask('*').setValidationPattern(Regex("[1-9]*").toPattern())
         val error = ErrorLabel()
         val ok = { if (pin.text.isEmpty()) error.text = "Enter at least one digit." else finish(pin.text) }
@@ -1741,7 +1739,7 @@ internal fun showHelp(gui: WindowBasedTextGUI) {
         addComponent(heading("Items: passwords, cards, seeds, files"))
         addComponent(keys(
             "Enter, F2" to "reveal (confirm, if protected: ✓ in P); a file: export it",
-            "F3" to "copy the password or card number; cleared after ${Clipboard.CLEAR_AFTER_SECONDS} s",
+            "F3" to "copy the password or card number; cleared after ${tpm2.app.SystemClipboard.CLEAR_AFTER_SECONDS} s",
             "F4" to "edit (a password's form: F4 reveals it)",
             "F6" to "show one type: all, passwords, cards… (or click one, under Search)",
             "F7, Ins" to "new: the New menu (password, card, seed, file)",

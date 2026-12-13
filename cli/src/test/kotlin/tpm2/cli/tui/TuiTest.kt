@@ -1,5 +1,7 @@
 package tpm2.cli.tui
 
+import tpm2.app.SessionDevice
+import tpm2.app.ConnectedTrezor
 import tpm2.vault.Totp
 import com.googlecode.lanterna.TerminalPosition
 import com.googlecode.lanterna.TextColor

@@ -1,5 +1,6 @@
 package tpm2.cli.tui
 
+import tpm2.app.ConnectedTrezor
 import com.googlecode.lanterna.SGR
 import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.gui2.*
@@ -140,7 +141,7 @@ internal class VaultDialog(
         if (connected.isEmpty()) trezorList.addComponent(hint("  None connected: plug one in and unlock it (enter the PIN), then F3"))
         connected.forEachIndexed { i, t ->
             val note = when {
-                t.problem != null -> "  (can't read it: ${t.problem.take(50)}; F3 tries again)"
+                t.problem != null -> "  (can't read it: ${t.problem.orEmpty().take(50)}; F3 tries again)"
                 t.unlocked == false -> "  (locked: PIN not entered yet)"
                 else -> ""
             }

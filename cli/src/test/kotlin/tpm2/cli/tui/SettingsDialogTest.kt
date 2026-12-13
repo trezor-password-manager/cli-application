@@ -1,5 +1,6 @@
 package tpm2.cli.tui
 
+import tpm2.app.ConnectedTrezor
 import com.googlecode.lanterna.TerminalPosition
 import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.input.KeyStroke

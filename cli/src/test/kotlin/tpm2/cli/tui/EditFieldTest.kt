@@ -20,7 +20,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class EditFieldTest {
-    private class FakeClipboard : TextClipboard {
+    private class FakeClipboard : tpm2.app.Clipboard {
         var text: String? = null
         var secret = false
         override fun copy(text: String) = "Copied.".also { this.text = text; secret = false }

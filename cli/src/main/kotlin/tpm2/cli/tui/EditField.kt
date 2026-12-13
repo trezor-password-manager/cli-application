@@ -273,7 +273,7 @@ internal open class EditField(
 
     companion object {
         /** The app's clipboard; set when the TUI starts. */
-        @Volatile var clipboard: TextClipboard? = null
+        @Volatile var clipboard: tpm2.app.Clipboard? = null
 
         private const val DOUBLE_CLICK_MS = 400L
 

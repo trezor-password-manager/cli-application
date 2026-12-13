@@ -1,18 +1,17 @@
-package tpm2.cli.tui
+package tpm2.app
 
-import tpm2.cli.appLog
 import com.satoshilabs.trezor.lib.protobuf.ButtonRequest
 import com.satoshilabs.trezor.lib.protobuf.PinMatrixRequest
-import tpm2.cli.hint
 import tpm2.trezor.*
 import tpm2.vault.DeviceHint
 
 /**
- * The Trezor as seen by the TUI: connects on first use, keeps the session (and so the passphrase)
- * for the whole run, and reconnects on the next call if the device was unplugged. Device prompts
- * are answered through dialogs. All calls happen on the [worker] thread.
+ * A Trezor over USB, on the desktop: connects on first use, keeps the session (and so the
+ * passphrase) for the whole run, and reconnects on the next call if the device was unplugged. The
+ * front end answers its questions ([prompts]) and shows how it goes ([progress]); calls happen off
+ * the front end's UI thread.
  */
-internal class TuiDevice(private val worker: Worker) : SessionDevice, TrezorUi {
+class UsbDevice(private val prompts: DevicePrompts, private val progress: Progress) : SessionDevice, TrezorUi {
     private var client: TrezorClient? = null
     @Volatile private var preferred: Collection<String> = emptyList()
 
@@ -72,7 +71,7 @@ internal class TuiDevice(private val worker: Worker) : SessionDevice, TrezorUi {
             disconnect()
             throw TrezorException("Lost the connection to the Trezor (${e.message}). Try again to reconnect.", e)
         } finally {
-            worker.status("")
+            progress.status("")
         }
     }
 
@@ -81,7 +80,7 @@ internal class TuiDevice(private val worker: Worker) : SessionDevice, TrezorUi {
         while (true) {
             try {
                 val link = UsbLink.open(preferred)
-                worker.status("")
+                progress.status("")
                 val client = TrezorClient(link, this)
                 try {
                     client.initialize()
@@ -90,12 +89,12 @@ internal class TuiDevice(private val worker: Worker) : SessionDevice, TrezorUi {
                     throw e
                 }
                 this.client = client
-                tpm2.cli.appLog.info { "Trezor connected: ${(client.features.hint()?.let { tpm2.vault.Vault.describe(it) } ?: "Trezor")} (model ${client.features.model ?: "?"}, firmware ${client.features.major_version}.${client.features.minor_version}.${client.features.patch_version})" }
+                appLog.info { "Trezor connected: ${(client.features.hint()?.let { tpm2.vault.Vault.describe(it) } ?: "Trezor")} (model ${client.features.model ?: "?"}, firmware ${client.features.major_version}.${client.features.minor_version}.${client.features.patch_version})" }
                 return client
             } catch (e: TrezorNotFoundException) {
-                if (worker.isCancelled) throw TrezorCancelledException()
+                if (progress.isCancelled) throw TrezorCancelledException()
                 if (System.currentTimeMillis() > deadline) throw e
-                worker.status("${e.message} Waiting for a Trezor…", cancellable = true)
+                progress.status("${e.message} Waiting for a Trezor…", cancellable = true)
                 Thread.sleep(500)
             }
         }
@@ -104,7 +103,7 @@ internal class TuiDevice(private val worker: Worker) : SessionDevice, TrezorUi {
     /** Ends the session; the next call reconnects (and the device may ask for the passphrase again). */
     override fun disconnect() {
         client?.let {
-            tpm2.cli.appLog.info { "Trezor session ended" }
+            appLog.info { "Trezor session ended" }
             runCatching { it.close() }
         }
         client = null
@@ -113,23 +112,28 @@ internal class TuiDevice(private val worker: Worker) : SessionDevice, TrezorUi {
     override fun close() = disconnect()
 
     override fun onButtonRequest(code: ButtonRequest.ButtonRequestType?) {
-        tpm2.cli.appLog.debug { "Trezor asks to confirm on its screen" }
-        worker.status("Confirm on your Trezor…", cancellable = true) {
-            tpm2.cli.appLog.info { "confirmation on the Trezor cancelled from tpm2" }
+        appLog.debug { "Trezor asks to confirm on its screen" }
+        progress.status("Confirm on your Trezor…", cancellable = true) {
+            appLog.info { "confirmation on the Trezor cancelled from tpm2" }
             client?.cancel()
         }
     }
 
     override fun requestPin(type: PinMatrixRequest.PinMatrixRequestType?): String {
-        tpm2.cli.appLog.info { "Trezor asks for the PIN" }
-        return worker.ask { PinDialog(type).showDialog(worker.gui) } ?: throw TrezorCancelledException()
+        appLog.info { "Trezor asks for the PIN" }
+        val kind = when (type) {
+            PinMatrixRequest.PinMatrixRequestType.PinMatrixRequestType_NewFirst -> PinKind.NEW
+            PinMatrixRequest.PinMatrixRequestType.PinMatrixRequestType_NewSecond -> PinKind.NEW_AGAIN
+            else -> PinKind.CURRENT
+        }
+        return prompts.pin(kind) ?: throw TrezorCancelledException()
     }
 
     override fun requestPassphrase(): String? {
-        tpm2.cli.appLog.info { "Trezor asks for the passphrase" }
-        return when (val answer = worker.ask { PassphraseDialog().showDialog(worker.gui) }) {
-            is PassphraseDialog.Answer.Typed -> answer.passphrase
-            PassphraseDialog.Answer.OnDevice -> null
+        appLog.info { "Trezor asks for the passphrase" }
+        return when (val answer = prompts.passphrase()) {
+            is PassphraseAnswer.Typed -> answer.passphrase
+            PassphraseAnswer.OnDevice -> null
             null -> throw TrezorCancelledException()
         }
     }
@@ -138,3 +142,6 @@ internal class TuiDevice(private val worker: Worker) : SessionDevice, TrezorUi {
         const val CONNECT_TIMEOUT_MS = 120_000L
     }
 }
+
+/** The connected Trezor's ID and label, as recorded in vaults. */
+fun com.satoshilabs.trezor.lib.protobuf.Features.hint(): DeviceHint? = device_id?.let { DeviceHint(it, label ?: "") }

@@ -99,7 +99,7 @@ internal class SyncAddCommand : CliktCommand("add") {
     /** Signs in in the browser; the address can also be copied, and the answer pasted (a browser elsewhere). */
     private fun signIn(auth: tpm2.sync.GoogleAuth) {
         auth.startSignIn().use { session ->
-            val copied = tpm2.cli.tui.Clipboard().copy(session.url) == "Copied."
+            val copied = tpm2.app.SystemClipboard().copy(session.url) == "Copied."
             val opened = openBrowser(session.url)
             echo("Sign in to Google in the browser; tpm2 only gets access to the files it makes in your Drive.")
             echo(if (opened) "If no browser opened, open this address" + (if (copied) " (it's in the clipboard too):" else ":") else "Open this address in a browser" + (if (copied) " (it's in the clipboard):" else ":"))

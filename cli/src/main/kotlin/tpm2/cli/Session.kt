@@ -1,5 +1,6 @@
 package tpm2.cli
 
+import tpm2.app.hint
 import com.github.ajalt.clikt.core.CliktError
 import tpm2.sync.TargetResult
 import tpm2.sync.syncVault
@@ -62,8 +63,6 @@ class TrezorDeviceCipher(private val client: TrezorClient) : DeviceCipher {
     override fun deviceHint() = client.features.hint()
 }
 
-/** The connected Trezor's ID and label, as recorded in vaults. */
-fun com.satoshilabs.trezor.lib.protobuf.Features.hint(): DeviceHint? = device_id?.let { DeviceHint(it, label ?: "") }
 
 /** Finds the vault to open; fails early, before asking the user for anything, if there is none. */
 fun Target.requireVault(): VaultLocation {

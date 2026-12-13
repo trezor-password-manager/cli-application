@@ -31,6 +31,12 @@ import com.googlecode.lanterna.terminal.DefaultTerminalFactory
 import com.googlecode.lanterna.terminal.MouseCaptureMode
 import com.googlecode.lanterna.terminal.ansi.UnixLikeTerminal
 import tpm2.app.AppSession
+import tpm2.app.ConnectedTrezor
+import tpm2.app.FilePicker
+import tpm2.app.Notices
+import tpm2.app.SessionDevice
+import tpm2.app.SystemClipboard
+import tpm2.app.UsbDevice
 import tpm2.cli.SyncService
 import tpm2.sync.SignInRequiredException
 import tpm2.sync.TargetResult
@@ -46,35 +52,9 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.fileSize
 import kotlin.io.path.readText
 
-/** The Trezor for the length of a TUI run. */
-internal interface SessionDevice : DeviceCipher, AutoCloseable {
-    /** Ends the device session; the next call reconnects. */
-    fun disconnect()
-
-    /** With several Trezors connected, use one with an ID from [ids] (switching if needed). */
-    fun prefer(ids: Collection<String>) {}
-
-    /** The Trezor in use, if connected. */
-    fun current(): DeviceHint? = null
-
-    /** The IDs of the connected Trezors, without opening them. */
-    fun connectedIds(): List<String> = emptyList()
-
-    /** The connected Trezors with their labels. */
-    fun connectedDevices(): List<DeviceHint> = connectedIds().map { DeviceHint(it) }
-
-    /** The connected Trezors with whether each is unlocked (its PIN entered; `null`: unknown). */
-    fun connectedTrezors(): List<ConnectedTrezor> = connectedDevices().map { ConnectedTrezor(it) }
-}
-
-/**
- * A connected Trezor, and whether it's unlocked (its PIN entered); `null`: it didn't say.
- * [problem]: why it couldn't be read (e.g. still starting, or in use by another app).
- */
-internal data class ConnectedTrezor(val hint: DeviceHint, val unlocked: Boolean? = null, val problem: String? = null)
 
 /** Runs the full-screen interface until the user quits, starting with [target]'s folder and vault. */
-fun runTui(target: Target) = runTui(target, ::TuiDevice)
+fun runTui(target: Target) = runTui(target) { worker -> TuiPrompts(worker).let { UsbDevice(it, it) } }
 
 internal fun runTui(target: Target, newDevice: (Worker) -> SessionDevice) {
     // On Windows, the console it was started in (Lanterna can't use it on its own).
@@ -136,7 +116,10 @@ private class TuiApp(
 ) : AutoCloseable {
     private val worker = Worker(gui)
     private val device = newDevice(worker)
-    private val clipboard = Clipboard().also { EditField.clipboard = it }
+    private val clipboard = SystemClipboard().also { EditField.clipboard = it }
+    /** Choosing files and the fading messages, as the core's ports. */
+    private val files: FilePicker = TuiFilePicker(gui)
+    private val notices: Notices = TuiNotices(gui)
     /** The app without its UI: the open vault and the list as shown; this draws it. */
     private val session = AppSession()
     private val vault: Vault? get() = session.vault
@@ -279,7 +262,7 @@ private class TuiApp(
         val vault = vault
         val setup = SyncSetup(
             vault?.id, workspace.config.sync,
-            chooseFolder = { FolderChooserDialog("Folder to sync to", folder.path).showDialog(it) },
+            chooseFolder = { files.folder("Folder to sync to", folder.path.toString())?.let(::Path) },
             browse = { g, place -> browse(g, place) },
         )
         val paths = SettingsPaths(workspace.configPath, tpm2.cli.AppLog.file, folder.path)
@@ -402,7 +385,7 @@ private class TuiApp(
      */
     private fun checkout(gui: WindowBasedTextGUI, place: SyncTarget, provider: tpm2.sync.SyncProvider, v: RemoteVault): java.nio.file.Path? {
         val name = v.label.ifEmpty { v.id.take(8) }
-        val destination = FolderChooserDialog("Where to keep “$name” on this computer", folder.path).showDialog(gui) ?: return null
+        val destination = files.folder("Where to keep “$name” on this computer", folder.path.toString())?.let(::Path) ?: return null
         val target = AppFolder(destination)
         val vaultDir = target.vault(v.id).path
         val existed = java.nio.file.Files.exists(vaultDir)
@@ -1079,10 +1062,10 @@ private class TuiApp(
     /** Imports an export from another password manager: new entries are added, changed ones get a new version. */
     private fun import() {
         val vault = vault ?: return
-        val file = FileChooserDialog(
-            "Import from Bitwarden", downloadsOrHome(),
-            hintText = "In Bitwarden: File › Export vault, as .json (not the encrypted one) or .csv.",
-        ).showDialog(gui) ?: return
+        val file = files.openFile(
+            "Import from Bitwarden", downloadsOrHome().toString(),
+            hint = "In Bitwarden: File › Export vault, as .json (not the encrypted one) or .csv.",
+        )?.let(::Path) ?: return
         val result = attempt { BitwardenImport.parse(file.readText(), file.fileName.toString()) } ?: return
         if (result.entries.isEmpty()) {
             showError(gui, IllegalArgumentException("$file contains no entries to import."))
@@ -1122,7 +1105,7 @@ private class TuiApp(
     /** New › File: encrypts a file into the vault folder. The original stays where it is. */
     private fun addFile() {
         val vault = vault ?: return
-        val source = FileChooserDialog("Encrypt a file", lastDir).showDialog(gui) ?: return
+        val source = files.openFile("Encrypt a file", lastDir.toString())?.let(::Path) ?: return
         lastDir = source.parent ?: lastDir
         val total = runCatching { source.fileSize() }.getOrDefault(0)
         val file = attempt {
@@ -1135,7 +1118,7 @@ private class TuiApp(
     /** F7 in the edit window: encrypts a file into the vault, attached to [entry]. The original stays where it is. */
     private fun attachFile(entry: Entry): FileEntry? {
         val vault = vault ?: return null
-        val source = FileChooserDialog("Attach a file to “${entry.title}”", lastDir).showDialog(gui) ?: return null
+        val source = files.openFile("Attach a file to “${entry.title}”", lastDir.toString())?.let(::Path) ?: return null
         lastDir = source.parent ?: lastDir
         val total = runCatching { source.fileSize() }.getOrDefault(0)
         val file = attempt {
@@ -1171,7 +1154,7 @@ private class TuiApp(
             override fun reimport(file: FileEntry, fromPlace: Boolean): FileEntry? {
                 val source = if (fromPlace) null else {
                     val start = file.path?.let { Path(it).parent }?.takeIf { it.isDirectory() } ?: lastDir
-                    FileChooserDialog("Import “${file.name}” again", start).showDialog(gui)?.also { lastDir = it.parent ?: lastDir } ?: return null
+                    files.openFile("Import “${file.name}” again", start.toString())?.let(::Path)?.also { lastDir = it.parent ?: lastDir } ?: return null
                 }
                 val size = (source ?: file.path?.let { Path(it) })?.let { runCatching { it.fileSize() }.getOrNull() } ?: 0
                 val new = attempt {
@@ -1212,7 +1195,7 @@ private class TuiApp(
         file ?: return null
         // Suggested: the file's own name (where it came from), not its title.
         val fileName = file.path?.let { Path(it).fileName?.toString() } ?: file.name
-        val target = FileChooserDialog("Export “${file.name}”", lastDir, save = true, suggestedName = fileName).showDialog(gui) ?: return null
+        val target = files.saveFile("Export “${file.name}”", lastDir.toString(), fileName)?.let(::Path) ?: return null
         lastDir = target.parent ?: lastDir
         attempt {
             worker.run("Decrypting “${file.name}”…") { vault.exportFile(vaultFolder!!, file.id, target, progress(file.size)) }
@@ -1313,7 +1296,7 @@ private class TuiApp(
     }
 
     /** Feedback on the bottom line, fading (and in the log). */
-    private fun message(text: String, error: Boolean = false) = Toast.show(gui, text, error)
+    private fun message(text: String, error: Boolean = false) = if (error) notices.error(text) else notices.info(text)
 
     /** Runs [block], showing any error in a dialog; returns `null` on error. */
     private fun <T> attempt(block: () -> T): T? =

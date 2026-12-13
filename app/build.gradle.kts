@@ -15,5 +15,9 @@ kotlin {
         commonTest.dependencies {
             implementation(kotlin("test"))
         }
+        // The desktop's implementations of the ports, shared by the TUI and the GUI.
+        jvmMain.dependencies {
+            implementation(project(":trezor"))
+        }
     }
 }

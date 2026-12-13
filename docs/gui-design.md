@@ -68,6 +68,12 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   can't be read, the type shown, the counts, the selection, and what to say when nothing is
   selected; the rules are `ItemList`'s, tested without any UI. The TUI's table draws it and tells
   it when the selection moves.
+- **Step 2, ports** (done): `tpm2.app` `Ports.kt`: `DevicePrompts` (PIN, passphrase), `Progress`,
+  `Clipboard`, `FilePicker`, `Notices`, and `SessionDevice`. The desktop's implementations are in
+  `:app`'s jvmMain, for the TUI and the GUI alike: `UsbDevice` (the Trezor over USB: connecting,
+  reconnecting, choosing among several, waiting for one) and `SystemClipboard`. The TUI provides
+  the rest (`TuiPorts.kt`: its PIN and passphrase dialogs, the busy window, the file selectors, the
+  fading messages) and chooses files and shows messages through them.
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
   their own).
