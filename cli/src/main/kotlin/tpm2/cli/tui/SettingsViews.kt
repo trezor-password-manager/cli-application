@@ -157,7 +157,26 @@ internal class ComputerSettingsDialog(private val model: ComputerSettingsModel, 
                     addComponent(Label("s"))
                 })
                 row("Debug detail in the log", null, box(ComputerSettingsModel.Switch.DEBUG_LOG))
+                row("Browser extensions", null, Panel(LinearLayout(Direction.HORIZONTAL)).apply {
+                    addComponent(box(ComputerSettingsModel.Switch.BROWSER))
+                    addComponent(hint("may pair, then fill in logins (tpm2 browser install)"))
+                })
             }, FILL)
+            // The paired browsers, each with Remove (at once: it can't ask any more).
+            if (model.browsers.value.isNotEmpty()) {
+                addComponent(EmptySpace())
+                val paired = Form()
+                fun fill() {
+                    paired.removeAllComponents()
+                    for (b in model.browsers.value) {
+                        paired.row(b.name, null, KeyButton("Remove") { model.unpair(b.id); fill() })
+                    }
+                    if (model.browsers.value.isEmpty()) paired.note(hint("No browser paired."))
+                }
+                fill()
+                addComponent(heading("Paired browsers"))
+                addComponent(paired, FILL)
+            }
             // The files, in a narrower label column: the paths get the room.
             if (paths != null) {
                 addComponent(EmptySpace())
@@ -183,6 +202,7 @@ internal class ComputerSettingsDialog(private val model: ComputerSettingsModel, 
                 "Show details" to "the selected item under the list; off: the list\ntakes the room",
                 "Clear copied" to "seconds a copied password stays in the clipboard\n(${Settings.MIN_CLIPBOARD_SECONDS}–${Settings.MAX_CLIPBOARD_SECONDS})",
                 "Debug detail" to "more in the log, to find a problem; never secrets",
+                "Browser ext." to "a browser extension may pair (you allow it here), then\nask for the logins of the page shown; a password goes\nonly to its own site, through the Trezor if protected",
                 "Settings, Log" to "the files: select and Ctrl+C to copy a path",
             )
             ComputerSettingsModel.Action.SAVE -> model.save()

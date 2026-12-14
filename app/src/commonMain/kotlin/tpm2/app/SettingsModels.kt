@@ -21,6 +21,10 @@ interface ComputerConfig {
     /** Whether this computer syncs vault [vaultId]. */
     fun syncOn(vaultId: String): Boolean
     fun setSync(vaultId: String, on: Boolean)
+
+    /** The browser extensions paired here; [unpair] one, and it can't ask any more. */
+    val browsers: List<tpm2.vault.BrowserLink> get() = emptyList()
+    fun unpair(id: String) {}
 }
 
 /** What a sync place is like, and what's done with its sign-in, on this platform. */
@@ -156,10 +160,13 @@ class VaultSettingsModel(
     }
 }
 
-/** This computer's settings window (Tools › This computer): privacy mode, the list, the clipboard, the log. */
+/**
+ * This computer's settings window (Tools › This computer): privacy mode, the list, the clipboard,
+ * the log, browser extensions (and the ones paired: [unpair] one, at once).
+ */
 class ComputerSettingsModel(private val config: ComputerConfig) {
     enum class Action { HELP, SAVE, CANCEL }
-    enum class Switch { PRIVACY, SHOW_TIME, SHOW_DETAILS, DEBUG_LOG }
+    enum class Switch { PRIVACY, SHOW_TIME, SHOW_DETAILS, DEBUG_LOG, BROWSER }
 
     data class State(
         val switches: Map<Switch, Boolean>,
@@ -173,7 +180,10 @@ class ComputerSettingsModel(private val config: ComputerConfig) {
 
     private val stateFlow = config.settings.let { s ->
         MutableStateFlow(State(
-            mapOf(Switch.PRIVACY to s.privacyMode, Switch.SHOW_TIME to s.showTime, Switch.SHOW_DETAILS to s.showDetails, Switch.DEBUG_LOG to s.debugLog),
+            mapOf(
+                Switch.PRIVACY to s.privacyMode, Switch.SHOW_TIME to s.showTime, Switch.SHOW_DETAILS to s.showDetails,
+                Switch.DEBUG_LOG to s.debugLog, Switch.BROWSER to s.browser,
+            ),
             s.clipboardSeconds.toString(),
         ))
     }
@@ -183,6 +193,17 @@ class ComputerSettingsModel(private val config: ComputerConfig) {
     val keys = listOf(FormKey(Action.HELP, 1, "Help"), FormKey(Action.SAVE, 2, "Save"), FormKey(Action.CANCEL, 10, "Cancel"))
 
     fun set(switch: Switch, on: Boolean) { stateFlow.value = now.copy(switches = now.switches + (switch to on)) }
+
+    /** The browser extensions paired here. */
+    private val browsersFlow = MutableStateFlow(config.browsers)
+    val browsers: StateFlow<List<tpm2.vault.BrowserLink>> = browsersFlow.asStateFlow()
+
+    /** Unpairs browser [id] right away (not on Save): it can't ask any more. */
+    fun unpair(id: String) {
+        config.unpair(id)
+        browsersFlow.value = config.browsers
+        appLog.info { "browser $id unpaired" }
+    }
     fun setClipboardSeconds(text: String) { stateFlow.value = now.copy(clipboardSeconds = text, error = null) }
 
     /** Checks and saves them (the front end applies them then). */
@@ -190,6 +211,7 @@ class ComputerSettingsModel(private val config: ComputerConfig) {
         val settings = config.settings.copy(
             privacyMode = now.on(Switch.PRIVACY), showTime = now.on(Switch.SHOW_TIME), showDetails = now.on(Switch.SHOW_DETAILS),
             debugLog = now.on(Switch.DEBUG_LOG), clipboardSeconds = now.clipboardSeconds.toIntOrNull() ?: 0,
+            browser = now.on(Switch.BROWSER),
         )
         return saveChecked(settings, config) { stateFlow.value = now.copy(error = it) }.also { if (it) stateFlow.value = now.copy(done = true) }
     }

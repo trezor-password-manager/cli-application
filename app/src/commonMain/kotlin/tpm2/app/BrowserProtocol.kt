@@ -192,6 +192,8 @@ class BrowserSession(
             try {
                 val secret = revealed.latest.secret
                 appLog.info { "browser “${link?.name}”: the password of ${id.take(8)} filled in on ${BrowserMatch.host(url)}" }
+                // Said where tpm2 shows messages: nothing goes to a browser unseen.
+                notices.info("“${link?.name}” filled in “${entry.title}” on ${BrowserMatch.host(url)}")
                 ok {
                     put("username", entry.username)
                     put("password", secret.password)

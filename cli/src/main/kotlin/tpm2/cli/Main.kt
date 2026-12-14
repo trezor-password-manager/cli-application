@@ -505,6 +505,7 @@ fun main(args: Array<String>) {
         TuiCommand(), DeviceCommand(), InitCommand(), VaultsCommand(), LabelCommand(), ListCommand(), ShowCommand(), AddCommand(), EditCommand(), RemoveCommand(),
         ImportCommand(),
         SyncCommand().subcommands(SyncAddCommand(), SyncSwitchCommand(true), SyncSwitchCommand(false), SyncListCommand(), SyncRemoveCommand(), SyncVaultsCommand(), SyncCloneCommand()),
+        BrowserCommand().subcommands(BrowserInstallCommand()), BrowserHostCommand(),
     )
     // The command only, not its arguments (one may be a title or a search).
     val name = args.firstOrNull { it in command.registeredSubcommandNames() } ?: "tui"
