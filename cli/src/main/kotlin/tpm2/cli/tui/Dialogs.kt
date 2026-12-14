@@ -1,5 +1,6 @@
 package tpm2.cli.tui
 
+import tpm2.app.ItemText
 import tpm2.cli.appLog
 import com.googlecode.lanterna.SGR
 import com.googlecode.lanterna.TerminalSize
@@ -24,6 +25,7 @@ import tpm2.vault.FileEntry
 import tpm2.app.PinKind
 import tpm2.app.EntryFormModel
 import tpm2.app.FileFormModel
+import tpm2.app.RevealModel
 import tpm2.app.Clipboard
 import tpm2.app.ConnectedTrezor
 import tpm2.vault.FileStatus
@@ -472,105 +474,51 @@ internal class EntryDialog(
 }
 
 /**
- * Shows a revealed item (a login, card or seed), latest version first; PgUp/PgDn (or ←/→) page
- * through older versions. In privacy mode the secrets stay masked until F2. An unprotected entry's
- * older, protected versions, if left out, are shown with F9 (confirm on the Trezor).
+ * A revealed item's window (see [RevealModel]): the latest version first, PgUp/PgDn (or ←/→) page
+ * through older ones; in privacy mode the secrets stay masked until F2. It closes with what's next
+ * (edit, all versions, deleted), or nothing.
  */
 internal class RevealDialog(
-    private val entry: Entry, revealed: Revealed, clipboard: Clipboard, settings: Settings,
-    /** The files attached to the entry. */
-    attachedFiles: List<FileEntry> = emptyList(),
-    /** A click on an attached file: its edit window; the file as saved, or `null` if unchanged. */
-    editFile: ((FileEntry) -> FileChange?)? = null,
-) : ResultDialog<RevealDialog.Next>(revealed.latest.title) {
-    /**
-     * What to do after the window closes: [EDIT] the entry (its latest version), reveal [ALL] its
-     * versions, or [DELETE] it (confirmed already).
-     */
-    enum class Next { EDIT, ALL, DELETE }
-
-    private val kind = entry.kind
-    private val versions = revealed.versions
-    private var index = versions.lastIndex
-    private var hidden = settings.privacyMode
+    private val model: RevealModel,
+    /** A click on an attached file: its edit window; what was done there. */
+    private val editFile: ((FileEntry) -> FileChange?)? = null,
+) : ResultDialog<RevealModel.Next>(model.title) {
     private val header = Label("").addStyle(SGR.BOLD)
     private val changes = hint("")
-    private val title = Label("").setForegroundColor(Colors.title)
-    /** A login's username, a card's holder, a seed's wallet. */
-    private val username = Label("").setForegroundColor(Colors.username)
-    /** A login's URL, a card's brand and expiry, a seed's kind. */
-    private val url = Label("").setForegroundColor(Colors.url)
-    private val publicNote = Label("").setForegroundColor(Colors.note)
-    /** A login's password, a card's number. */
-    private val password = Label("").setForegroundColor(Colors.secret).addStyle(SGR.BOLD)
-    /** A login's 2FA key, a card's CVC. */
-    private val totpKey = Label("").setForegroundColor(Colors.secret)
-    /** A card's PIN, a seed's passphrase. */
-    private val pin = Label("").setForegroundColor(Colors.secret)
-    private val words = field(
-        rows = versions.maxOf { ItemText.wordGrid(it.secret.fields[ItemFields.MNEMONIC].orEmpty()).lines().size }.coerceIn(3, 9),
-    ).apply { secret = true }.setReadOnly(true)
-    private val secretNote = field(
-        rows = versions.maxOf { it.secret.note.lines().size }.coerceIn(2, 8),
-    ).apply { secret = true }.setReadOnly(true)
-    private val totpCode = TotpCode { versions[index].secret.totp }
-    /** Secret note, or Second note in an unprotected version. */
-    private val noteName = fieldName(noteLabel(true), Colors.secret)
-
-    private fun any(field: String) = versions.any { it.secret.fields[field].orEmpty().isNotEmpty() }
-    private fun anyPublic(field: String) = versions.any { it.fields[field].orEmpty().isNotEmpty() }
+    private var totpKey = ""
+    private val totpCode = TotpCode { totpKey }
+    /** Each row's name and value, by its place (which rows there are doesn't change while paging). */
+    private val names = mutableListOf<Label>()
+    private val values = mutableListOf<Component>()
 
     init {
         showsSecrets = true
+        val rows = model.rows
         val form = Form().apply {
             row("Version", null, header)
-            if (versions.size > 1) note(changes)
-            if (revealed.protectedLeftOut > 0) {
-                val n = revealed.protectedLeftOut
-                note(hint("${if (n == 1) "1 older version is" else "$n older versions are"} protected: F9 shows them too (confirm on the Trezor)."))
-            }
+            if (changesShown()) note(changes)
+            if (model.leftOut > 0) note(hint(model.leftOutText))
             note(EmptySpace())
-            row("Title", Colors.title, title)
-            when (kind) {
-                ItemKind.CARD -> {
-                    row("Card", Colors.url, url)
-                    if (anyPublic(ItemFields.HOLDER)) row("Holder", Colors.username, username)
+            for (r in rows) {
+                // A line before the secrets, and before the note.
+                if (r.look == RevealModel.Look.SECRET_MAIN || r.look == RevealModel.Look.WORDS) note(EmptySpace())
+                if (r.look == RevealModel.Look.SECRET_NOTE) note(EmptySpace())
+                val name = fieldName(r.name, color(r.look))
+                val value: Component = when (r.look) {
+                    RevealModel.Look.CODE -> totpCode
+                    RevealModel.Look.WORDS, RevealModel.Look.SECRET_NOTE -> field(rows = r.lines).apply { secret = true }.setReadOnly(true)
+                    else -> Label("").setForegroundColor(color(r.look)).also { if (r.look == RevealModel.Look.SECRET_MAIN) it.addStyle(SGR.BOLD) }
                 }
-                ItemKind.SEED -> {
-                    row("Seed", Colors.url, url)
-                    if (anyPublic(ItemFields.WALLET)) row("Wallet", Colors.username, username)
-                }
-                else -> {
-                    row("Username", Colors.username, username)
-                    row("URL", Colors.url, url)
-                }
+                names += name
+                values += value
+                row(name, value)
             }
-            if (versions.any { it.publicNote.isNotEmpty() }) row("Public note", Colors.note, publicNote)
-            note(EmptySpace())
-            when (kind) {
-                ItemKind.CARD -> {
-                    row("Number", Colors.secret, password)
-                    if (any(ItemFields.CVV)) row("CVC", Colors.secret, totpKey)
-                    if (any(ItemFields.PIN)) row("PIN", Colors.secret, pin)
-                }
-                ItemKind.SEED -> {
-                    row("Words", Colors.secret, words)
-                    if (any(ItemFields.PASSPHRASE)) row("Passphrase", Colors.secret, pin)
-                }
-                else -> {
-                    row("Password", Colors.secret, password)
-                    if (versions.any { it.secret.totp.isNotEmpty() }) {
-                        row("2FA key", Colors.secret, totpKey)
-                        row("2FA code", Colors.secret, totpCode)
-                    }
-                }
-            }
-            note(EmptySpace())
-            if (versions.any { it.secret.note.isNotEmpty() }) row(noteName, secretNote)
-            if (attachedFiles.isNotEmpty()) {
+            if (rows.none { it.look == RevealModel.Look.SECRET_NOTE }) note(EmptySpace())
+            val files = model.state.value.files
+            if (files.isNotEmpty()) {
                 val none = hint("")
                 lateinit var buttons: AttachedFiles
-                buttons = AttachedFiles(attachedFiles.toMutableList(), editFile) { if (buttons.buttons.isEmpty()) none.text = "none" }
+                buttons = AttachedFiles(files.toMutableList(), { f -> edited(f) }) { if (buttons.buttons.isEmpty()) none.text = "none" }
                 row("Attached files", Colors.title, Panel(LinearLayout(Direction.HORIZONTAL)).apply {
                     addComponent(buttons)
                     addComponent(none)
@@ -580,140 +528,74 @@ internal class RevealDialog(
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 addComponent(form, FILL)
-                if (kind == ItemKind.SEED) {
+                if (model.entry.kind == ItemKind.SEED) {
                     addComponent(EmptySpace())
                     BACKUP_ADVICE.forEach { addComponent(hint(it)) }
                 }
             },
         )
-        val current = { versions[index] }
-        lateinit var keys: () -> Array<Key>
-        keys = {
-            listOfNotNull(
-                Key(KeyType.F2, if (hidden) "Show" else "Hide") {
-                    hidden = !hidden
-                    show()
-                    setKeys(*keys())
-                },
-                when (kind) {
-                    ItemKind.CARD -> Key(KeyType.F3, "Copy number") {
-                        toast(clipboard.copySecret(current().secret.fields[ItemFields.NUMBER].orEmpty(), "Card number"))
-                    }
-                    ItemKind.SEED -> null // written down, not pasted
-                    else -> Key(KeyType.F3, "Copy password") { toast(clipboard.copySecret(current().secret.password)) }
-                },
-                Key(KeyType.F4, "Edit") { finish(Next.EDIT) },
-                when {
-                    kind == ItemKind.CARD && any(ItemFields.CVV) -> Key(KeyType.F5, "Copy CVC") {
-                        val cvv = current().secret.fields[ItemFields.CVV].orEmpty()
-                        toast(if (cvv.isEmpty()) "This version has no CVC." else clipboard.copySecret(cvv, "CVC"))
-                    }
-                    kind == ItemKind.LOGIN && versions.any { it.secret.totp.isNotEmpty() } -> Key(KeyType.F5, "Copy code") {
-                        toast(totpCode.code?.let { clipboard.copySecret(it, "2FA code") } ?: "This version has no 2FA key.")
-                    }
-                    else -> null
-                },
-                if (kind == ItemKind.LOGIN) {
-                    Key(KeyType.F6, "Copy user") { toast(clipboard.copy(current().username).let { if (it == "Copied.") "Username copied." else it }) }
-                } else null,
-                Key(KeyType.F8, "Delete") {
-                    if (confirmDeleteEntry(textGUI as WindowBasedTextGUI, entry)) finish(Next.DELETE)
-                }.danger(),
-                if (revealed.protectedLeftOut > 0) Key(KeyType.F9, "All versions") { finish(Next.ALL) } else null,
-                cancelKey("Close"),
-            ).toTypedArray()
-        }
-        setKeys(*keys())
         defaultAction = { close() }
-        show()
+        draw()
+    }
+
+    private fun changesShown() = model.changes.isNotEmpty()
+
+    private fun color(look: RevealModel.Look) = when (look) {
+        RevealModel.Look.TITLE -> Colors.title
+        RevealModel.Look.USERNAME -> Colors.username
+        RevealModel.Look.URL -> Colors.url
+        RevealModel.Look.NOTE -> Colors.note
+        else -> Colors.secret
+    }
+
+    /** Draws the version shown: the header, what changed, the rows' values (masked while hidden), the keys. */
+    private fun draw() {
+        header.text = model.header(::formatTime)
+        changes.text = model.changes
+        model.rows.forEachIndexed { i, r ->
+            names.getOrNull(i)?.text = r.name
+            when (val value = values.getOrNull(i)) {
+                is TotpCode -> { totpKey = r.value; value.update() }
+                is TextBox -> value.text = r.value
+                is Label -> value.text = r.value
+                else -> {}
+            }
+        }
+        setKeys(*model.keys.map { key -> Key(KeyType.entries[KeyType.F1.ordinal + key.fKey - 1], key.label) { press(key.action) }.apply { if (key.danger) danger() } }.toTypedArray())
+    }
+
+    private fun edited(file: FileEntry): FileChange? {
+        val change = editFile?.invoke(file)
+        when (change) {
+            is FileChange.Saved -> model.fileChanged(file.id, change.file)
+            FileChange.Deleted -> model.fileChanged(file.id, null)
+            null -> {}
+        }
+        return change
+    }
+
+    private fun press(action: RevealModel.Action) {
+        when (action) {
+            RevealModel.Action.SHOW, RevealModel.Action.HIDE -> model.toggleHidden()
+            RevealModel.Action.COPY_SECRET -> model.copySecret()
+            RevealModel.Action.EDIT -> model.then(RevealModel.Next.EDIT)
+            RevealModel.Action.COPY_SECOND -> model.copySecond()
+            RevealModel.Action.COPY_USER -> model.copyUser()
+            RevealModel.Action.DELETE -> if (confirmDeleteEntry(textGUI as WindowBasedTextGUI, model.entry)) model.delete()
+            RevealModel.Action.ALL_VERSIONS -> model.then(RevealModel.Next.ALL)
+            RevealModel.Action.CLOSE -> return cancel()
+        }
+        val s = model.state.value
+        s.next?.takeIf { s.closed }?.let { return finish(it) }
+        draw()
     }
 
     override fun handleInput(key: KeyStroke): Boolean = when {
         // On the file buttons, left and right move between them (as in the edit window).
         focusedInteractable is Button && key.keyType in listOf(KeyType.ArrowLeft, KeyType.ArrowRight) -> super.handleInput(key)
-        key.keyType == KeyType.PageUp || key.keyType == KeyType.ArrowLeft -> true.also { page(-1) }
-        key.keyType == KeyType.PageDown || key.keyType == KeyType.ArrowRight -> true.also { page(+1) }
+        key.keyType == KeyType.PageUp || key.keyType == KeyType.ArrowLeft -> true.also { model.page(-1); draw() }
+        key.keyType == KeyType.PageDown || key.keyType == KeyType.ArrowRight -> true.also { model.page(+1); draw() }
         else -> super.handleInput(key)
-    }
-
-    private fun page(step: Int) {
-        val next = (index + step).coerceIn(0, versions.lastIndex)
-        if (next == index) return
-        index = next
-        show()
-    }
-
-    /** What changed from [previous] to [v], in words. */
-    private fun changed(v: Version, previous: Version): List<String> {
-        val own = when (kind) {
-            ItemKind.LOGIN, ItemKind.FILE -> listOfNotNull(
-                "username".takeIf { v.username != previous.username },
-                "URL".takeIf { v.url != previous.url },
-                "password".takeIf { v.secret.password != previous.secret.password },
-                "2FA key".takeIf { v.secret.totp != previous.secret.totp },
-            )
-            else -> ItemText.fieldNames.mapNotNull { (key, name) ->
-                name.takeIf { (v.fields[key] ?: v.secret.fields[key]) != (previous.fields[key] ?: previous.secret.fields[key]) }
-            }
-        }
-        return listOfNotNull("title".takeIf { v.title != previous.title }) + own + listOfNotNull(
-            "public note".takeIf { v.publicNote != previous.publicNote },
-            "secret note".takeIf { v.secret.note != previous.secret.note },
-            (if (v.protected) "protected" else "unprotected").takeIf { v.protected != previous.protected },
-        )
-    }
-
-    private fun show() {
-        val v = versions[index]
-        header.text = buildString {
-            append("${index + 1} of ${versions.size}")
-            if (index == versions.lastIndex) append(" (latest)")
-            append(" · ${formatTime(v.modified)}")
-            if (!v.protected) append(" · unprotected")
-            if (versions.size > 1) append("   PgUp/PgDn")
-        }
-        val previous = versions.getOrNull(index - 1)
-        changes.text = when {
-            previous == null -> if (versions.size > 1) "First version. PgDn: newer." else ""
-            else -> "Changed: " + changed(v, previous).joinToString(", ").ifEmpty { "nothing" }
-        }
-        title.text = v.title
-        publicNote.text = v.publicNote.lines().joinToString(" ")
-        secretNote.text = v.secret.note
-        noteName.text = noteLabel(v.protected)
-        val s = v.secret.fields
-        fun secret(value: String?, dots: Int) = when {
-            value.isNullOrEmpty() -> "none"
-            hidden -> "•".repeat(dots)
-            else -> value
-        }
-        when (kind) {
-            ItemKind.CARD -> {
-                username.text = v.fields[ItemFields.HOLDER].orEmpty()
-                url.text = ItemText.card(v.fields)
-                val number = s[ItemFields.NUMBER].orEmpty()
-                password.text = if (hidden) "•••• •••• •••• ${number.takeLast(4)}" else PaymentCard.grouped(number)
-                totpKey.text = secret(s[ItemFields.CVV], 3)
-                pin.text = secret(s[ItemFields.PIN], 4)
-            }
-            ItemKind.SEED -> {
-                username.text = v.fields[ItemFields.WALLET].orEmpty()
-                url.text = ItemText.seed(v.fields)
-                words.text = if (hidden) "Hidden: F2 shows the words." else ItemText.wordGrid(s[ItemFields.MNEMONIC].orEmpty())
-                pin.text = secret(s[ItemFields.PASSPHRASE], 8)
-            }
-            else -> {
-                username.text = v.username
-                url.text = v.url
-                password.text = if (hidden) "•".repeat(12) else v.secret.password
-                totpKey.text = when {
-                    v.secret.totp.isEmpty() -> "none"
-                    hidden -> "•".repeat(12)
-                    else -> v.secret.totp
-                }
-                totpCode.update()
-            }
-        }
     }
 }
 

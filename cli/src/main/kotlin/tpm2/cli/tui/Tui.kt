@@ -1,5 +1,6 @@
 package tpm2.cli.tui
 
+import tpm2.app.ItemText
 import tpm2.sync.RemoteVault
 import tpm2.sync.cloneVault
 import tpm2.sync.remoteVaults
@@ -34,6 +35,7 @@ import tpm2.app.AppSession
 import tpm2.app.AppPorts
 import tpm2.app.EntryFormModel
 import tpm2.app.FileFormModel
+import tpm2.app.RevealModel
 import tpm2.app.CardFormModel
 import tpm2.app.ItemFormModel
 import tpm2.app.SeedFormModel
@@ -872,11 +874,12 @@ private class TuiApp(
         while (true) {
             val revealed = act { reveal(entry.id, all) } ?: return
             revealed.use {
-                when (RevealDialog(entry, it, clipboard, settings, vault.attachedFiles(entry.id), editFile = { file -> editFile(file, fromOwner = true) }).showDialog(gui)) {
+                val model = RevealModel(session, entry, it, settings.privacyMode, vault.attachedFiles(entry.id))
+                when (RevealDialog(model, editFile = { file -> editFile(file, fromOwner = true) }).showDialog(gui)) {
                     // F4 there: edit, with the secrets revealed already (no second confirmation).
-                    RevealDialog.Next.EDIT -> return edit(entry, already = it)
-                    RevealDialog.Next.ALL -> all = true
-                    RevealDialog.Next.DELETE -> return remove(entry)
+                    RevealModel.Next.EDIT -> return edit(entry, already = it)
+                    RevealModel.Next.ALL -> all = true
+                    RevealModel.Next.DELETED -> return drawList()
                     null -> return
                 }
             }

@@ -1,5 +1,6 @@
 package tpm2.cli
 
+import tpm2.app.ItemText
 import com.github.ajalt.clikt.core.*
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.multiple
@@ -16,7 +17,6 @@ import tpm2.vault.VaultLocation
 import tpm2.vault.Entry
 import tpm2.vault.ItemFields
 import tpm2.vault.ItemKind
-import tpm2.cli.tui.ItemText
 import tpm2.vault.EntryQuery
 import tpm2.vault.PasswordGenerator
 import tpm2.vault.Settings
