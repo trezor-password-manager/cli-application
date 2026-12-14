@@ -235,7 +235,7 @@ class TuiTest {
                 terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 0, at))
             }
         }
-        click(dialog, "▼")
+        click(dialog, "▼", last = true) // the folder's (the list's sorted heading has one too)
         val popup = waitFor(terminal) { "Open another folder" in it }
         val bottom = dialog.lines().indexOfLast { "F10 Quit" in it } + 1
         assertTrue(popup.lines().indexOfLast { "/other" in it } > bottom, "the item hangs out of the dialog:\n$popup")
@@ -272,7 +272,7 @@ class TuiTest {
         }
         terminal.addInput(KeyStroke('v', false, true)); terminal.addInput(KeyStroke('v', false, false)) // Vault › Vault settings
         click(waitFor(terminal) { "F6 Change vault" in it }, "F6 Change vault")
-        click(waitFor(terminal) { "Open a vault" in it && "▼" in it }, "▼")
+        click(waitFor(terminal) { "Open a vault" in it && "▼" in it }, "▼", last = true) // the folder's
         click(waitFor(terminal) { "Open another folder" in it }, "/other", last = true)
         waitFor(terminal) { "First" in it }
         Thread.sleep(4000) // past the "Settings saved" message fading away
