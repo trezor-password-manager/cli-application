@@ -134,7 +134,9 @@ class TuiTest {
         // Settings: the check box looks like a field.
         terminal.addInput(KeyStroke('v', false, true)); terminal.addInput(KeyStroke('v', false, false)) // Vault › Vault settings
         waitFor(terminal) { "F6 Change vault" in it }
-        terminal.addInput(KeyStroke('2', false, true)) // This computer
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "F6 Change vault" !in it }
+        terminal.addInput(KeyStroke(KeyType.F9)) // Tools › This computer
         val settings = waitFor(terminal) { "Privacy mode" in it }
         val box = settings.lines().indexOfFirst { "[" in it && ("rivacy" in it) }
         if (box >= 0) {
@@ -439,7 +441,7 @@ class TuiTest {
         waitFor(terminal) { "Edit entry" !in it }
         // Revealed: the version is a row like the others, and the code shows.
         terminal.addInput(KeyStroke(KeyType.F2))
-        val shown = waitFor(terminal) { "2FA code" in it && "Version" in it }
+        val shown = waitFor(terminal) { "2FA code" in it && revealed(it) }
         val lines = shown.lines()
         val versionAt = lines.indexOfFirst { "Version " in it && "of 2" in it }
         val versionLine = lines[versionAt]
@@ -524,8 +526,8 @@ class TuiTest {
         assertTrue(Regex("""Last read +not recorded""").containsMatchIn(saved), saved)
         val before = trezor.confirmations
         terminal.addInput(KeyStroke(KeyType.Enter))
-        val shown = waitFor(terminal) { "unprotected" in it && "Version" in it }
-        assertTrue(shown.lines().any { "Version" in it && "unprotected" in it }, shown)
+        val shown = waitFor(terminal) { "unprotected" in it && revealed(it) }
+        assertTrue(shown.lines().any { revealed(it) && "unprotected" in it }, shown)
         terminal.addInput(KeyStroke(KeyType.F4))
         val editing = waitFor(terminal) { "Edit entry" in it }
         assertTrue(editing.lines().any { "Protect" in it && "[ ]" in it }, editing)
@@ -533,7 +535,7 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { "Edit entry" !in it }
         terminal.addInput(KeyStroke(KeyType.F3))
-        val copied = waitFor(terminal) { "copied" in it.lines().last() && Regex("""Last read +\d{4}-""").containsMatchIn(it) }
+        val copied = waitFor(terminal) { it.lines().takeLast(2).any { l -> "copied" in l } && Regex("""Last read +\d{4}-""").containsMatchIn(it) }
         assertTrue(Regex("""Last read +\d{4}-""").containsMatchIn(copied), copied)
         assertEquals(before, trezor.confirmations, "nothing asked the Trezor")
         // Both just added or read: neither is unused.
@@ -687,12 +689,12 @@ class TuiTest {
 
         // Revealed: the number masked until F2.
         terminal.addInput(KeyStroke(KeyType.Enter))
-        val shown = waitFor(terminal) { "Number" in it && "Version" in it }
+        val shown = waitFor(terminal) { "Number" in it && revealed(it) }
         assertTrue(shown.lines().any { "Number" in it && "•••• •••• •••• 1111" in it }, shown)
         terminal.addInput(KeyStroke(KeyType.F2))
         assertTrue("4111 1111 1111 1111" in waitFor(terminal) { "4111 1111 1111 1111" in it })
         terminal.addInput(KeyStroke(KeyType.Escape))
-        waitFor(terminal) { "Version" !in it }
+        waitFor(terminal) { !revealed(it) }
 
         // F6: one type at a time, on the line under the search (not in the key bar); the one shown highlighted.
         val types = waitFor(terminal) { it.lines().any { l -> "F6 type: all | passwords | cards | seeds | files" in l } }
@@ -765,13 +767,13 @@ class TuiTest {
         assertTrue("aren't copied" in waitFor(terminal) { "aren't copied" in it })
 
         terminal.addInput(KeyStroke(KeyType.Enter))
-        val hidden = waitFor(terminal) { "Words" in it && "Version" in it }
+        val hidden = waitFor(terminal) { "Words" in it && revealed(it) }
         assertTrue("F2 shows the words" in hidden && "sausage" !in hidden, hidden)
         terminal.addInput(KeyStroke(KeyType.F2))
         val words = waitFor(terminal) { "sausage" in it }
         assertTrue(Regex(""" 1 legal +2 winner +3 thank +4 year""").containsMatchIn(words), words)
         terminal.addInput(KeyStroke(KeyType.Escape))
-        waitFor(terminal) { "Version" !in it }
+        waitFor(terminal) { !revealed(it) }
 
         // One that doesn't check out is saved all the same, marked not valid.
         terminal.addInput(KeyStroke(KeyType.F7))
@@ -796,18 +798,18 @@ class TuiTest {
         val (terminal, ui) = start()
         waitFor(terminal) { "GitHub" in it && "Black belt" in it }
         terminal.addInput(KeyStroke(KeyType.Enter))
-        val shown = waitFor(terminal) { "F8 Delete" in it && "Version" in it }
+        val shown = waitFor(terminal) { "F8 Delete" in it && revealed(it) }
         assertEquals(TextColor.ANSI.RED, cellAt(terminal, shown, "F8 Delete", offset = 3).backgroundColor, shown)
         assertTrue("Older" !in shown && "Newer" !in shown, shown)
         terminal.addInput(KeyStroke(KeyType.F8))
         waitFor(terminal) { "Delete “GitHub”" in it }
         terminal.addInput(KeyStroke(KeyType.Escape)) // no: back in the window
         val back = waitFor(terminal) { "Delete “GitHub”" !in it }
-        assertTrue("F8 Delete" in back && "Version" in back, back)
+        assertTrue("F8 Delete" in back && revealed(back), back)
         terminal.addInput(KeyStroke(KeyType.F8))
         waitFor(terminal) { "Delete “GitHub”" in it }
         terminal.addInput(KeyStroke(KeyType.F8))
-        val gone = waitFor(terminal) { "Version" !in it && "0 of 0" in it }
+        val gone = waitFor(terminal) { !revealed(it) && "0 of 0" in it }
         assertTrue("GitHub" !in gone.lines().filter { "│" in it }.joinToString(), gone)
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
@@ -846,14 +848,14 @@ class TuiTest {
         // The view shows it too, and a click there opens it as well.
         terminal.addInput(KeyStroke(KeyType.Home))
         terminal.addInput(KeyStroke(KeyType.Enter))
-        val shown = waitFor(terminal) { "Version" in it && "prod-api-gateway-…te.pem" in it }
+        val shown = waitFor(terminal) { revealed(it) && "prod-api-gateway-…te.pem" in it }
         assertTrue(shown.lines().any { "Attached files" in it && "prod-api-gateway-…te.pem" in it }, shown)
         terminal.addInput(KeyStroke(KeyType.Tab)) // the only button: it takes the focus
         waitFor(terminal) { s -> cellAt(terminal, s, "prod-api-gateway-…", last = true).backgroundColor == Colors.focusedBackground }
         terminal.addInput(KeyStroke(KeyType.Enter))
         waitFor(terminal) { "Edit file" in it }
         terminal.addInput(KeyStroke(KeyType.Escape))
-        waitFor(terminal) { "Edit file" !in it && "Version" in it }
+        waitFor(terminal) { "Edit file" !in it && revealed(it) }
         terminal.addInput(KeyStroke(KeyType.Escape))
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
@@ -877,7 +879,7 @@ class TuiTest {
         openFromDialog(terminal)
         waitFor(terminal) { "Prod API" in it && "Black belt" in it }
         terminal.addInput(KeyStroke(KeyType.Enter))
-        waitFor(terminal) { "Version" in it && it.lines().any { l -> "Attached files" in l && "server.key" in l } }
+        waitFor(terminal) { revealed(it) && it.lines().any { l -> "Attached files" in l && "server.key" in l } }
         // Down (past the secret note) to the first file, right to the second.
         val focused = { s: String, name: String -> cellAt(terminal, s, " $name ", last = true, offset = 1).backgroundColor == Colors.focusedBackground }
         repeat(5) {
@@ -893,7 +895,7 @@ class TuiTest {
         val edit = waitFor(terminal) { "Edit file" in it }
         assertTrue(edit.lines().any { "server.key" in it && "Title" in it }, "Enter opens the focused file\n$edit")
         terminal.addInput(KeyStroke(KeyType.Escape))
-        waitFor(terminal) { "Edit file" !in it && "Version" in it }
+        waitFor(terminal) { "Edit file" !in it && revealed(it) }
         terminal.addInput(KeyStroke(KeyType.Escape))
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
@@ -1015,10 +1017,10 @@ class TuiTest {
             Thread.sleep(200)
         }
         terminal.addInput(KeyStroke(KeyType.Enter))
-        val shown = waitFor(terminal) { "Version" in it && "svc" in it }
-        assertTrue("Version" in shown && "Edit file" !in shown.lines().first { "Prod API" in it && "──" in it }, "the item's window\n$shown")
+        val shown = waitFor(terminal) { revealed(it) && "svc" in it }
+        assertTrue(revealed(shown) && "Edit file" !in shown.lines().first { "Prod API" in it && "──" in it }, "the item's window\n$shown")
         terminal.addInput(KeyStroke(KeyType.Escape))
-        val back = waitFor(terminal) { "Version" !in it && "Edit file" in it }
+        val back = waitFor(terminal) { !revealed(it) && "Edit file" in it }
         assertTrue("Belongs to" in back, back)
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { "Edit file" !in it }
@@ -1081,9 +1083,7 @@ class TuiTest {
         val listRows = password.lines().count { it.startsWith("│") }
 
         // Settings › This computer: details off; the list takes their room.
-        terminal.addInput(KeyStroke(KeyType.F9))
-        waitFor(terminal) { "Protect new entries" in it }
-        terminal.addInput(KeyStroke('2', false, true)) // Alt+2: This computer
+        terminal.addInput(KeyStroke(KeyType.F9)) // Tools › This computer
         val page = waitFor(terminal) { "Show details under the list" in it }
         fun boxFocused(screen: String): Boolean {
             val row = screen.lines().indexOfFirst { "Show details under the list" in it }
@@ -1320,11 +1320,20 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.Enter))
     }
 
+    /** The reveal window is open: its "Version  1 of 1" row (the details say "Versions"). */
+    private fun revealed(screen: String) = Regex("""Version +\d+ of \d+""").containsMatchIn(screen)
+
     private fun waitFor(terminal: DefaultVirtualTerminal, condition: (String) -> Boolean): String {
         val deadline = System.currentTimeMillis() + 10_000
         while (true) {
             val text = screenText(terminal)
-            if (condition(text) || System.currentTimeMillis() > deadline) return text
+            if (condition(text)) return text
+            if (System.currentTimeMillis() > deadline) {
+                val at = Throwable().stackTrace.first { it.methodName != "waitFor" }
+                val threads = Thread.getAllStackTraces().filter { it.key.name.startsWith("Thread-") }
+                    .map { (t, st) -> t.name + "\n" + st.take(40).joinToString("\n") }.joinToString("\n\n")
+                throw AssertionError("Waited in vain (${at.methodName}:${at.lineNumber}) on:\n$text\n$threads")
+            }
             Thread.sleep(100)
         }
     }

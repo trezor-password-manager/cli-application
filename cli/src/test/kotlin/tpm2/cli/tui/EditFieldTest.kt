@@ -62,6 +62,15 @@ class EditFieldTest {
     }
 
     @Test
+    fun altLettersTypeNothing() {
+        val f = field("Personal")
+        assertEquals(com.googlecode.lanterna.gui2.Interactable.Result.UNHANDLED, f.handleKeyStroke(KeyStroke('2', false, true)))
+        assertEquals("Personal", f.text, "Alt+2 is the window's")
+        f.type("2")
+        assertEquals("Personal2", f.text)
+    }
+
+    @Test
     fun typingAndDeletingReplaceTheSelection() {
         val f = field("hello world")
         f.press(KeyType.ArrowLeft, shift = true, times = 5)

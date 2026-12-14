@@ -57,6 +57,8 @@ internal open class EditField(
     override fun handleKeyStroke(key: KeyStroke): Interactable.Result {
         if (key is MouseAction) return mouse(key)
         if (key.keyType == KeyType.F10 && key.isShiftDown) return Interactable.Result.HANDLED.also { contextMenu(caretOnScreen()) }
+        // Alt+letter is the window's (menus): it types nothing (Alt+2 isn't "2").
+        if (key.isAltDown && key.keyType == KeyType.Character) return Interactable.Result.UNHANDLED
         val ctrl = key.isCtrlDown && !key.isAltDown && key.keyType == KeyType.Character
         if (ctrl) {
             when (key.character.lowercaseChar()) {
