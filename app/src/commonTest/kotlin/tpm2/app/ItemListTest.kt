@@ -44,6 +44,16 @@ class ItemListTest {
     }
 
     @Test
+    fun aSecondSearchAddsItsMatches() {
+        val either = ItemList.of(true, all, "github", null, null, orSearch = "type:card")
+        assertEquals(listOf("Visa", "GitHub"), either.items.map { it.title }, "either one's matches, once each")
+        assertEquals(listOf("GitHub"), ItemList.of(true, all, "github", null, null, orSearch = "  ").items.map { it.title }, "an empty second: just the first")
+        assertEquals(listOf("Bank"), ItemList.of(true, all, "", null, null, orSearch = "bank").items.map { it.title }, "an empty first: just the second")
+        assertEquals("type:card", either.orSearch)
+        assertTrue(ItemList.of(true, all, "github", null, null, orSearch = "nosuchfield:x").searchError != null, "either can't be read: said")
+    }
+
+    @Test
     fun aSearchThatCantBeReadSaysWhy() {
         val list = ItemList.of(true, all, "nosuchfield:x", null, "g")
         assertTrue(list.items.isEmpty())

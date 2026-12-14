@@ -61,7 +61,7 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
 
 - **Commands** (done): `tpm2.app.Commands` holds each command's ID, menu and group, label,
   shortcuts, F-key bar label, when it's enabled or ticked, and why it's refused. The TUI builds its
-  menu bar (Vault, New, Item, View, Tools; Help on the right, as in KeePassXC), the F-key bar and its
+  menu bar (Vault, New, Item, View, Tools, Help), the F-key bar and its
   shortcuts from it; the GUI will with Compose's `MenuBar`.
 - **Step 1, the list** (done): `tpm2.app.AppSession` holds the open vault and `list:
   StateFlow<ListState>`: the items shown (entries and files, newest first), the search and why it

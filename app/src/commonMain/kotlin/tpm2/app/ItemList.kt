@@ -14,6 +14,8 @@ data class ListState(
     /** How many items there are of the type shown (the search left aside). */
     val total: Int = 0,
     val search: String = "",
+    /** A second search, its matches added ("or"); `null`: none (one search field). */
+    val orSearch: String? = null,
     /** Why the search can't be read (e.g. an unknown field); nothing is shown then. */
     val searchError: String? = null,
     /** The type shown; `null`: all. */
@@ -32,11 +34,14 @@ data class ListState(
         else -> "${items.size} of $total"
     }
 
+    /** Something is searched for (in either field). */
+    val searching: Boolean get() = search.isNotBlank() || !orSearch.isNullOrBlank()
+
     /** What to say where the details go when nothing is selected. */
     val emptyText: String get() = when {
         !vaultOpen -> "No vault open: Vault › Open or change vault (Alt+V, O) opens one."
-        items.isEmpty() && search.isEmpty() && typeFilter == null -> "The vault is empty. Press F7 to add an item."
-        items.isEmpty() && search.isEmpty() -> "No ${typeFilter!!.plural.lowercase()} yet. Press F7 to add one, F6 to see the others."
+        items.isEmpty() && !searching && typeFilter == null -> "The vault is empty. Press F7 to add an item."
+        items.isEmpty() && !searching -> "No ${typeFilter!!.plural.lowercase()} yet. Press F7 to add one, F6 to see the others."
         else -> "Nothing selected."
     }
 }
@@ -67,17 +72,18 @@ fun formatSize(bytes: Long): String {
 /** The list's rules: which items show, in what order, and which is selected. */
 internal object ItemList {
     /** The list for [items] (all the vault's, files as items), keeping the selection if it's still shown. */
-    fun of(vaultOpen: Boolean, items: List<Entry>, search: String, typeFilter: ItemKind?, selectedId: String?): ListState {
-        if (!vaultOpen) return ListState(search = search, typeFilter = typeFilter)
+    fun of(vaultOpen: Boolean, items: List<Entry>, search: String, typeFilter: ItemKind?, selectedId: String?, orSearch: String? = null): ListState {
+        if (!vaultOpen) return ListState(search = search, orSearch = orSearch, typeFilter = typeFilter)
         val ofType = items.filter { typeFilter == null || it.kind == typeFilter }
-        val query = try {
-            EntryQuery.parse(search)
+        // Each search that's filled in; an item shows if it matches any ("or"). None: all show.
+        val queries = try {
+            listOfNotNull(search, orSearch).filter { it.isNotBlank() }.map(EntryQuery::parse)
         } catch (e: IllegalArgumentException) {
-            return ListState(true, emptyList(), ofType.size, search, e.message ?: "Can't read the search", typeFilter, null)
+            return ListState(true, emptyList(), ofType.size, search, orSearch, e.message ?: "Can't read the search", typeFilter, null)
         }
-        val shown = ofType.filter(query::matches).sortedWith(NEWEST_FIRST)
+        val shown = ofType.filter { e -> queries.isEmpty() || queries.any { it.matches(e) } }.sortedWith(NEWEST_FIRST)
         // The selection stays if it's still shown; else the first item.
         val selected = selectedId?.takeIf { id -> shown.any { it.id == id } } ?: shown.firstOrNull()?.id
-        return ListState(true, shown, ofType.size, search, null, typeFilter, selected)
+        return ListState(true, shown, ofType.size, search, orSearch, null, typeFilter, selected)
     }
 }
