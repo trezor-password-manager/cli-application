@@ -746,8 +746,9 @@ java -jar cli/build/libs/tpm2.jar list
 
 **The desktop GUI** (new, in progress; Compose): it starts with the vault window (the vault used
 last highlighted), shows the items, the search, the types and the details, reveals an item (Enter
-or a double click) and copies. Editing, adding and the settings come next: until then `tpm2` does
-them. The JAR holds the native graphics library of the
+or a double click) and copies, adds and edits passwords, cards and seeds (F7, F4) and deletes (F8).
+Files, importing and the settings come next: until then `tpm2` does them. The JAR holds the
+native graphics library of the
 system it's built on:
 
 ```sh

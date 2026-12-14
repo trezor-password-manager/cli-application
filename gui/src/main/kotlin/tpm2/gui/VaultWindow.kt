@@ -54,7 +54,7 @@ fun VaultWindow(gui: Gui, model: VaultChoiceModel) {
         onDismiss = { gui.chooseAction(VaultChoiceModel.Action.CANCEL) },
         keys = model.keys.map { k ->
             DialogKey("F${k.fKey}", k.label, enabled = k.action != VaultChoiceModel.Action.OPEN || state.row != null,
-                primary = k.action == VaultChoiceModel.Action.OPEN) { gui.chooseAction(k.action) }
+                primary = k.action == VaultChoiceModel.Action.OPEN, positive = k.action == VaultChoiceModel.Action.OPEN) { gui.chooseAction(k.action) }
         },
         maxWidth = 860.dp,
         minWidth = 800.dp, // the keys in one line

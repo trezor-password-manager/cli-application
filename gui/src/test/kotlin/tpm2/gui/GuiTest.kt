@@ -22,6 +22,7 @@ import kotlin.io.path.writeBytes
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class GuiTest {
@@ -215,12 +216,150 @@ class GuiTest {
 
     /** Renders the window's content to gui/build/screenshots/ (the tests run in gui/build), to look at: as it starts, and with the Item menu open. */
     @Test
+    fun aNewPasswordAndEditingItInTheForm() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        // F7 showing all: the New menu asks which.
+        gui.command(tpm2.app.CommandId.NEW)
+        assertEquals(tpm2.app.MenuId.NEW, gui.openMenu.value)
+        gui.openMenu(null)
+        gui.command(tpm2.app.CommandId.NEW_PASSWORD)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value is tpm2.app.EntryFormModel }
+        val model = gui.form.value as tpm2.app.EntryFormModel
+        waitForIdle()
+        onNodeWithText("New entry").assertExists()
+        // Saving says what's missing; F3 generates the password.
+        onNodeWithText("Save").performClick()
+        waitUntil(timeoutMillis = 5_000) { model.state.value.error != null }
+        waitForIdle()
+        onNodeWithText("The title must not be empty.").assertExists()
+        model.set(tpm2.app.EntryFormModel.Field.TITLE, "Mail")
+        onNodeWithText("Generate").performClick()
+        waitForIdle()
+        assertTrue(model.state.value.value(tpm2.app.EntryFormModel.Field.PASSWORD).isNotEmpty(), "generated")
+        onNodeWithText("Save").performClick()
+        waitUntil(timeoutMillis = 5_000) { gui.form.value == null }
+        val mail = gui.session.list.value.items.single { it.title == "Mail" }
+        assertEquals(mail.id, gui.session.list.value.selectedId, "the new one, selected")
+
+        // F4: editing, the secrets closed until Change (or Reveal).
+        gui.command(tpm2.app.CommandId.EDIT)
+        runCatching { waitUntil(timeoutMillis = 5_000) { gui.form.value is tpm2.app.EntryFormModel } }.onFailure {
+            error("no form: problem ${gui.problem.value}, busy ${gui.busy.value}, ask ${gui.ask.value}, menu ${gui.openMenu.value}, text ${gui.text.value}")
+        }
+        waitForIdle()
+        onNodeWithText("Edit entry").assertExists()
+        onNodeWithText("Change").performClick()
+        waitForIdle()
+        onNodeWithText("Leave empty to keep the current password.").assertExists()
+        // Nothing changed: Esc closes without asking.
+        gui.entryAction(tpm2.app.EntryFormModel.Action.CANCEL)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value == null }
+        // Changed: it asks first.
+        gui.command(tpm2.app.CommandId.EDIT)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value is tpm2.app.EntryFormModel }
+        val editing = gui.form.value as tpm2.app.EntryFormModel
+        editing.set(tpm2.app.EntryFormModel.Field.TITLE, "Mail 2")
+        gui.entryAction(tpm2.app.EntryFormModel.Action.CANCEL)
+        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.Confirm }
+        assertEquals("Discard changes?", (gui.ask.value as Ask.Confirm).title)
+        (gui.ask.value as Ask.Confirm).answer.complete(false)
+        waitForIdle()
+        gui.entryAction(tpm2.app.EntryFormModel.Action.SAVE)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value == null }
+        assertEquals("Mail 2", gui.session.list.value.items.single { it.id == mail.id }.title)
+
+        // F4 in the reveal window: the form opens with the secrets revealed.
+        runBlocking { gui.run { select(list.value.items.single { it.title == "GitHub" }.id) }.join() }
+        gui.command(tpm2.app.CommandId.REVEAL)
+        waitUntil(timeoutMillis = 5_000) { gui.reveal.value != null }
+        gui.revealAction(tpm2.app.RevealModel.Action.EDIT)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value is tpm2.app.EntryFormModel }
+        val fromReveal = gui.form.value as tpm2.app.EntryFormModel
+        assertEquals(null, gui.reveal.value)
+        assertEquals("pw", fromReveal.state.value.value(tpm2.app.EntryFormModel.Field.PASSWORD))
+        gui.entryAction(tpm2.app.EntryFormModel.Action.CANCEL)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value == null }
+        gui.close()
+    }
+
+    @Test
+    fun aNewCardAndSeedInTheirForms() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        gui.command(tpm2.app.CommandId.NEW_CARD)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value is tpm2.app.CardFormModel }
+        val card = gui.form.value as tpm2.app.CardFormModel
+        card.set(tpm2.vault.ItemFields.NUMBER, cardNumber("4111111111111111"))
+        assertEquals("4111 1111 1111 1111", card.state.value.value(tpm2.vault.ItemFields.NUMBER))
+        card.set(tpm2.vault.ItemFields.EXPIRY, expiry("829"))
+        assertEquals("08/29", card.state.value.value(tpm2.vault.ItemFields.EXPIRY))
+        waitForIdle()
+        onNodeWithText("New card").assertExists()
+        onNodeWithText("✓ Visa").assertExists()
+        onNodeWithText("Save").performClick()
+        waitUntil(timeoutMillis = 5_000) { gui.form.value == null }
+        assertEquals(2, gui.session.list.value.items.count { it.kind == ItemKind.CARD })
+
+        gui.command(tpm2.app.CommandId.NEW_SEED)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value is tpm2.app.SeedFormModel }
+        val seed = gui.form.value as tpm2.app.SeedFormModel
+        seed.set(tpm2.vault.ItemFields.MNEMONIC, (List(11) { "abandon" } + "about").joinToString(" "))
+        waitForIdle()
+        onNodeWithText("✓ BIP39", substring = true).assertExists()
+        // Delete from the form: asks first (editing only: a new one has no Delete).
+        assertEquals(null, seed.state.value.keys.firstOrNull { it.action == tpm2.app.ItemFormModel.Action.DELETE })
+        gui.itemAction(tpm2.app.ItemFormModel.Action.SAVE)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value == null }
+        assertEquals(listOf("Seed"), gui.session.list.value.items.filter { it.kind == ItemKind.SEED }.map { it.title })
+        gui.command(tpm2.app.CommandId.EDIT)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value is tpm2.app.SeedFormModel }
+        gui.itemAction(tpm2.app.ItemFormModel.Action.DELETE)
+        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.Confirm }
+        (gui.ask.value as Ask.Confirm).answer.complete(true)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value == null }
+        assertEquals(0, gui.session.list.value.items.count { it.kind == ItemKind.SEED })
+        gui.close()
+    }
+
+    @Test
+    fun seedWordsArePickedFromTheirList() {
+        val words = androidx.compose.foundation.text.input.TextFieldState("abandon aba")
+        val (start, prefix, candidates) = wordCandidates(words)!!
+        assertEquals(8, start)
+        assertEquals("abandon", candidates.first())
+        assertTrue(wordSuggestion(words)!!.startsWith("↑ ↓"))
+        pickWord(words, start, prefix.length, candidates.first())
+        assertEquals("abandon abandon ", words.text.toString(), "the word, and a space: the next one follows")
+        assertEquals(null, wordCandidates(words), "no word typed after the space")
+        val typo = androidx.compose.foundation.text.input.TextFieldState("xq")
+        assertEquals("No seed word starts with “xq”.", wordSuggestion(typo))
+    }
+
+    @Test
+    fun theSeedWordsListShowsWhileAWordIsTyped() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        gui.command(tpm2.app.CommandId.NEW_SEED)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value is tpm2.app.SeedFormModel }
+        val seed = gui.form.value as tpm2.app.SeedFormModel
+        seed.set(tpm2.vault.ItemFields.MNEMONIC, "abandon zo")
+        waitForIdle()
+        onNodeWithText("zoo").assertExists()
+        onNodeWithText("zone").performClick()
+        waitForIdle()
+        assertEquals("abandon zone ", seed.state.value.value(tpm2.vault.ItemFields.MNEMONIC))
+        onNodeWithText("zoo").assertDoesNotExist()
+        gui.close()
+    }
+
+    @Test
     fun picturesOfTheWindow() {
         val gui = started()
         fun picture(name: String) {
             val scene = ImageComposeScene(1100, 700) { MainContent(gui) }
             repeat(3) { scene.render(it * 16_000_000L) } // settle the layout
-            val png = scene.render(100_000_000L).encodeToData()!!.bytes
+            val png = scene.render(1_000_000_000L).encodeToData()!!.bytes
             Path.of("screenshots").createDirectories().resolve("$name.png").writeBytes(png)
             scene.close()
         }
@@ -238,6 +377,25 @@ class GuiTest {
         gui.command(tpm2.app.CommandId.OPEN_VAULT)
         waitFor("the vault window") { gui.choose.value != null }
         picture("vault")
+        gui.chooseAction(tpm2.app.VaultChoiceModel.Action.CANCEL)
+        waitFor("it closed") { gui.choose.value == null }
+        gui.command(tpm2.app.CommandId.EDIT)
+        waitFor("the form") { gui.form.value != null }
+        picture("edit")
+        gui.entryAction(tpm2.app.EntryFormModel.Action.CANCEL)
+        waitFor("it closed") { gui.form.value == null }
+        gui.command(tpm2.app.CommandId.NEW_CARD)
+        waitFor("the card form") { gui.form.value != null }
+        (gui.form.value as tpm2.app.CardFormModel).set(tpm2.vault.ItemFields.NUMBER, "4111 1111 1111 1111")
+        picture("card")
+        gui.itemAction(tpm2.app.ItemFormModel.Action.CANCEL)
+        waitFor("the question") { gui.ask.value is Ask.Confirm }
+        (gui.ask.value as Ask.Confirm).answer.complete(true)
+        waitFor("it closed") { gui.form.value == null }
+        gui.command(tpm2.app.CommandId.NEW_SEED)
+        waitFor("the seed form") { gui.form.value != null }
+        (gui.form.value as tpm2.app.SeedFormModel).set(tpm2.vault.ItemFields.MNEMONIC, "abandon ab")
+        picture("seed")
         gui.close()
 
         // The passphrase, as the Trezor asks for it on opening the vault.

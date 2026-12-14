@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,8 +47,19 @@ fun Dialogs(gui: Gui) {
     val reveal by gui.reveal.collectAsState()
     // A window first: a question it asks (Delete?) shows over it.
     val choose by gui.choose.collectAsState()
-    reveal?.let { RevealWindow(gui, it) }
-    choose?.let { VaultWindow(gui, it) }
+    val form by gui.form.collectAsState()
+    // Each model its own window (key): nothing of the one before carries over, e.g. its last state
+    // (saved, closed), which would close the next one at once.
+    reveal?.let { key(it) { RevealWindow(gui, it) } }
+    choose?.let { key(it) { VaultWindow(gui, it) } }
+    form?.let { shown ->
+        key(shown) {
+            when (shown) {
+                is tpm2.app.EntryFormModel -> EntryWindow(gui, shown)
+                is tpm2.app.ItemFormModel -> ItemWindow(gui, shown)
+            }
+        }
+    }
     // A prompt first (the busy window waits behind it, as the Trezor does), then the busy window.
     when (val shown = ask) {
         is Ask.Pin -> PinDialog(shown)
@@ -86,7 +98,7 @@ private fun PinDialog(ask: Ask.Pin) {
         onDismiss = { ask.answer.complete(null) },
         keys = listOf(
             DialogKey("Esc", "Cancel") { ask.answer.complete(null) },
-            DialogKey("Enter", "OK", enabled = positions.isNotEmpty(), primary = true) { ask.answer.complete(positions) },
+            DialogKey("Enter", "OK", enabled = positions.isNotEmpty(), primary = true, positive = true) { ask.answer.complete(positions) },
         ),
     ) {
         Column(
@@ -136,7 +148,7 @@ private fun PassphraseDialog(ask: Ask.Passphrase) {
         keys = listOf(
             DialogKey(null, "Enter it on the Trezor") { ask.answer.complete(PassphraseAnswer.OnDevice) },
             DialogKey("Esc", "Cancel") { ask.answer.complete(null) },
-            DialogKey("Enter", "OK", primary = true, onClick = ok),
+            DialogKey("Enter", "OK", primary = true, positive = true, onClick = ok),
         ),
     ) {
         Text("The passphrase of the wallet the vault is in; empty for the standard wallet.")

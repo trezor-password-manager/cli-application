@@ -24,6 +24,10 @@ import tpm2.app.PinKind
 import tpm2.app.Progress
 import tpm2.app.Questions
 import tpm2.app.RevealModel
+import tpm2.app.EntryFormModel
+import tpm2.app.ItemFormModel
+import tpm2.app.CardFormModel
+import tpm2.app.SeedFormModel
 import tpm2.app.SystemClipboard
 import tpm2.app.Tasks
 import tpm2.app.UiThread
@@ -146,7 +150,17 @@ class Gui(
 
     /** Something is shown over the window (a prompt, the busy window, an error, a text, a window): it takes the keys. */
     fun dialogShown() = askFlow.value != null || busyFlow.value != null || problemFlow.value != null || textFlow.value != null ||
-        revealFlow.value != null || chooseFlow.value != null
+        revealFlow.value != null || chooseFlow.value != null || formFlow.value != null
+
+    /** The form shown (an [EntryFormModel] or an [ItemFormModel]); `null`: none. */
+    private val formFlow = MutableStateFlow<Any?>(null)
+    val form: StateFlow<Any?> = formFlow.asStateFlow()
+
+    /** The form's state when it was shown (and its secrets revealed): Cancel asks if it changed since. */
+    @Volatile private var formBase: Any? = null
+
+    /** Revealed by the reveal window (F4 Edit there): the form's, wiped when it closes. */
+    @Volatile private var formRevealed: Revealed? = null
 
     /** Choosing the vault to open; `null`: not now. */
     private val chooseFlow = MutableStateFlow<VaultChoiceModel?>(null)
@@ -369,10 +383,15 @@ class Gui(
             CommandId.ABOUT -> textFlow.value = "About" to ABOUT
             CommandId.OPEN_VAULT -> { run { chooseVault() } }
             CommandId.REVEAL -> { run { list.value.selected?.let { showRevealed(it, all = false) } } }
+            // F7: a new item of the type shown, or (showing all) the New menu.
+            CommandId.NEW -> session.list.value.typeFilter?.let { add(it) } ?: openMenu(MenuId.NEW, byKey = true)
+            CommandId.NEW_PASSWORD -> add(ItemKind.LOGIN)
+            CommandId.NEW_CARD -> add(ItemKind.CARD)
+            CommandId.NEW_SEED -> add(ItemKind.SEED)
+            CommandId.EDIT -> run { list.value.selected?.let { edit(it, null) } }
+            CommandId.DELETE -> run { list.value.selected?.let { deleteAsked(it) } }
             // Not in the GUI yet: the TUI does them.
-            CommandId.IMPORT, CommandId.VAULT_SETTINGS,
-            CommandId.NEW, CommandId.NEW_PASSWORD, CommandId.NEW_CARD, CommandId.NEW_SEED, CommandId.NEW_FILE,
-            CommandId.EDIT, CommandId.DELETE,
+            CommandId.IMPORT, CommandId.VAULT_SETTINGS, CommandId.NEW_FILE,
             CommandId.SETTINGS, CommandId.GENERATOR_SETTINGS, CommandId.SYNC_PLACES,
             -> say("${Commands.get(id).label(commandState()).removeSuffix("…")}: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
         }
@@ -415,13 +434,184 @@ class Gui(
     private suspend fun AppSession.closeRevealed(model: RevealModel) {
         if (revealFlow.value !== model) return
         revealFlow.value = null
-        revealed?.close() // the secrets, wiped
-        revealed = null
+        if (model.state.value.next != RevealModel.Next.EDIT) {
+            revealed?.close() // the secrets, wiped
+            revealed = null
+        }
         when (model.state.value.next) {
             RevealModel.Next.ALL -> showRevealed(model.entry, all = true)
-            RevealModel.Next.EDIT -> say("Edit: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
+            RevealModel.Next.EDIT -> {
+                // Revealed already: the form opens with the secrets, and wipes them when it closes.
+                val shown = revealed
+                revealed = null
+                edit(model.entry, shown)
+                return
+            }
             RevealModel.Next.DELETED, null -> {}
         }
+    }
+
+    /** New › Password, Card or Seed (a file comes with its window, next). */
+    private fun add(kind: ItemKind) = run {
+        val vault = vault ?: return@run
+        val s = settingsFlow.value
+        when (kind) {
+            ItemKind.LOGIN -> showForm(EntryFormModel(this, null, s.privacyMode, s.generator, vault.protectNew), null)
+            ItemKind.CARD, ItemKind.SEED -> showForm(itemForm(kind, null, vault.protectNew, null), null)
+            ItemKind.FILE -> say("New › File: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
+        }
+    }
+
+    /** F4: edits [entry]; [already] revealed (the form wipes it when it closes): its secrets open right away. */
+    private suspend fun AppSession.edit(entry: Entry, already: Revealed?) {
+        val vault = vault ?: run { already?.close(); return }
+        when (entry.kind) {
+            ItemKind.LOGIN -> showForm(EntryFormModel(this, entry, settingsFlow.value.privacyMode, settingsFlow.value.generator, already = already), already)
+            ItemKind.CARD, ItemKind.SEED -> showForm(itemForm(entry.kind, entry, vault.protectNew, already), already)
+            ItemKind.FILE -> {
+                already?.close()
+                say("A file's window: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
+            }
+        }
+    }
+
+    /** A card's or seed's form model; today's date tells an expired card. */
+    private fun AppSession.itemForm(kind: ItemKind, entry: Entry?, protectNew: Boolean, already: Revealed?): ItemFormModel {
+        val today = java.time.LocalDate.now()
+        val privacy = settingsFlow.value.privacyMode
+        return if (kind == ItemKind.CARD) CardFormModel(this, entry, privacy, protectNew, today.year, today.monthValue, already)
+        else SeedFormModel(this, entry, privacy, already)
+    }
+
+    /** Gets [model] ready (revealing, editing a card or seed) and shows it; nothing if it can't be. */
+    private suspend fun showForm(model: Any, already: Revealed?) {
+        val started = when (model) {
+            is EntryFormModel -> model.start()
+            is ItemFormModel -> model.start()
+            else -> false
+        }
+        if (!started) {
+            closeModel(model)
+            already?.close()
+            return
+        }
+        formRevealed = already
+        formBase = formState(model)
+        formFlow.value = model
+    }
+
+    private fun formState(model: Any): Any? = when (model) {
+        is EntryFormModel -> model.state.value
+        is ItemFormModel -> model.state.value
+        else -> null
+    }
+
+    private fun closeModel(model: Any) = when (model) {
+        is EntryFormModel -> model.close()
+        is ItemFormModel -> model.close()
+        else -> {}
+    }
+
+    /** Whether the form shown was changed since it was shown: typed, Protect, files picked to attach. */
+    private fun formChanged(model: Any): Boolean = when (model) {
+        is EntryFormModel -> {
+            val base = formBase as EntryFormModel.State
+            val now = model.state.value
+            now.pending.isNotEmpty() || now.protect != base.protect ||
+                EntryFormModel.Field.entries.any { now.value(it) != base.value(it) }
+        }
+        is ItemFormModel -> {
+            val base = formBase as ItemFormModel.State
+            val now = model.state.value
+            now.protect != base.protect || (now.values.keys + base.values.keys).any { now.value(it) != base.value(it) }
+        }
+        else -> false
+    }
+
+    /** A key or button in the password's form ([attach]: a file chosen to attach). */
+    fun entryAction(action: EntryFormModel.Action) {
+        val model = formFlow.value as? EntryFormModel ?: return
+        when (action) {
+            EntryFormModel.Action.HELP -> textFlow.value = "Help: ${formTitle(model)}" to entryHelp(model.entry != null)
+            EntryFormModel.Action.SAVE -> run { model.save() }
+            EntryFormModel.Action.GENERATE -> model.generate()
+            EntryFormModel.Action.REVEAL -> run {
+                if (!model.reveal()) return@run
+                // Revealed, not changed: the secrets as they are now are the ones to compare with.
+                val base = formBase as EntryFormModel.State
+                val secrets = listOf(EntryFormModel.Field.PASSWORD, EntryFormModel.Field.REPEAT, EntryFormModel.Field.NOTE, EntryFormModel.Field.TOTP)
+                formBase = base.copy(values = base.values + secrets.associateWith { model.state.value.value(it) })
+            }
+            EntryFormModel.Action.HIDE, EntryFormModel.Action.SHOW -> model.toggleMask()
+            EntryFormModel.Action.COPY_CODE -> model.copyCode()
+            EntryFormModel.Action.ATTACH -> {} // the window chooses the file: see attach
+            EntryFormModel.Action.DELETE -> run {
+                val entry = model.entry ?: return@run
+                if (questions.confirm("Delete", deleteText(entry))) model.delete()
+            }
+            EntryFormModel.Action.CANCEL -> run { cancelForm(model) }
+        }
+    }
+
+    /** Attaches the file at [path] to the password in the form (a new one's: when it's saved). */
+    fun attach(path: String) {
+        val model = formFlow.value as? EntryFormModel ?: return
+        run { model.attach(path) }
+    }
+
+    /** A click on an attached file in the form: a pending one asks whether to drop it. */
+    fun attachedFile(pending: String?) {
+        val model = formFlow.value as? EntryFormModel ?: return
+        if (pending == null) return say("A file's window: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
+        run {
+            if (questions.confirm("Attached files", "Don't attach “${pending.substringAfterLast('/').substringAfterLast('\\')}” after all?")) model.dropPending(pending)
+        }
+    }
+
+    /** A key or button in a card's or seed's form. */
+    fun itemAction(action: ItemFormModel.Action) {
+        val model = formFlow.value as? ItemFormModel ?: return
+        when (action) {
+            ItemFormModel.Action.HELP -> textFlow.value = "Help: ${formTitle(model)}" to itemHelp(model)
+            ItemFormModel.Action.SAVE -> run { model.save() }
+            ItemFormModel.Action.SHOW, ItemFormModel.Action.HIDE -> model.toggleMask()
+            ItemFormModel.Action.DELETE -> run {
+                val entry = model.entry ?: return@run
+                if (questions.confirm("Delete", deleteText(entry))) model.delete()
+            }
+            ItemFormModel.Action.CANCEL -> run { cancelForm(model) }
+        }
+    }
+
+    /** Cancel (Esc, F10): asks first if something was changed. */
+    private fun cancelForm(model: Any) {
+        if (formFlow.value !== model) return
+        if (formChanged(model) && !questions.confirm("Discard changes?", "Close without saving what you changed?")) return
+        closeForm(model)
+    }
+
+    /** The form saved or deleted ([EntryFormModel.State.done]): it closes. */
+    fun formDone(model: Any) = run { closeForm(model) }
+
+    private fun closeForm(model: Any) {
+        if (formFlow.value !== model) return
+        formFlow.value = null
+        closeModel(model)
+        formRevealed?.close()
+        formRevealed = null
+    }
+
+    /** F8 in the list: deletes the selected item, asking first. */
+    private fun AppSession.deleteAsked(entry: Entry) {
+        if (questions.confirm("Delete", deleteText(entry))) delete(entry.id)
+    }
+
+    /** Opening [model]'s form: its title. */
+    fun formTitle(model: Any): String = when (model) {
+        is EntryFormModel -> if (model.entry == null) "New entry" else "Edit entry"
+        is CardFormModel -> if (model.entry == null) "New card" else "Edit card"
+        is SeedFormModel -> if (model.entry == null) "New seed" else "Edit seed"
+        else -> ""
     }
 
     /** Set when the window should close (Quit). */
@@ -461,9 +651,12 @@ class Gui(
             askFlow.value?.let(::giveUp)
             revealFlow.value = null
             chooseFlow.value = null
+            val form = formFlow.value
+            formFlow.value = null
             runCatching {
                 executor.submit {
                     runCatching { revealed?.close() }
+                    runCatching { form?.let(::closeModel); formRevealed?.close() }
                     runCatching { session.lock() }
                     runCatching { device.close() }
                     clipboard.close()
@@ -494,9 +687,10 @@ class Gui(
             unused:12 what hasn't been read in 12 months.
 
             Enter (F2) or a double click reveals an item: PgUp/PgDn page through its versions.
-            Alt+V, O chooses another vault.
+            F4 edits it (a change adds a version: nothing is overwritten); F7 adds one: of the type
+            shown, or (showing all) the New menu asks which. Alt+V, O chooses another vault.
 
-            The GUI is new: editing, adding and the settings come next. Until then, tpm2 (the
+            The GUI is new: files, importing and the settings come next. Until then, tpm2 (the
             full-screen interface) does them.
         """.trimIndent()
 
@@ -521,6 +715,53 @@ class Gui(
             unlock. Free software.
         """.trimIndent()
     }
+}
+
+/** The delete question for [entry] (an encrypted file's, or an item's). */
+internal fun deleteText(entry: Entry): String =
+    if (entry.kind == ItemKind.FILE) "Delete the encrypted “${entry.title}”?\nThis cannot be undone."
+    else "Delete “${entry.title}”${if (entry.username.isEmpty()) "" else " (${entry.username})"}?\nThis cannot be undone."
+
+/** F1 in the password's form. */
+private fun entryHelp(editing: Boolean) = buildString {
+    appendLine("Protect: on, the password, 2FA key and secret note are sealed to the entry's key:")
+    appendLine("showing them asks the Trezor. Off, for passwords that matter less: shown and copied")
+    appendLine("without asking, and the note (Second note then) is searchable.")
+    appendLine("2FA key: the key a site shows for an authenticator app (otpauth:// address or secret).")
+    appendLine("Secret note: recovery codes, PINs, answers to questions…")
+    appendLine()
+    appendLine("F2  save (a change adds a version; nothing is overwritten)")
+    appendLine("F3  generate a password (Tools › Password generator says how)")
+    if (editing) appendLine("F4  reveal the secrets (confirm, if protected); show, hide")
+    appendLine("F5  copy the 2FA code (it shows next to the key)")
+    if (editing) appendLine("F7  attach a file: encrypted into the vault right away")
+    else appendLine("F7  attach a file: encrypted into the vault when you save (a click on it: don't)")
+    if (editing) appendLine("F8  delete the entry with its history (asks first)")
+    append("F10, Esc  cancel")
+}
+
+/** F1 in a card's or seed's form. */
+private fun itemHelp(model: ItemFormModel) = buildString {
+    val privacy = model.state.value.privacy
+    if (model is CardFormModel) {
+        appendLine("Number: any card's; its brand shows, and a warning if the length or the check digit")
+        appendLine("looks wrong (it's kept anyway). Expires: MM/YY, as on the card. CVC, PIN: optional.")
+        appendLine("Title: left empty, the brand and the last four digits.")
+        appendLine("Protect: on, showing the number asks the Trezor; off, it doesn't, and the second")
+        appendLine("note isn't secret either.")
+    } else {
+        appendLine("Words: BIP39, 12, 18 or 24 words; or Shamir (SLIP39) shares of 20 or 33 words, one")
+        appendLine("after another. Each word is checked, and the checksum: a typo shows. While a word is")
+        appendLine("typed, the words it may be show under it, and Tab completes it. One that doesn't")
+        appendLine("check out is saved all the same, marked not valid.")
+        appendLine("Wallet: which Trezor it's of; Passphrase: if the wallet uses one. Both optional.")
+        appendLine("Seeds start protected: showing them asks the Trezor.")
+    }
+    appendLine()
+    appendLine("F2  save")
+    if (privacy) appendLine(if (model is CardFormModel) "F4  show or hide the number, CVC and PIN" else "F4  show or hide the passphrase")
+    if (model.entry != null) appendLine("F8  delete it (asks first)")
+    append("F10, Esc  cancel")
 }
 
 /** The keys an open menu takes. */

@@ -125,7 +125,7 @@ private fun RevealRow(row: RevealModel.Row) {
 
 /** The 2FA code now, from [key], and the seconds it has left: counting down. */
 @Composable
-private fun TotpCode(key: String) {
+internal fun TotpCode(key: String) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(key) {
         while (true) {

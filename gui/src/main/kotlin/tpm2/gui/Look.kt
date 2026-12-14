@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.foundation.focusable
@@ -86,6 +87,8 @@ fun LookButton(
     enabled: Boolean = true,
     labelColor: Color = Color.Unspecified,
     modifier: Modifier = Modifier,
+    /** The positive action's color (Save, Open, OK): its key, label and border. */
+    accent: Color? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val fill = when {
@@ -96,20 +99,26 @@ fun LookButton(
     Surface(
         shape = Look.corner,
         color = fill,
-        border = if (plain || selected) null else BorderStroke(1.dp, colors.outlineVariant),
+        border = when {
+            accent != null -> BorderStroke(1.dp, accent.copy(alpha = if (enabled) 1f else 0.4f))
+            plain || selected -> null
+            else -> BorderStroke(1.dp, colors.outlineVariant)
+        },
         modifier = modifier.height(Look.controlHeight).clickable(enabled = enabled, onClick = onClick),
     ) {
         Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             val alpha = if (enabled) 1f else 0.4f
-            if (key != null) Text("$key ", fontWeight = FontWeight.Bold, color = colors.primary.copy(alpha = alpha))
-            Text(label, color = (if (labelColor == Color.Unspecified) colors.onSurface else labelColor).copy(alpha = alpha))
+            if (key != null) Text("$key ", fontWeight = FontWeight.Bold, color = (accent ?: colors.primary).copy(alpha = alpha))
+            Text(label, color = (accent ?: if (labelColor == Color.Unspecified) colors.onSurface else labelColor).copy(alpha = alpha))
         }
     }
 }
 
 @Composable
-fun LookButton(label: String, onClick: () -> Unit, key: String? = null, selected: Boolean = false, enabled: Boolean = true, labelColor: Color = Color.Unspecified) =
-    LookButton(AnnotatedString(label), onClick, key, selected, enabled = enabled, labelColor = labelColor)
+fun LookButton(
+    label: String, onClick: () -> Unit, key: String? = null, selected: Boolean = false, enabled: Boolean = true,
+    labelColor: Color = Color.Unspecified, accent: Color? = null,
+) = LookButton(AnnotatedString(label), onClick, key, selected, enabled = enabled, labelColor = labelColor, accent = accent)
 
 /** A fixed width, or a share of what's left. */
 sealed interface Width {
@@ -125,6 +134,8 @@ class DialogKey(
     val danger: Boolean = false,
     /** Enter does it. */
     val primary: Boolean = false,
+    /** The positive action (Save, Open, OK): in green. */
+    val positive: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -181,6 +192,7 @@ fun LookDialog(
                             LookButton(
                                 k.label, k.onClick, key = k.key, selected = k.primary, enabled = k.enabled,
                                 labelColor = if (k.danger) colors.error else Color.Unspecified,
+                                accent = if (k.positive) palette().available else null,
                             )
                         }
                     }
@@ -190,14 +202,20 @@ fun LookDialog(
     }
 }
 
-/** A text field's frame, as the search's: the corner, a thin border, [label] before the text. */
+/**
+ * A text field's frame, as the search's: the corner, a thin border, [label] before the text;
+ * [multiLine]: as tall as its lines (one control's height at least).
+ */
 @Composable
-fun lookDecorator(label: String? = null): TextFieldDecorator {
+fun lookDecorator(label: String? = null, multiLine: Boolean = false): TextFieldDecorator {
     val colors = MaterialTheme.colorScheme
     return TextFieldDecorator { inner ->
         Row(
-            Modifier.fillMaxWidth().height(Look.controlHeight).border(1.dp, colors.outline, Look.corner).padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            Modifier.fillMaxWidth()
+                .then(if (multiLine) Modifier.heightIn(min = Look.controlHeight) else Modifier.height(Look.controlHeight))
+                .border(1.dp, colors.outline, Look.corner)
+                .padding(horizontal = 10.dp, vertical = if (multiLine) 6.dp else 0.dp),
+            verticalAlignment = if (multiLine) Alignment.Top else Alignment.CenterVertically,
         ) {
             if (label != null) Text("$label ", color = colors.onSurfaceVariant)
             Box(Modifier.weight(1f)) { inner() }

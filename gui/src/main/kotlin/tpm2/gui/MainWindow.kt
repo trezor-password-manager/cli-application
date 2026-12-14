@@ -197,13 +197,16 @@ private fun SearchRow(gui: Gui, list: ListState) {
     LaunchedEffect(list.search) { if (list.search.isEmpty() && field.text.isNotEmpty()) field.clearText() }
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Its name before it, as a form's fields have theirs.
+        Text("Search", color = colors.onSurface)
+        Spacer(Modifier.width(10.dp))
         BasicTextField(
             field,
             enabled = list.vaultOpen, lineLimits = TextFieldLineLimits.SingleLine,
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
             cursorBrush = SolidColor(colors.primary),
             modifier = Modifier.weight(1f).height(Look.controlHeight),
-            decorator = lookDecorator("Search"),
+            decorator = lookDecorator(),
         )
         Spacer(Modifier.width(12.dp))
         Text(list.countText, color = if (list.searchError != null) colors.error else colors.onSurface)

@@ -136,7 +136,15 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   copy keys, the live 2FA code, Delete asking first, All versions). Dialogs take the keys
   themselves (focused at the start), with their own width. Get from sync, New vault, Edit and the
   file window still say they're not in the GUI yet.
-  Next: the forms (password, card, seed), then the file window, one window at a time.
+- **GUI, step 3** (done): the forms, drawn from `EntryFormModel`, `CardFormModel` and
+  `SeedFormModel`: new (F7: the type shown, or the New menu) and editing (F4, also from the reveal
+  window, the secrets already revealed); the secrets' rows closed until Change or Add, Generate,
+  Reveal, Show/Hide, the live 2FA code, attaching a file (a new password's on Save), Delete asking
+  first, Cancel asking if something changed. As typing aids of its own (as the TUI has its own): the
+  card's number grouped and the expiry's slash as they're typed, and a seed word's candidates under
+  the words, Tab completing. F8 in the list deletes too. Each window is keyed by its model, so
+  nothing of one carries over to the next.
+  Next: the file window, then New › File, importing, the settings windows, Get from sync, New vault.
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
   their own).
