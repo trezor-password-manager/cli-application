@@ -57,6 +57,20 @@ class VaultTest {
     }
 
     @Test
+    fun anImportKeepsItsDatesButNoneLaterThanNow() {
+        Vault.create(storage, device).use { vault ->
+            val (old, future, none) = vault.addAll(listOf(
+                NewEntry("Old", "", "", Secret("a"), created = 1_000_000, modified = 2_000_000),
+                NewEntry("Future", "", "", Secret("b"), created = Long.MAX_VALUE, modified = Long.MAX_VALUE),
+                NewEntry("None", "", "", Secret("c")),
+            ))
+            assertEquals(1_000_000L to 2_000_000L, old.created to old.modified)
+            assertTrue(future.modified <= none.modified && future.created <= future.modified, "never later than now")
+            assertEquals("Old", vault.entries.minBy { it.modified }.title, "listed by its own date: the oldest")
+        }
+    }
+
+    @Test
     fun fileContainsNoPlaintext() {
         Vault.create(storage, device).use { it.add("GitHub", "pavel", "https://github.com", Secret("s3cret")) }
         val text = storage.blobs.values.joinToString { it.decodeToString() }

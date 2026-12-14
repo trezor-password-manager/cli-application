@@ -10,6 +10,7 @@ class BitwardenImportTest {
           "folders": [{"id": "f1", "name": "Work"}],
           "items": [
             {"id": "1", "folderId": "f1", "type": 1, "name": "GitHub", "notes": "recovery codes in safe",
+             "creationDate": "2019-03-04T10:00:00.000Z", "revisionDate": "2023-11-20T08:30:00.000Z",
              "favorite": false,
              "fields": [{"name": "PIN", "value": "1234", "type": 1}],
              "login": {"uris": [{"match": null, "uri": "https://github.com/login"}, {"uri": "https://gist.github.com"}],
@@ -57,6 +58,9 @@ class BitwardenImportTest {
         assertEquals("https://github.com/login\nhttps://gist.github.com", github.url, "every URI, one per line")
         assertEquals("Work", github.publicNote)
         assertEquals("bitwarden:1", github.importId)
+        assertEquals(1551693600000, github.created, "Bitwarden's creation date")
+        assertEquals(1700469000000, github.modified, "and its revision date")
+        assertEquals(null, result.entries[1].created, "none given: now, when added")
         assertEquals("s3cret", github.secret.password)
         assertEquals(
             "recovery codes in safe\n\nTOTP: otpauth://totp/x\n\nPIN: 1234",
