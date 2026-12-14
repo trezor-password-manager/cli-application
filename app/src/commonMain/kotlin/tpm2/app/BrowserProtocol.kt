@@ -33,7 +33,7 @@ import kotlin.io.encoding.Base64
  *   `token` (base64) to keep: only the token's hash is kept here.
  * - `authenticate {id, token}`: a paired extension says who it is; needed for the rest.
  * - `status`: whether a vault is open (`open`), its name (`vault`).
- * - `logins {url}`: the passwords whose URL matches the page's (`logins`: `id`, `title`,
+ * - `logins {url}`: the passwords whose URL matches the page's, the one used last first (`logins`: `id`, `title`, `used`,
  *   `username`), none of their secrets.
  * - `secret {id, url}`: the password (`username`, `password`, the 2FA `code` if it has a key), of
  *   a login matching the page only; a protected one asks the Trezor first.
@@ -169,11 +169,13 @@ class BrowserSession(
         val host = BrowserMatch.host(url) ?: return error("bad-request", "Not a web page's address")
         return onApp {
             val vault = vault ?: return@onApp error("locked", "No vault open in tpm2")
+            // The one used last first: read (filled, shown, copied), or else changed.
             val found = vault.entries.filter { it.kind == ItemKind.LOGIN && !it.trashed && BrowserMatch.matches(it.url, url) }
+                .sortedByDescending { maxOf(it.readAt, it.modified) }
             appLog.info { "browser “${link?.name}”: ${found.size} logins for $host" }
             ok {
                 put("logins", buildJsonArray {
-                    for (e in found) add(buildJsonObject { put("id", e.id); put("title", e.title); put("username", e.username) })
+                    for (e in found) add(buildJsonObject { put("id", e.id); put("title", e.title); put("username", e.username); put("used", maxOf(e.readAt, e.modified)) })
                 })
             }
         }
