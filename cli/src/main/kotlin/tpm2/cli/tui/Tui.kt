@@ -73,6 +73,7 @@ import tpm2.app.ListColumns
 import tpm2.app.formatDate
 import tpm2.app.formatTime
 import tpm2.app.asComputerConfig
+import tpm2.app.asBrowserLinks
 import tpm2.vault.*
 import tpm2.vault.importer.BitwardenImport
 import java.nio.file.Path
@@ -297,6 +298,7 @@ private class TuiApp(
     private fun dialogOpen() = gui.windows.count { Window.Hint.NO_FOCUS !in it.hints } > 1
 
     override fun close() {
+        browserSocket?.close()
         session.lock()
         device.close()
         clipboard.close()
@@ -810,7 +812,43 @@ private class TuiApp(
      * cells are cut with "…". (Columns that don't fit are dropped whole: with a scroll bar, the last.)
      */
     /** The settings that take effect outside the dialogs: the list's dates, the clipboard, the log. */
+    /** Where browser extensions connect, while Tools › This computer › Browser extensions is on. */
+    private var browserSocket: tpm2.app.BrowserSocket? = null
+
+    private fun serveBrowsers(on: Boolean) {
+        if (!on) {
+            browserSocket?.close()
+            browserSocket = null
+            return
+        }
+        if (browserSocket != null) return
+        val socket = tpm2.app.BrowserSocket(newSession = {
+            tpm2.app.BrowserSession(
+                workspace.asBrowserLinks(),
+                // On the GUI thread, as the rest of the session (a Trezor prompt shows there).
+                onApp = { block -> onGui { runBlocking { session.block() } } },
+                allow = { name ->
+                    onGui {
+                        confirm(gui, "Browser extension", "“$name” asks to connect to tpm2. Once paired, it can ask for the\n" +
+                            "logins of the page shown and fill them in when you choose (a\nprotected one asks the Trezor).\n\nAllow it?")
+                    }
+                },
+                now = System::currentTimeMillis,
+            )
+        })
+        browserSocket = socket
+        if (!attempt { socket.start() }.let { it == true }) browserSocket = null
+    }
+
+    /** [block] run on the GUI thread, from another (a browser's connection), its result back. */
+    private fun <T> onGui(block: () -> T): T {
+        var result: Result<T>? = null
+        gui.guiThread.invokeAndWait { result = runCatching(block) }
+        return result!!.getOrThrow()
+    }
+
     private fun applySettings() {
+        serveBrowsers(settings.browser)
         clipboard.clearAfterSeconds = settings.clipboardSeconds.toLong()
         // The F-key bar at the bottom, or (View › Show the F-key bar) the list in its room too.
         val main = window.component as Panel

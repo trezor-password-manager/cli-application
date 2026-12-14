@@ -23,6 +23,8 @@ data class Settings(
     val showDetails: Boolean = true,
     /** The F-key bar shows at the bottom; off: the keys still work, the menus name them. */
     val showKeyBar: Boolean = true,
+    /** Browser extensions may connect (pair, then ask for the logins of the page shown); off: none can. */
+    val browser: Boolean = false,
 ) {
     fun encode(): String = json.encodeToString(serializer(), this)
 

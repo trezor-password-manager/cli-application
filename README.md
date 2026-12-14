@@ -437,6 +437,27 @@ Places are kept in `config.json`:
 Other services (Dropbox's and Proton Drive's APIs, WebDAV, S3, IPFS) only need to list, copy and
 delete files (`RemoteStore` in `vault/src/jvmMain/kotlin/tpm2/sync/`).
 
+### Browser extensions
+
+As KeePassXC-Browser with KeePassXC: an extension asks the running tpm2 for the logins of the page
+shown and fills one in when you choose. Off by default: Tools › *This computer* › *Browser
+extensions*. Then `tpm2 browser install` registers the native host with the browsers (Firefox;
+with `--chrome-id ID`, Chrome, Chromium and Brave too; Linux and macOS), and the extension pairs
+with tpm2: tpm2 asks you to allow it, by the name it gives. Paired browsers are listed in *This
+computer*, each with *Remove*.
+
+```
+extension ⇄ tpm2 browser-host (the browser starts it) ⇄ Unix socket ⇄ tpm2 (running, a vault open)
+```
+
+The socket (`$XDG_RUNTIME_DIR/tpm2/browser.sock`) is for this user only. Each connection agrees on
+a new key (X25519) and encrypts every message (AES-256-GCM, numbered: none can be replayed); a
+paired extension proves itself with a token whose hash only is kept here. It gets the titles and
+usernames of the logins for the page's site, never their secrets; a password (and 2FA code) only
+for a login of that site, when it asks to fill one, through the Trezor if it's protected; tpm2
+says so each time. Details: [docs/browser-protocol.md](docs/browser-protocol.md). The extension
+itself comes next.
+
 ### Recovery and caveats
 
 - The vault is tied to the Trezor's **seed and passphrase**. If you restore the same seed on another

@@ -100,4 +100,6 @@ fun Workspace.asComputerConfig(open: () -> VaultFolder?): ComputerConfig = objec
     override fun savePlaces(places: List<SyncTarget>) = saveSyncTargets(places)
     override fun syncOn(vaultId: String) = open()?.takeIf { it.id == vaultId }?.let { syncOn(it) } ?: (config.syncVaults[vaultId] ?: false)
     override fun setSync(vaultId: String, on: Boolean) = this@asComputerConfig.setSync(vaultId, on)
+    override val browsers get() = this@asComputerConfig.browsers
+    override fun unpair(id: String) = removeBrowser(id)
 }
