@@ -70,15 +70,23 @@ const actions = {
     return using(authenticated, async (c) => ({ url, logins: (await c.request("logins", { url })).logins }));
   },
 
+  /** The logins tpm2's search finds in the whole vault ([query] as in tpm2), the page's first. */
+  async search({ tabId, query }) {
+    const url = await tabUrl(tabId).catch(() => "");
+    return using(authenticated, async (c) => ({ url, ...(await c.request("search", { query, url })) }));
+  },
+
   /**
    * Fills login [id] into the tab's page (its top frame only), if it's still the page it was. A
    * page asking only for the username (the password on the next step, as Google does) gets the
    * [username] from the list, without asking tpm2 for the password: no Trezor for that step.
    */
-  async fill({ tabId, id, url, username }) {
+  async fill({ tabId, id, url, username, forPage = true }) {
     const now = await tabUrl(tabId);
     const host = new URL(now).host;
     if (host !== new URL(url).host) throw new Tpm2Error("mismatch", "The page changed meanwhile");
+    // Found by searching, for another site: tpm2 asks the user to add this one to its URLs first.
+    if (!forPage) await using(authenticated, (c) => c.request("link", { id, url: now }));
     const [{ result: needs }] = await api.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: pageNeeds, args: [host] });
     if (!needs.secret) {
       if (!needs.username || !username) return { filled: false, code: null };

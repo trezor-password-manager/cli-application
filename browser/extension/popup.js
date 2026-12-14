@@ -5,6 +5,9 @@ import { api } from "./protocol.js";
 
 const main = document.getElementById("main");
 const where = document.getElementById("where");
+const searchBox = document.getElementById("searchbox");
+const search = document.getElementById("search");
+const count = document.getElementById("count");
 
 const ask = (message) => api.runtime.sendMessage(message);
 
@@ -59,27 +62,70 @@ async function start() {
   }
   if (!status.open) return show(text(explain({ code: "locked" }), "error"));
   where.textContent = status.vault ? `· ${status.vault}` : "";
-  const found = await ask({ action: "logins", tabId: tab.id });
-  if (!found.ok) return show(text(explain(found), found.code === "not-a-page" ? "hint" : "error"));
-  const host = new URL(found.url).host;
-  if (found.logins.length === 0) return show(text(`No login for ${host} in this vault.`, "hint"));
-  show(
-    text(`Logins for ${host}:`, "hint"),
-    ...found.logins.map((login) => {
-      const b = button("", () => fill(tab.id, login, found.url), "login");
-      const title = document.createElement("b");
-      title.textContent = login.title;
-      const user = document.createElement("span");
-      user.textContent = login.username || "no username";
-      b.replaceChildren(title, user);
-      return b;
-    }),
-  );
+  searchBox.hidden = false;
+  search.focus();
+  let shown = [];
+  let asked = 0;
+  // Empty: the logins for the page; otherwise tpm2's search over the whole vault.
+  const list = async () => {
+    const query = search.value.trim();
+    const n = ++asked;
+    const found = query ? await ask({ action: "search", tabId: tab.id, query }) : await ask({ action: "logins", tabId: tab.id });
+    if (n !== asked) return; // typed on meanwhile
+    count.textContent = "";
+    if (!found.ok) return show(text(explain(found), found.code === "not-a-page" ? "hint" : "error"));
+    shown = found.logins;
+    const host = found.url ? new URL(found.url).host : "";
+    if (!query) {
+      if (shown.length === 0) return show(text(host ? `No login for ${host} in this vault. Search for one above.` : "Search for a login above.", "hint"));
+    } else {
+      count.textContent = `${shown.length}${found.more ? "+" : ""}`;
+      if (shown.length === 0) return show(text("Nothing found.", "hint"));
+    }
+    show(
+      ...(query ? [] : [text(`Logins for ${host}:`, "hint")]),
+      ...shown.map((login) => {
+        const b = button("", () => fill(tab.id, login, found.url), "login");
+        const title = document.createElement("b");
+        title.textContent = login.title;
+        const user = document.createElement("span");
+        user.textContent = login.username || "no username";
+        b.replaceChildren(title, user);
+        // Another site's: shown, and filling asks tpm2 to add this one.
+        if (login.forPage === false) {
+          const site = document.createElement("span");
+          site.className = "site";
+          site.textContent = login.url || "no URL";
+          b.append(site);
+        }
+        return b;
+      }),
+    );
+  };
+  let timer;
+  search.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(list, 200);
+  });
+  search.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && shown.length > 0) fill(tab.id, shown[0], tab.url);
+    if (e.key === "Escape" && search.value) {
+      e.preventDefault();
+      search.value = "";
+      list();
+    }
+  });
+  await list();
 }
 
 async function fill(tabId, login, url) {
-  show(text(`Filling in “${login.title}”… (a protected one asks the Trezor)`, "hint"));
-  const filled = await ask({ action: "fill", tabId, id: login.id, url, username: login.username });
+  if (!url) return show(text(explain({ code: "not-a-page" }), "hint"));
+  searchBox.hidden = true;
+  const host = new URL(url).host;
+  show(text(login.forPage === false
+    ? `“${login.title}” is for ${login.url || "another site"}: tpm2 asks to add ${host} to its URLs…`
+    : `Filling in “${login.title}”… (a protected one asks the Trezor)`, "hint"));
+  const filled = await ask({ action: "fill", tabId, id: login.id, url, username: login.username, forPage: login.forPage !== false });
   if (!filled.ok) return show(text(explain(filled), "error"));
   const done = filled.usernameOnly ? "Username filled in. On the password page, click tpm2 again." : "Filled in.";
   const shown = [text(filled.filled ? done : "No login form found on the page.", filled.filled ? "ok" : "error")];

@@ -10,6 +10,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import tpm2.vault.BrowserLink
+import tpm2.vault.Entry
+import tpm2.vault.EntryQuery
 import tpm2.vault.ItemKind
 import tpm2.vault.SecureChannel
 import tpm2.vault.Totp
@@ -38,6 +40,9 @@ import kotlin.io.encoding.Base64
  *   `username`), none of their secrets.
  * - `secret {id, url}`: the password (`username`, `password`, the 2FA `code` if it has a key), of
  *   a login matching the page only; a protected one asks the Trezor first.
+ * - `search {query, url}`: the logins the search finds in the whole vault (`more` if it found more
+ *   than it lists), each with `url` and whether it's `forPage`; no secrets.
+ * - `link {id, url}`: adds the page's site to the login's URLs if the user says so in tpm2.
  *
  * Codes: `bad-request`, `unknown` (not paired, or no longer), `denied` (pairing not allowed),
  * `unauthenticated`, `locked` (no vault open), `not-found`, `mismatch` (the login isn't for that
@@ -128,6 +133,8 @@ class BrowserSession(
         "status" -> authenticated { onApp { status() } }
         "logins" -> authenticated { logins(request) }
         "secret" -> authenticated { secret(request) }
+        "search" -> authenticated { search(request) }
+        "link" -> authenticated { link(request) }
         else -> error("bad-request", "Unknown action")
     }
 
@@ -182,6 +189,62 @@ class BrowserSession(
         }
     }
 
+    /**
+     * The logins the search [request]'s `query` finds in the whole vault (as the list's search),
+     * those for its `url` (the page) first, then the one used last; at most [SEARCH_LIMIT]. No
+     * secrets; one not for the page is filled in only after [link].
+     */
+    private suspend fun search(request: JsonObject): JsonObject {
+        val url = request.string("url")
+        val query = try {
+            EntryQuery.parse(request.string("query"))
+        } catch (e: IllegalArgumentException) {
+            return error("bad-request", e.message ?: "Can't read the search")
+        }
+        return onApp {
+            val vault = vault ?: return@onApp error("locked", "No vault open in tpm2")
+            val found = vault.entries.filter { it.kind == ItemKind.LOGIN && !it.trashed && query.matches(it) }
+                .sortedWith(compareByDescending<Entry> { BrowserMatch.matches(it.url, url) }.thenByDescending { maxOf(it.readAt, it.modified) })
+            ok {
+                put("more", found.size > SEARCH_LIMIT)
+                put("logins", buildJsonArray {
+                    for (e in found.take(SEARCH_LIMIT)) add(buildJsonObject {
+                        put("id", e.id); put("title", e.title); put("username", e.username); put("used", maxOf(e.readAt, e.modified))
+                        put("url", ItemText.urls(e.url))
+                        put("forPage", BrowserMatch.matches(e.url, url))
+                    })
+                })
+            }
+        }
+    }
+
+    /**
+     * Adds the page's site (the [request]'s `url`) to login `id`'s URLs, if the user says so in
+     * tpm2: a login found by searching is then filled in there, now and later. Asked in tpm2, not
+     * the browser, so a page can't make it happen.
+     */
+    private suspend fun link(request: JsonObject): JsonObject {
+        val id = request.string("id")
+        val url = request.string("url")
+        val host = BrowserMatch.host(url) ?: return error("bad-request", "Not a web page's address")
+        return onApp {
+            val vault = vault ?: return@onApp error("locked", "No vault open in tpm2")
+            val entry = vault.entries.find { it.id == id && it.kind == ItemKind.LOGIN && !it.trashed }
+                ?: return@onApp error("not-found", "No such login")
+            if (BrowserMatch.matches(entry.url, url)) return@onApp ok {}
+            val sure = questions.confirm(
+                "Browser extension",
+                "“${link?.name}” asks to fill in “${entry.title}” on $host.\n\nAdd $host to its URLs, so it's for that site?",
+            )
+            if (!sure) return@onApp error("denied", "Not added in tpm2")
+            vault.edit(id, url = entry.url + "\nhttps://$host")
+            refresh()
+            appLog.info { "browser “${link?.name}”: $host added to ${id.take(8)}" }
+            notices.info("$host added to “${entry.title}”")
+            ok {}
+        }
+    }
+
     private suspend fun secret(request: JsonObject): JsonObject {
         val id = request.string("id")
         val url = request.string("url")
@@ -226,6 +289,8 @@ class BrowserSession(
     }
 
     private companion object {
+        const val SEARCH_LIMIT = 30
+
         fun JsonObject.string(name: String): String = (get(name) as? JsonPrimitive)?.contentOrNull.orEmpty()
 
         fun b64(text: String): ByteArray = Base64.decode(text)

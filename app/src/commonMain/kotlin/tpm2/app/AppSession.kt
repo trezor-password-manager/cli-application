@@ -78,6 +78,7 @@ data class VaultState(
 class AppSession(private val ports: AppPorts) {
     /** For the dialogs' models (this module): what they say, and the clipboard. */
     internal val notices: Notices get() = ports.notices
+    internal val questions: Questions get() = ports.questions
     internal val clipboard: Clipboard get() = ports.clipboard
 
     /** The open vault; `null`: none. */

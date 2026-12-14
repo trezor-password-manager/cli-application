@@ -49,7 +49,9 @@ class BrowserProtocolTest {
         override fun paste(): String? = null
         override fun status(text: String, cancellable: Boolean, onCancel: (() -> Unit)?) {}
         override val isCancelled = false
-        override fun confirm(title: String, text: String) = true
+        var answer = true
+        val asked = mutableListOf<String>()
+        override fun confirm(title: String, text: String) = answer.also { asked += text }
         override fun post(block: () -> Unit) = block()
     }
 
@@ -199,6 +201,35 @@ class BrowserProtocolTest {
         val forum = vault.entries.single { it.title == "Forum" }.id
         assertEquals("forum-pw", c.ask("secret") { put("id", forum); put("url", "https://forum.example.org/") }.str("password"))
         assertEquals(listOf("Forum", "Forum work"), titles(), "filled: now it's the one used last")
+    }
+
+    @Test
+    fun searchFindsAnyLoginAndOneForAnotherSiteIsLinkedOnlyIfTheUserSaysSo() = runBlocking {
+        val (id, token) = paired()
+        val c = client()
+        c.hello()
+        assertTrue(c.ask("authenticate") { put("id", id); put("token", token) }.ok())
+        opened()
+        suspend fun search(query: String, url: String = "https://example.org/") =
+            c.ask("search") { put("query", query); put("url", url) }["logins"]!!.jsonArray.map { it.jsonObject }
+        val found = search("github")
+        assertEquals(setOf("GitHub", "Evil"), found.map { it.str("title") }.toSet(), "by any field, as the list's search")
+        assertTrue(found.none { "password" in it }, "no secrets")
+        assertEquals("GitHub", search("", "https://github.com/").first().str("title"), "the page's own first")
+        assertEquals("bad-request", c.ask("search") { put("query", "color:red") }.str("code"))
+        // Filling GitHub on example.org: tpm2 asks to add the site; no: still not for it.
+        val gh = found.single { it.str("title") == "GitHub" }.str("id")
+        ports.answer = false
+        assertEquals("denied", c.ask("link") { put("id", gh); put("url", "https://example.org/login") }.str("code"))
+        assertEquals("mismatch", c.ask("secret") { put("id", gh); put("url", "https://example.org/login") }.str("code"))
+        ports.answer = true
+        assertTrue(c.ask("link") { put("id", gh); put("url", "https://example.org/login") }.ok())
+        assertTrue("example.org" in ports.asked.last())
+        assertEquals(listOf("https://github.com", "https://example.org"), session.vault!!.entry(gh).urls)
+        assertEquals("gh-pw", c.ask("secret") { put("id", gh); put("url", "https://example.org/login") }.str("password"))
+        val asked = ports.asked.size
+        assertTrue(c.ask("link") { put("id", gh); put("url", "https://www.example.org/") }.ok())
+        assertEquals(asked, ports.asked.size, "already for it: not asked again")
     }
 
     @Test
