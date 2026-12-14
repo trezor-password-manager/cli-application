@@ -2,6 +2,8 @@ package tpm2.app
 
 import tpm2.vault.DeviceCipher
 import tpm2.vault.DeviceHint
+import tpm2.vault.Vault
+import tpm2.vault.VaultInfo
 
 /*
  * Ports: what the core needs from the platform and its front end, as interfaces. The front end
@@ -84,13 +86,72 @@ interface Tasks {
 interface ItemFiles {
     /** Forgets the file and deletes its encrypted content. */
     fun delete(id: String)
+
+    /** Deletes the content of files removed (here or on another copy of the vault, then synced). */
+    fun deleteRemoved()
 }
+
+/** The user stopped it (on the Trezor, or in the busy window): nothing to report. */
+class CancelledException(message: String = "Cancelled", cause: Throwable? = null) : Exception(message, cause)
+
+/** Yes or no. */
+interface Questions {
+    fun confirm(title: String, text: String): Boolean
+}
+
+/** The front end's UI thread: what the core learns in the background (a sync) is handled there. */
+interface UiThread {
+    /** Runs [block] on the UI thread soon; the front end draws the state again afterwards. */
+    fun post(block: () -> Unit)
+}
+
+/** A vault the platform keeps (in a folder, on the desktop), to open. */
+interface VaultSource {
+    /** What it tells before it's unlocked (its name, the Trezors that opened it); `null`: can't be read. */
+    fun info(): VaultInfo?
+
+    /** Opens it with [device]: one confirmation on the Trezor. */
+    fun open(device: DeviceCipher): Vault
+
+    /** The open [vault]'s encrypted files. */
+    fun files(vault: Vault): ItemFiles
+
+    /** Its sync with the places it's synced to, not started; `null`: not synced (or nowhere to). */
+    fun sync(): VaultSyncer?
+}
+
+/** Makes a vault where the platform keeps them; it's open (and its source) afterwards. */
+fun interface VaultMaker {
+    fun make(device: DeviceCipher, label: String): Pair<Vault, VaultSource>
+}
+
+/** Keeps a vault synced in the background: after every change ([request]) and now and then. */
+interface VaultSyncer : AutoCloseable {
+    /** Starts; [onStart] and [onDone] are called from the sync's thread. */
+    fun start(onStart: () -> Unit, onDone: (SyncOutcome) -> Unit)
+
+    /** Syncs soon. */
+    fun request()
+
+    /** Runs [block] (e.g. squashing) unless a sync runs right now; whether it ran. */
+    fun ifIdle(block: () -> Unit): Boolean
+}
+
+/** How a sync went: when (e.g. "14:02"), and the places it failed with. */
+data class SyncOutcome(val time: String, val failures: List<SyncFailure> = emptyList())
+
+/** A place a sync failed with: [signIn] if signing in again would help. */
+data class SyncFailure(val placeId: String, val placeTitle: String, val message: String, val signIn: Boolean = false)
 
 /** The ports a session works with; the front end provides them. */
 class AppPorts(
     val tasks: Tasks,
     val notices: Notices,
     val clipboard: Clipboard,
+    val device: SessionDevice,
+    val progress: Progress,
+    val questions: Questions,
+    val ui: UiThread,
 )
 
 /** The Trezor for a whole session: connects when first needed, keeps the passphrase, reconnects if unplugged. */

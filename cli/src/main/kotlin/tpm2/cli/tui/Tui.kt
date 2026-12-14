@@ -32,6 +32,9 @@ import com.googlecode.lanterna.terminal.MouseCaptureMode
 import com.googlecode.lanterna.terminal.ansi.UnixLikeTerminal
 import tpm2.app.AppSession
 import tpm2.app.AppPorts
+import tpm2.app.CancelledException
+import tpm2.app.FolderVault
+import tpm2.app.UiThread
 import tpm2.app.FolderFiles
 import kotlinx.coroutines.runBlocking
 import tpm2.app.ConnectedTrezor
@@ -40,7 +43,6 @@ import tpm2.app.Notices
 import tpm2.app.SessionDevice
 import tpm2.app.SystemClipboard
 import tpm2.app.UsbDevice
-import tpm2.cli.SyncService
 import tpm2.sync.SignInRequiredException
 import tpm2.sync.TargetResult
 import tpm2.cli.Target
@@ -124,7 +126,13 @@ private class TuiApp(
     private val files: FilePicker = TuiFilePicker(gui)
     private val notices: Notices = TuiNotices(gui)
     /** The app without its UI: the open vault, the list as shown, what's done with them; this draws it. */
-    private val session = AppSession(AppPorts(TuiTasks(worker), notices, clipboard))
+    private val session = AppSession(AppPorts(
+        TuiTasks(worker), notices, clipboard, device, TuiPrompts(worker), TuiQuestions(gui),
+        // What the session learns in the background (a sync) is handled on the GUI thread, then drawn.
+        object : UiThread {
+            override fun post(block: () -> Unit) = gui.guiThread.invokeLater { block(); updateTitle(); drawList() }
+        },
+    ))
 
     /** Runs one of the session's actions from the GUI thread (its blocking work runs in the busy window). */
     private fun <T> act(action: suspend AppSession.() -> T): T = runBlocking { session.action() }
@@ -138,11 +146,6 @@ private class TuiApp(
     private var lastDir: Path = downloadsOrHome()
 
     private val window = BasicWindow()
-    /** The Trezor in use, for the title; only while a vault is open. */
-    private var trezorText = ""
-    /** How syncing goes, for the title, while the open vault is synced somewhere. */
-    private var syncText = ""
-    private var sync: SyncService? = null
     private val search = EditField(TerminalSize(30, 1))
     private val count = Label("")
     /** The list's rows: entries, and files as entries of kind [ItemKind.FILE]. */
@@ -257,8 +260,7 @@ private class TuiApp(
     private fun dialogOpen() = gui.windows.count { Window.Hint.NO_FOCUS !in it.hints } > 1
 
     override fun close() {
-        stopSync()
-        vault?.close()
+        session.lock()
         device.close()
         clipboard.close()
     }
@@ -294,8 +296,7 @@ private class TuiApp(
         if (vault != null && target != null && result.syncOn != null && result.syncOn != workspace.syncOn(target)) {
             attempt { workspace.setSync(vault.id, result.syncOn) } ?: return
             appLog.info { "vault ${vault.id.take(8)}: sync ${if (result.syncOn) "on" else "off"}" }
-            stopSync()
-            startSync(target, vault) // nothing, if off
+            session.restartSync() // nothing, if off
         }
         result.sync?.let { targets ->
             if (attempt { workspace.saveSyncTargets(targets) } == null) return
@@ -306,11 +307,7 @@ private class TuiApp(
             }
             result.removedTargets.forEach { runCatching { SyncTargets.tokenFile(it).deleteIfExists() } }
             // Sync where the open vault is synced now.
-            val target = vaultFolder
-            if (vault != null && target != null) {
-                stopSync()
-                startSync(target, vault)
-            }
+            session.restartSync()
             if (result.open == null) fetchVaults(targets.filter { it.id in result.addedTargets })
         }
         message("Settings saved")
@@ -487,54 +484,10 @@ private class TuiApp(
      * opening fails, the open one stays open. Returns whether it opened.
      */
     private fun unlock(target: VaultFolder, trezor: String? = null): Boolean {
-        val info = runCatching { target.info() }.getOrNull()
-        val name = info?.label?.takeIf { it.isNotEmpty() }?.let { "“$it”" } ?: "the vault"
-        while (true) {
-            try {
-                val (opened, trezor) = worker.run("Unlocking $name…") {
-                    if (trezor != null) device.prefer(listOf(trezor)) else chooseDevice(info)
-                    folder.open(VaultLocation.Found(target), device) to device.current()
-                }
-                install(target, opened, trezor)
-                return true
-            } catch (e: tpm2.trezor.TrezorCancelledException) {
-                device.disconnect()
-                return false // cancelled on purpose: no error, no "try again?"
-            } catch (e: VaultException) {
-                if (e !is VaultCryptoException) {
-                    showError(gui, e) // e.g. a damaged file: retrying won't help
-                    return false
-                }
-                device.disconnect() // so a retry can use another Trezor, and asks for the passphrase again
-                showError(gui, e)
-                val retry = if (e is WrongDeviceException) "Connect the right Trezor (or use the right passphrase).\n\nTry again?" else "Try again?"
-                if (!confirm(gui, "Vault locked", retry)) return false
-            } catch (e: Exception) {
-                device.disconnect() // so a retry asks for the passphrase again
-                showError(gui, e)
-                if (!confirm(gui, "Vault locked", "Try again?")) return false
-            }
-        }
-    }
-
-    /**
-     * Makes the session use a Trezor that opens the vault described by [info]: one known to open it
-     * if connected; else, with several connected, the first whose seed matches (each may ask for its
-     * PIN and passphrase). Runs on the worker thread.
-     */
-    private fun chooseDevice(info: VaultInfo?) {
-        val known = info?.devices?.map { it.id }.orEmpty()
-        val connected = device.connectedIds()
-        if (info == null || info.seeds.isEmpty() || connected.size <= 1 || connected.any { it in known }) {
-            device.prefer(known)
-            return
-        }
-        for (id in connected) {
-            device.prefer(listOf(id))
-            worker.status("Checking which Trezor opens the vault: ${device.deviceHint()?.let(Vault::describe) ?: id}")
-            if (Vault.seedId(device) in info.seeds) return
-        }
-        throw WrongDeviceException("None of the connected Trezors opens this vault (a different seed or passphrase).", info.devices)
+        val source = FolderVault(target, folder) { workspace.syncTargets(target) }
+        if (!act { unlock(source, trezor) }) return false
+        opened(target)
+        return true
     }
 
     /** Asks for a name and the Trezor to use, and creates a vault in the current folder. Returns whether it did. */
@@ -542,41 +495,27 @@ private class TuiApp(
         val trezors = attempt { worker.run("Looking for Trezors…") { device.connectedDevices() } } ?: return false
         val form = NewVaultDialog(folder.path, trezors).showDialog(gui) ?: return false
         val target = folder
-        val (created, trezor) = attempt {
-            worker.run("Creating the vault…") {
-                form.trezor?.let { device.prefer(listOf(it)) }
-                target.createVault(device, form.label) to device.current()
-            }
-        } ?: return false
-        install(target.vault(created.id), created, trezor)
-        message("Created the vault${created.label.takeIf { it.isNotEmpty() }?.let { " “$it”" } ?: ""}")
+        if (!act { create(form.label, form.trezor, FolderVault.maker(target) { workspace.syncTargets(it) }) }) return false
+        opened(target.vault(vault!!.id))
         return true
     }
 
-    /** Makes [opened] the open vault, locking the previous one. */
-    private fun install(target: VaultFolder, opened: Vault, trezor: DeviceHint?) {
-        lock()
-        session.open(opened, FolderFiles(opened, target))
+    /** The session opened the vault in [target]: remembered, and shown. */
+    private fun opened(target: VaultFolder) {
         vaultFolder = target
-        attempt { workspace.opened(folder, opened.id) }
-        trezorText = trezor?.let { Vault.describe(it) } ?: ""
-        startSync(target, opened)
+        attempt { workspace.opened(folder, target.id) }
         search.text = ""
         updateTitle()
-        refresh()
+        drawList()
         table.takeFocus()
     }
 
     /** Closes the open vault, wiping its keys. */
     private fun lock() {
-        stopSync()
-        vault?.let { appLog.info { "vault ${it.id.take(8)} locked (its keys wiped from memory)" } }
-        vault?.close()
-        session.close()
+        session.lock()
         vaultFolder = null
-        trezorText = ""
         updateTitle()
-        refresh()
+        drawList()
     }
 
     private fun handleKey(key: KeyStroke): Boolean {
@@ -689,7 +628,7 @@ private class TuiApp(
         when (id) {
             CommandId.OPEN_VAULT -> chooseVault()
             CommandId.IMPORT -> import()
-            CommandId.SYNC_NOW -> sync?.let { it.request(); message("Syncing…") }
+            CommandId.SYNC_NOW -> session.syncNow()
             CommandId.LOCK -> lock()
             CommandId.VAULT_SETTINGS -> editSettings(SettingsDialog.VAULT)
             CommandId.QUIT -> quit()
@@ -766,12 +705,14 @@ private class TuiApp(
     private fun frameTitle() = listOfNotNull(
         "Trezor Password Manager",
         vault?.label?.ifEmpty { "Unnamed ${vault?.id?.take(8)}" },
-        trezorText.ifEmpty { null },
-        syncText.ifEmpty { null },
+        session.opened.value.trezor.ifEmpty { null },
+        session.opened.value.sync.ifEmpty { null },
     ).joinToString(" · ")
 
+    /** The frame's top line, and on its bottom line whether a sync runs. */
     private fun updateTitle() {
         frame.setTitle(0, frameTitle())
+        frame.footer = if (session.opened.value.syncing) SYNCING else null
     }
 
     private fun columnColors() = listOf(Colors.date, Colors.hint, Colors.title, Colors.date, Colors.available, Colors.username, Colors.url, Colors.note)
@@ -1217,73 +1158,12 @@ private class TuiApp(
     private fun progress(total: Long): (Long) -> Unit {
         var shownPercent = -1
         return { done ->
-            if (worker.isCancelled) throw OperationCancelledException()
+            if (worker.isCancelled) throw CancelledException()
             val percent = if (total <= 0) 100 else (done * 100 / total).toInt()
             if (percent != shownPercent) {
                 shownPercent = percent
                 worker.status("$percent %  (${formatSize(done)} of ${formatSize(total)})", cancellable = true)
             }
-        }
-    }
-
-    /**
-     * Syncs [opened] in the background while it's open, if it's synced anywhere: right after every
-     * change, and every minute to pick up changes made elsewhere.
-     */
-    private fun startSync(target: VaultFolder, opened: Vault) {
-        if (workspace.syncTargets(target).isEmpty()) return
-        syncText = "⇅ …"
-        updateTitle()
-        lateinit var service: SyncService
-        service = SyncService(
-            target, { workspace.syncTargets(target) },
-            onStart = { gui.guiThread.invokeLater { if (service === sync) frame.footer = SYNCING } },
-        ) { results ->
-            gui.guiThread.invokeLater { synced(service, results) }
-        }
-        sync = service
-        opened.onCommit = { service.request() }
-        service.start()
-    }
-
-    private fun stopSync() {
-        val service = sync ?: return
-        sync = null
-        vault?.onCommit = null
-        frame.footer = null
-        syncText = ""
-        updateTitle()
-        service.close() // pushes a change still waiting
-    }
-
-    /** After a sync (on the GUI thread): shows what came in, squashes now and then, and the status. */
-    private fun synced(service: SyncService, results: List<TargetResult>) {
-        if (service !== sync) return // the vault was locked meanwhile
-        frame.footer = null
-        val vault = vault ?: return
-        val folder = vaultFolder ?: return
-        val changed = runCatching { vault.refresh() }.getOrDefault(false)
-        if (changed) {
-            runCatching { vault.deleteRemovedFiles(folder) }
-            updateTitle()
-            refresh()
-        }
-        if (vault.squashDue && service.lock.tryLock()) {
-            try {
-                if (runCatching { vault.squash() }.getOrDefault(false)) service.request()
-            } finally {
-                service.lock.unlock()
-            }
-        }
-        val failed = results.filter { it.error != null }
-        if (failed.isEmpty()) {
-            syncText = "⇅ " + java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
-            updateTitle()
-        } else {
-            val first = failed.first()
-            syncText = "⇅ ${first.target.id}: " + (if (first.error is SignInRequiredException) "sign in (Settings › Sync)" else "failed")
-            updateTitle()
-            if (changed.not()) message("Sync with ${first.target.title}: ${first.error?.message ?: first.error?.javaClass?.simpleName}", error = true)
         }
     }
 

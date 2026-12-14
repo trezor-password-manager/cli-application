@@ -3,10 +3,29 @@ package tpm2.app
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import tpm2.vault.DeviceHint
 import tpm2.vault.ItemFields
 import tpm2.vault.ItemKind
 import tpm2.vault.Revealed
 import tpm2.vault.Vault
+import tpm2.vault.VaultCryptoException
+import tpm2.vault.VaultException
+import tpm2.vault.VaultInfo
+import tpm2.vault.WrongDeviceException
+
+/** The open vault as the front ends show it (in a title): its name, its Trezor, how syncing goes. */
+data class VaultState(
+    val open: Boolean = false,
+    val id: String? = null,
+    /** Its name; empty if it has none. */
+    val label: String = "",
+    /** The Trezor in use, e.g. Trezor “Black belt”. */
+    val trezor: String = "",
+    /** How syncing goes: "⇅ 14:02", "⇅ gdrive: failed"; empty if it isn't synced. */
+    val sync: String = "",
+    /** A sync runs right now. */
+    val syncing: Boolean = false,
+)
 
 /**
  * The app without its UI: the open vault, the list as shown, and what's done with them. Front ends
@@ -22,23 +41,180 @@ class AppSession(private val ports: AppPorts) {
     /** Where the open vault's encrypted files are. */
     private var files: ItemFiles? = null
 
+    /** Where the open vault is kept, and its sync while it's open. */
+    private var source: VaultSource? = null
+    private var syncer: VaultSyncer? = null
+
+    private val vaultState = MutableStateFlow(VaultState())
+
+    /** The open vault, for a title: its name, its Trezor, how syncing goes. */
+    val opened: StateFlow<VaultState> = vaultState.asStateFlow()
+
     private val listState = MutableStateFlow(ListState())
 
     /** The list as shown; it changes with every action below. */
     val list: StateFlow<ListState> = listState.asStateFlow()
 
-    /** [vault] is open now, its encrypted files in [files]: the list shows it (the search and the type shown stay). */
-    fun open(vault: Vault, files: ItemFiles) {
-        this.vault = vault
-        this.files = files
+    /**
+     * Opens the vault in [source] (one confirmation on the Trezor), replacing the open one: with the
+     * Trezor [trezor] (its ID) if given, else one known to open it (or, of several, the one whose
+     * seed matches). If it fails, asks whether to try again; the open one stays open meanwhile.
+     * Whether it opened.
+     */
+    suspend fun unlock(source: VaultSource, trezor: String? = null): Boolean {
+        val device = ports.device
+        val info = try { source.info() } catch (e: Exception) { null }
+        val name = info?.label?.takeIf { it.isNotEmpty() }?.let { "“$it”" } ?: "the vault"
+        while (true) {
+            try {
+                val (opened, hint) = ports.tasks.run("Unlocking $name…") {
+                    if (trezor != null) device.prefer(listOf(trezor)) else chooseDevice(info)
+                    source.open(device) to device.current()
+                }
+                install(source, opened, hint)
+                return true
+            } catch (e: CancelledException) {
+                device.disconnect()
+                return false // cancelled on purpose: no error, no "try again?"
+            } catch (e: VaultException) {
+                if (e !is VaultCryptoException) {
+                    ports.notices.problem(e) // e.g. a damaged file: retrying won't help
+                    return false
+                }
+                device.disconnect() // so a retry can use another Trezor, and asks for the passphrase again
+                ports.notices.problem(e)
+                val retry = if (e is WrongDeviceException) "Connect the right Trezor (or use the right passphrase).\n\nTry again?" else "Try again?"
+                if (!ports.questions.confirm("Vault locked", retry)) return false
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                device.disconnect() // so a retry asks for the passphrase again
+                ports.notices.problem(e)
+                if (!ports.questions.confirm("Vault locked", "Try again?")) return false
+            }
+        }
+    }
+
+    /** Makes a vault named [label] with [maker], with the Trezor [trezor] (its ID; `null`: the one connected), and opens it. */
+    suspend fun create(label: String, trezor: String?, maker: VaultMaker): Boolean {
+        val device = ports.device
+        val (created, made) = attempt {
+            ports.tasks.run("Creating the vault…") {
+                trezor?.let { device.prefer(listOf(it)) }
+                maker.make(device, label) to device.current()
+            }
+        } ?: return false
+        install(created.second, created.first, made)
+        ports.notices.info("Created the vault" + (created.first.label.takeIf { it.isNotEmpty() }?.let { " “$it”" } ?: ""))
+        return true
+    }
+
+    /** Closes the open vault, wiping its keys (a change waiting to be synced is pushed first). */
+    fun lock() {
+        stopSync()
+        vault?.let { v ->
+            appLog.info { "vault ${v.id.take(8)} locked (its keys wiped from memory)" }
+            v.close()
+        }
+        vault = null
+        files = null
+        source = null
+        vaultState.value = VaultState()
         refresh()
     }
 
-    /** No vault open any more (closing it is the caller's). */
-    fun close() {
-        vault = null
-        files = null
-        refresh()
+    /** Vault › Sync now. */
+    fun syncNow() {
+        val syncer = syncer ?: return
+        syncer.request()
+        ports.notices.info("Syncing…")
+    }
+
+    /** The places to sync with changed (or whether this vault is synced): its sync starts again. */
+    fun restartSync() {
+        val vault = vault ?: return
+        stopSync()
+        startSync(vault)
+    }
+
+    /** [opened] (from [source]) is the open vault now, the previous one locked. */
+    private fun install(source: VaultSource, opened: Vault, trezor: DeviceHint?) {
+        lock()
+        vault = opened
+        files = source.files(opened)
+        this.source = source
+        vaultState.value = VaultState(open = true, id = opened.id, label = opened.label, trezor = trezor?.let { Vault.describe(it) } ?: "")
+        startSync(opened)
+        update(search = "")
+    }
+
+    /**
+     * Makes the session use a Trezor that opens the vault described by [info]: one known to open it
+     * if connected; else, with several connected, the first whose seed matches (each may ask for its
+     * PIN and passphrase). Runs as a task (off the UI thread).
+     */
+    private fun chooseDevice(info: VaultInfo?) {
+        val device = ports.device
+        val known = info?.devices?.map { it.id }.orEmpty()
+        val connected = device.connectedIds()
+        if (info == null || info.seeds.isEmpty() || connected.size <= 1 || connected.any { it in known }) {
+            device.prefer(known)
+            return
+        }
+        for (id in connected) {
+            device.prefer(listOf(id))
+            ports.progress.status("Checking which Trezor opens the vault: ${device.deviceHint()?.let(Vault::describe) ?: id}")
+            if (Vault.seedId(device) in info.seeds) return
+        }
+        throw WrongDeviceException("None of the connected Trezors opens this vault (a different seed or passphrase).", info.devices)
+    }
+
+    /** Syncs [vault] in the background while it's open, if it's synced anywhere: after every change, and now and then. */
+    private fun startSync(vault: Vault) {
+        val syncer = source?.sync() ?: return
+        this.syncer = syncer
+        vaultState.value = vaultState.value.copy(sync = "⇅ …")
+        vault.onCommit = { syncer.request() }
+        syncer.start(
+            onStart = { ports.ui.post { if (this.syncer === syncer) vaultState.value = vaultState.value.copy(syncing = true) } },
+            onDone = { outcome -> ports.ui.post { synced(syncer, outcome) } },
+        )
+    }
+
+    private fun stopSync() {
+        val syncer = syncer ?: return
+        this.syncer = null
+        vault?.onCommit = null
+        vaultState.value = vaultState.value.copy(sync = "", syncing = false)
+        syncer.close() // pushes a change still waiting
+    }
+
+    /** After a sync (on the UI thread): what came in, squashing now and then, the status. */
+    private fun synced(syncer: VaultSyncer, outcome: SyncOutcome) {
+        if (syncer !== this.syncer) return // locked meanwhile
+        val vault = vault ?: return
+        val changed = try { vault.refresh() } catch (e: Exception) { false }
+        if (changed) {
+            try { files?.deleteRemoved() } catch (e: Exception) { appLog.warn(e) { "deleting removed files' content failed" } }
+            refresh()
+        }
+        if (vault.squashDue) {
+            syncer.ifIdle {
+                val squashed = try { vault.squash() } catch (e: Exception) { false }
+                if (squashed) syncer.request()
+            }
+        }
+        val failed = outcome.failures.firstOrNull()
+        vaultState.value = vaultState.value.copy(
+            label = vault.label,
+            syncing = false,
+            sync = when {
+                failed == null -> "⇅ ${outcome.time}"
+                failed.signIn -> "⇅ ${failed.placeId}: sign in (Tools › Sync places)"
+                else -> "⇅ ${failed.placeId}: failed"
+            },
+        )
+        if (failed != null && !changed) ports.notices.error("Sync with ${failed.placeTitle}: ${failed.message}")
     }
 
     fun search(text: String) = update(search = text)
@@ -117,11 +293,14 @@ class AppSession(private val ports: AppPorts) {
     /** Item [id] among all the vault's (shown or not). */
     private fun item(id: String) = vault?.let { v -> v.entries.find { it.id == id } ?: v.files.find { it.id == id }?.asItem() }
 
-    /** Runs [block], reporting what it throws; `null` then. */
+    /** Runs [block], reporting what it throws (not that the user cancelled); `null` then. */
     private inline fun <T> attempt(block: () -> T): T? = try {
         block()
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
+    } catch (e: CancelledException) {
+        appLog.info { "cancelled by the user" }
+        null
     } catch (e: Exception) {
         ports.notices.problem(e)
         null

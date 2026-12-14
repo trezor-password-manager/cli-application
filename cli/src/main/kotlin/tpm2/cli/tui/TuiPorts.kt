@@ -7,6 +7,7 @@ import tpm2.app.Notices
 import tpm2.app.PassphraseAnswer
 import tpm2.app.PinKind
 import tpm2.app.Progress
+import tpm2.app.Questions
 import tpm2.app.Tasks
 import kotlin.io.path.Path
 
@@ -50,4 +51,9 @@ internal class TuiNotices(private val gui: WindowBasedTextGUI) : Notices {
 /** Blocking work on the [worker]'s thread, the busy window showing meanwhile (the GUI thread keeps drawing). */
 internal class TuiTasks(private val worker: Worker) : Tasks {
     override suspend fun <T> run(message: String, task: () -> T): T = worker.run(message, task)
+}
+
+/** Yes or no, in a dialog. */
+internal class TuiQuestions(private val gui: WindowBasedTextGUI) : Questions {
+    override fun confirm(title: String, text: String) = tpm2.cli.tui.confirm(gui, title, text)
 }

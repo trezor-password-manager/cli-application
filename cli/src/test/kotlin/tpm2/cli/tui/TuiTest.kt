@@ -1300,7 +1300,7 @@ class TuiTest {
         val real = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
         val cancelling = object : SessionDevice by real {
             override fun cipherKeyValue(path: String, label: String, value: ByteArray, encrypt: Boolean, askOnEncrypt: Boolean, askOnDecrypt: Boolean): ByteArray {
-                if (!encrypt && askOnDecrypt) throw tpm2.trezor.TrezorCancelledException()
+                if (!encrypt && askOnDecrypt) throw tpm2.app.CancelledException() // as UsbDevice reports a cancel on the Trezor
                 return real.cipherKeyValue(path, label, value, encrypt, askOnEncrypt, askOnDecrypt)
             }
         }

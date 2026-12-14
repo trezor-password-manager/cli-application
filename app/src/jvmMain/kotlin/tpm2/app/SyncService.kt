@@ -1,4 +1,4 @@
-package tpm2.cli
+package tpm2.app
 
 import tpm2.sync.SyncProvider
 import tpm2.sync.SyncTargets

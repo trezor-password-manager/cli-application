@@ -19,11 +19,16 @@ import kotlin.test.assertTrue
 
 class AppSessionTest {
     /** A Trezor stand-in: reversible, counts what it asks to confirm. */
-    private class FakeTrezor : DeviceCipher {
+    private class FakeTrezor : SessionDevice {
         var confirmations = 0
         var unplugged = false
+        var cancels = false
+        override fun disconnect() {}
+        override fun close() {}
+        override fun current() = deviceHint()
         override fun cipherKeyValue(path: String, label: String, value: ByteArray, encrypt: Boolean, askOnEncrypt: Boolean, askOnDecrypt: Boolean): ByteArray {
             if (unplugged) throw IllegalStateException("Lost the connection to the Trezor")
+            if (cancels && !encrypt && askOnDecrypt) throw CancelledException()
             if (if (encrypt) askOnEncrypt else askOnDecrypt) confirmations++
             val pad = "$path|$label|$askOnEncrypt|$askOnDecrypt".hashCode()
             return ByteArray(value.size) { i -> (value[i].toInt() xor (pad shr (i % 4 * 8)) xor i * 31).toByte() }
@@ -32,8 +37,14 @@ class AppSessionTest {
     }
 
     /** The ports, recording what the session said and did. */
-    private class FakePorts : Tasks, Notices, Clipboard {
+    private class FakePorts : Tasks, Notices, Clipboard, Progress, Questions, UiThread {
         val busy = mutableListOf<String>()
+        val asked = mutableListOf<String>()
+        var answer = false
+        override fun status(text: String, cancellable: Boolean, onCancel: (() -> Unit)?) {}
+        override val isCancelled = false
+        override fun confirm(title: String, text: String) = answer.also { asked += text }
+        override fun post(block: () -> Unit) = block()
         val said = mutableListOf<String>()
         val problems = mutableListOf<Throwable>()
         var copied: String? = null
@@ -49,23 +60,25 @@ class AppSessionTest {
     private val dir = Files.createTempDirectory("tpm2-session")
     private val trezor = FakeTrezor()
     private val ports = FakePorts()
-    private val session = AppSession(AppPorts(ports, ports, ports))
+    private val session = AppSession(AppPorts(ports, ports, ports, trezor, ports, ports, ports))
+
+    private val data = AppFolder(dir.resolve("data"))
 
     @AfterTest
     fun cleanUp() {
-        session.vault?.close()
+        session.lock()
         dir.toFile().deleteRecursively()
     }
 
-    /** A vault with a protected password, a seed and a file, open in the session. */
-    private fun opened(): Vault {
-        val folder = AppFolder(dir.resolve("data"))
-        val vault = folder.createVault(trezor, "One")
+    /** A vault with a protected password, a seed and a file, made and open in the session. */
+    private fun opened(): Vault = runBlocking {
+        assertTrue(session.create("One", null, FolderVault.maker(data) { emptyList() }))
+        val vault = session.vault!!
         vault.add("GitHub", "pavel", "", Secret("pw1"))
         vault.add("Safe", "", "", Secret("", fields = mapOf("mnemonic" to "abandon")), kind = ItemKind.SEED)
-        vault.importFile(folder.vault(vault.id), dir.resolve("scan.pdf").also { it.writeText("x") })
-        session.open(vault, FolderFiles(vault, folder.vault(vault.id)))
-        return vault
+        vault.importFile(data.vault(vault.id), dir.resolve("scan.pdf").also { it.writeText("x") })
+        session.refresh()
+        vault
     }
 
     private fun id(title: String) = session.list.value.items.single { it.title == title }.id
@@ -77,7 +90,7 @@ class AppSessionTest {
         assertTrue(session.copySecret(id("GitHub")))
         assertEquals("pw1", ports.copied)
         assertEquals(before + 1, trezor.confirmations, "protected: the Trezor confirms")
-        assertEquals(listOf("Copying the password of “GitHub”…"), ports.busy)
+        assertEquals("Copying the password of “GitHub”…", ports.busy.last())
         assertEquals("Password copied.", ports.said.last())
         assertTrue(session.list.value.items.single { it.title == "GitHub" }.readAt > 0, "the read time, in the list")
 
@@ -112,5 +125,41 @@ class AppSessionTest {
         assertFalse(session.copySecret(id("GitHub")))
         assertEquals(listOf("Lost the connection to the Trezor"), ports.problems.map { it.message }.distinct())
         assertEquals(2, ports.problems.size, "each reported, once")
+    }
+
+    @Test
+    fun creatingLockingAndUnlocking() = runBlocking {
+        val vault = opened()
+        assertEquals(VaultState(open = true, id = vault.id, label = "One", trezor = "Trezor “Black belt”"), session.opened.value)
+        assertEquals("Created the vault “One”", ports.said.first())
+        session.lock()
+        assertEquals(VaultState(), session.opened.value)
+        assertTrue(!session.list.value.vaultOpen)
+
+        val source = FolderVault(data.vault(vault.id), data) { emptyList() }
+        assertTrue(session.unlock(source))
+        assertEquals("Unlocking “One”…", ports.busy.last())
+        assertEquals(3, session.list.value.items.size)
+        assertEquals("", session.opened.value.sync, "synced nowhere")
+    }
+
+    @Test
+    fun cancellingTheUnlockSaysNothingAndAsksNothing() = runBlocking {
+        val vault = opened()
+        session.lock()
+        trezor.cancels = true
+        assertFalse(session.unlock(FolderVault(data.vault(vault.id), data) { emptyList() }))
+        assertTrue(ports.problems.isEmpty() && ports.asked.isEmpty())
+    }
+
+    @Test
+    fun aFailedUnlockAsksToTryAgain() = runBlocking {
+        val vault = opened()
+        session.lock()
+        trezor.unplugged = true
+        ports.answer = false
+        assertFalse(session.unlock(FolderVault(data.vault(vault.id), data) { emptyList() }))
+        assertEquals(listOf("Try again?"), ports.asked)
+        assertEquals(1, ports.problems.size)
     }
 }

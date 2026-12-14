@@ -1775,12 +1775,9 @@ internal fun confirm(gui: WindowBasedTextGUI, title: String, text: String): Bool
 internal fun confirmDelete(gui: WindowBasedTextGUI, title: String, text: String, action: String = "Delete"): Boolean =
     ConfirmDialog(title, text, danger = true, yes = action).showDialog(gui) == true
 
-/** The user stopped a long operation (F10 / Esc while it ran). */
-internal class OperationCancelledException : Exception("Cancelled")
-
 /** Shows [e] in a dialog; not when the user cancelled (they know). */
 internal fun showError(gui: WindowBasedTextGUI, e: Throwable) {
-    if (e is tpm2.trezor.TrezorCancelledException || e is OperationCancelledException) {
+    if (e is tpm2.trezor.TrezorCancelledException || e is tpm2.app.CancelledException) {
         tpm2.cli.appLog.info { "cancelled by the user" }
         return
     }

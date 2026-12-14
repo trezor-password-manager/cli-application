@@ -64,7 +64,7 @@ class UsbDevice(private val prompts: DevicePrompts, private val progress: Progre
         try {
             return client.cipherKeyValue(parseBip32Path(path), label, value, encrypt, askOnEncrypt, askOnDecrypt)
         } catch (e: TrezorCancelledException) {
-            throw e
+            throw CancelledException(e.message ?: "Cancelled", e)
         } catch (e: TrezorFailureException) {
             throw e
         } catch (e: Exception) {
@@ -92,7 +92,7 @@ class UsbDevice(private val prompts: DevicePrompts, private val progress: Progre
                 appLog.info { "Trezor connected: ${(client.features.hint()?.let { tpm2.vault.Vault.describe(it) } ?: "Trezor")} (model ${client.features.model ?: "?"}, firmware ${client.features.major_version}.${client.features.minor_version}.${client.features.patch_version})" }
                 return client
             } catch (e: TrezorNotFoundException) {
-                if (progress.isCancelled) throw TrezorCancelledException()
+                if (progress.isCancelled) throw CancelledException()
                 if (System.currentTimeMillis() > deadline) throw e
                 progress.status("${e.message} Waiting for a Trezor…", cancellable = true)
                 Thread.sleep(500)
