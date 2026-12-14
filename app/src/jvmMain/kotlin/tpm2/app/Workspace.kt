@@ -64,6 +64,13 @@ class Workspace(private val file: AppConfigFile = AppConfigFile()) {
 
     fun setSync(vaultId: String, on: Boolean) = update(config.withSync(vaultId, on))
 
+    /** The browser extensions paired with this computer. */
+    val browsers: List<tpm2.vault.BrowserLink> get() = config.browsers
+
+    fun addBrowser(link: tpm2.vault.BrowserLink) = update(config.withBrowser(link))
+
+    fun removeBrowser(id: String) = update(config.withoutBrowser(id))
+
     /** Synced before sync was chosen per vault: it has a sync record. Such a vault stays synced. */
     private fun syncedBefore(folder: VaultFolder) = folder.path.resolve(tpm2.sync.VaultSync.SYNC_DIR).isDirectory()
 

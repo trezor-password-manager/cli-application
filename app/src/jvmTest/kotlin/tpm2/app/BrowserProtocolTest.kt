@@ -1,0 +1,237 @@
+package tpm2.app
+
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import tpm2.vault.AppFolder
+import tpm2.vault.BrowserLink
+import tpm2.vault.DeviceHint
+import tpm2.vault.SecureChannel
+import tpm2.vault.Secret
+import java.net.UnixDomainSocketAddress
+import java.nio.channels.SocketChannel
+import java.nio.file.Files
+import kotlin.io.encoding.Base64
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class BrowserProtocolTest {
+    private class FakeTrezor : SessionDevice {
+        var confirmations = 0
+        override fun cipherKeyValue(path: String, label: String, value: ByteArray, encrypt: Boolean, askOnEncrypt: Boolean, askOnDecrypt: Boolean): ByteArray {
+            if (if (encrypt) askOnEncrypt else askOnDecrypt) confirmations++
+            val pad = "$path|$label|$askOnEncrypt|$askOnDecrypt".hashCode()
+            return ByteArray(value.size) { i -> (value[i].toInt() xor (pad shr (i % 4 * 8)) xor i * 31).toByte() }
+        }
+        override fun deviceHint() = DeviceHint("dev1", "Black belt")
+        override fun current() = deviceHint()
+        override fun disconnect() {}
+        override fun close() {}
+    }
+
+    private class Ports : Tasks, Notices, Clipboard, Progress, Questions, UiThread {
+        override suspend fun <T> run(message: String, task: () -> T) = task()
+        override fun info(text: String) {}
+        override fun error(text: String) {}
+        override fun problem(error: Throwable) {}
+        override fun copy(text: String) = "Copied."
+        override fun copySecret(text: String, what: String) = "Copied."
+        override fun paste(): String? = null
+        override fun status(text: String, cancellable: Boolean, onCancel: (() -> Unit)?) {}
+        override val isCancelled = false
+        override fun confirm(title: String, text: String) = true
+        override fun post(block: () -> Unit) = block()
+    }
+
+    private class MemoryLinks : BrowserLinks {
+        override val links = mutableListOf<BrowserLink>()
+        override fun add(link: BrowserLink) { links += link }
+        override fun remove(id: String) { links.removeAll { it.id == id } }
+    }
+
+    private val dir = Files.createTempDirectory("tpm2-browser")
+    private val trezor = FakeTrezor()
+    private val ports = Ports()
+    private val session = AppSession(AppPorts(ports, ports, ports, trezor, ports, ports, ports, DesktopFiles()))
+    private val links = MemoryLinks()
+    private var allowed = true
+    private var askedFor: String? = null
+
+    private fun newSession() = BrowserSession(links, { block -> session.block() }, { name -> askedFor = name; allowed }, { 1000L })
+
+    @AfterTest
+    fun cleanUp() {
+        session.lock()
+        dir.toFile().deleteRecursively()
+    }
+
+    private fun opened() = runBlocking {
+        assertTrue(session.create("One", null, FolderVault.maker(AppFolder(dir.resolve("data"))) { emptyList() }))
+        val vault = session.vault!!
+        vault.add("GitHub", "pavel", "https://github.com", Secret("gh-pw", totp = "JBSWY3DPEHPK3PXP"))
+        vault.add("Forum", "me", "forum.example.org", Secret("forum-pw"), protected = false)
+        vault.add("Evil", "x", "https://github.com.evil.net", Secret("evil-pw"))
+        session.refresh()
+    }
+
+    /** The extension's side: its key pair, the session key, the counters. */
+    private inner class Client(private val send: suspend (String) -> String) {
+        private var key: ByteArray? = null
+        private var sent = 0L
+        private var received = 0L
+
+        suspend fun hello() {
+            SecureChannel.keyPair().use { ours ->
+                val answer = parse(send(buildJsonObject { put("type", "hello"); put("key", Base64.encode(ours.publicKey)) }.toString()))
+                assertEquals("tpm2", answer.str("app"))
+                assertEquals(BrowserProtocol.VERSION, answer["protocol"]!!.jsonPrimitive.content.toInt())
+                val theirs = Base64.decode(answer.str("key"))
+                key = SecureChannel.sharedKey(ours, theirs, ours.publicKey + theirs, BrowserProtocol.INFO)
+            }
+        }
+
+        /** The encrypted request, as sent. */
+        fun seal(action: String, fill: JsonObjectBuilder.() -> Unit = {}): String {
+            val request = buildJsonObject { put("action", action); fill() }.toString().encodeToByteArray()
+            val (iv, data) = SecureChannel.encrypt(key!!, request, "${BrowserProtocol.AAD} request $sent".encodeToByteArray())
+            sent++
+            return buildJsonObject { put("type", "message"); put("iv", Base64.encode(iv)); put("data", Base64.encode(data)) }.toString()
+        }
+
+        suspend fun ask(action: String, fill: JsonObjectBuilder.() -> Unit = {}): JsonObject = open(send(seal(action, fill)))
+
+        fun open(answer: String): JsonObject {
+            val outer = parse(answer)
+            if (outer["type"] == null) return outer // a plain error
+            val data = SecureChannel.decrypt(key!!, Base64.decode(outer.str("iv")), Base64.decode(outer.str("data")), "${BrowserProtocol.AAD} response $received".encodeToByteArray())
+            received++
+            return parse(data.decodeToString())
+        }
+    }
+
+    private fun parse(text: String) = BrowserProtocol.json.parseToJsonElement(text).jsonObject
+    private fun JsonObject.str(name: String) = get(name)!!.jsonPrimitive.content
+    private fun JsonObject.ok() = get("ok")!!.jsonPrimitive.boolean
+
+    private fun client(s: BrowserSession = newSession()) = Client { s.handle(it) }
+
+    /** Paired and authenticated: the id and token kept. */
+    private suspend fun paired(): Pair<String, String> {
+        val c = client()
+        c.hello()
+        val answer = c.ask("associate") { put("name", "Firefox on thinkpad") }
+        assertTrue(answer.ok(), answer.toString())
+        return answer.str("id") to answer.str("token")
+    }
+
+    @Test
+    fun pairingNeedsTheUsersYesAndKeepsOnlyTheTokensHash() = runBlocking {
+        allowed = false
+        val c = client()
+        c.hello()
+        assertEquals("denied", c.ask("associate") { put("name", "Chrome") }.str("code"))
+        assertEquals("Chrome", askedFor)
+        assertTrue(links.links.isEmpty())
+        allowed = true
+        val (id, token) = paired()
+        assertEquals("Firefox on thinkpad", links.links.single().name)
+        assertTrue(token !in links.links.single().tokenHash, "only the hash kept")
+        // A new connection: it says who it is; a wrong token isn't taken.
+        val again = client()
+        again.hello()
+        assertEquals("unauthenticated", again.ask("status").str("code"))
+        assertEquals("unknown", again.ask("authenticate") { put("id", id); put("token", Base64.encode(ByteArray(32))) }.str("code"))
+        assertTrue(again.ask("authenticate") { put("id", id); put("token", token) }.ok())
+        assertFalse(again.ask("status")["open"]!!.jsonPrimitive.boolean, "no vault open")
+        // Unpaired (in the settings): no more answers.
+        links.remove(id)
+        assertEquals("unknown", again.ask("status").str("code"))
+    }
+
+    @Test
+    fun loginsForThePageOnlyAndTheirPasswordsThroughTheTrezor() = runBlocking {
+        val (id, token) = paired()
+        val c = client()
+        c.hello()
+        assertTrue(c.ask("authenticate") { put("id", id); put("token", token) }.ok())
+        assertEquals("locked", c.ask("logins") { put("url", "https://github.com/login") }.str("code"))
+        opened()
+        val logins = c.ask("logins") { put("url", "https://www.github.com/login?x=1") }["logins"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(listOf("GitHub"), logins.map { it.str("title") }, "github.com.evil.net isn't github.com")
+        assertEquals("pavel", logins.single().str("username"))
+        assertTrue("password" !in logins.single(), "no secrets in the list")
+        // Its password: for its own site only; protected, so the Trezor confirms.
+        val gh = logins.single().str("id")
+        assertEquals("mismatch", c.ask("secret") { put("id", gh); put("url", "https://github.com.evil.net/") }.str("code"))
+        val before = trezor.confirmations
+        val secret = c.ask("secret") { put("id", gh); put("url", "https://gist.github.com/") }
+        assertEquals("gh-pw", secret.str("password"))
+        assertEquals(6, secret.str("code").length, "the 2FA code too")
+        assertEquals(before + 1, trezor.confirmations)
+        // An address without a scheme in the login; not a web page asked for.
+        val forum = c.ask("logins") { put("url", "http://forum.example.org/") }["logins"]!!.jsonArray
+        assertEquals(1, forum.size)
+        assertEquals("bad-request", c.ask("logins") { put("url", "file:///etc/passwd") }.str("code"))
+    }
+
+    @Test
+    fun aChangedOrReplayedMessageEndsTheConnection() = runBlocking {
+        val s = newSession()
+        val c = client(s)
+        c.hello()
+        val first = c.seal("status")
+        c.open(s.handle(first))
+        // The same message again: its counter is past, it doesn't decrypt.
+        assertEquals("bad-request", parse(s.handle(first)).str("code"))
+        // And the connection is done: no key any more.
+        assertEquals("bad-request", parse(s.handle(c.seal("status"))).str("code"))
+        assertEquals("bad-request", parse(newSession().handle("""{"type":"message","iv":"AA==","data":"AA=="}""")).str("code"), "no hello first")
+        assertEquals("bad-request", parse(newSession().handle("not json")).str("code"))
+    }
+
+    @Test
+    fun theSocketCarriesFramedMessagesForThisUserOnly() = runBlocking {
+        val path = dir.resolve("run").resolve("browser.sock")
+        BrowserSocket(path) { newSession() }.use { socket ->
+            assertTrue(socket.start())
+            assertFalse(BrowserSocket(path) { newSession() }.start(), "a second one leaves it to the first")
+            assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(path)))
+            SocketChannel.open(UnixDomainSocketAddress.of(path)).use { channel ->
+                val c = Client { message ->
+                    BrowserSocket.writeFrame(channel, message)
+                    BrowserSocket.readFrame(channel)!!
+                }
+                c.hello()
+                assertTrue(c.ask("associate") { put("name", "Chromium") }.ok())
+            }
+        }
+        assertFalse(Files.exists(path), "closed: the socket file goes")
+        // A file left by one that ended (not answering) is replaced.
+        Files.createDirectories(path.parent)
+        Files.writeString(path, "")
+        BrowserSocket(path) { newSession() }.use { assertTrue(it.start()) }
+    }
+
+    @Test
+    fun aLoginIsForItsHostAndTheOnesUnderIt() {
+        assertTrue(BrowserMatch.matches("https://github.com", "https://github.com/x"))
+        assertTrue(BrowserMatch.matches("github.com", "https://login.github.com/"))
+        assertTrue(BrowserMatch.matches("https://www.github.com/login", "https://github.com"))
+        assertFalse(BrowserMatch.matches("https://github.com", "https://github.com.evil.net/"))
+        assertFalse(BrowserMatch.matches("https://github.com", "https://notgithub.com/"))
+        assertFalse(BrowserMatch.matches("https://login.github.com", "https://github.com/"), "a subdomain's login isn't the whole domain's")
+        assertFalse(BrowserMatch.matches("", "https://github.com/"))
+        assertNull(BrowserMatch.host("chrome://settings"))
+        assertEquals("example.org", BrowserMatch.host("https://user:pw@example.org:8443/a"))
+    }
+}
