@@ -1,0 +1,173 @@
+package tpm2.gui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.text.BasicSecureTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.dp
+import tpm2.app.PassphraseAnswer
+import androidx.compose.ui.input.key.Key as ComposeKey
+
+/** What's shown over the window: a question or prompt the core waits for, the busy window, an error, a text. */
+@Composable
+fun Dialogs(gui: Gui) {
+    val ask by gui.ask.collectAsState()
+    val busy by gui.busy.collectAsState()
+    val problem by gui.problem.collectAsState()
+    val text by gui.text.collectAsState()
+    // A prompt first (the busy window waits behind it, as the Trezor does), then the busy window.
+    when (val shown = ask) {
+        is Ask.Pin -> PinDialog(shown)
+        is Ask.Passphrase -> PassphraseDialog(shown)
+        is Ask.Confirm -> ConfirmDialog(shown)
+        null -> busy?.let { BusyDialog(gui, it) }
+    }
+    if (ask == null && busy == null) {
+        problem?.let { ProblemDialog(it, gui::dismissProblem) }
+        text?.let { (title, body) -> TextDialog(title, body, gui::closeText) }
+    }
+}
+
+@Composable
+private fun BusyDialog(gui: Gui, busy: Busy) = LookDialog(
+    busy.message,
+    onDismiss = { if (busy.cancellable) gui.cancel() },
+    keys = if (busy.cancellable) listOf(DialogKey("Esc", "Cancel", onClick = gui::cancel)) else emptyList(),
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        Spacer(Modifier.width(12.dp))
+        Text(busy.status)
+    }
+}
+
+/**
+ * A Trezor One's PIN: the Trezor shows the digits scrambled on a 3×3 grid; the buttons here are
+ * where they are (7 8 9 at the top, as on a keypad), or the number keys.
+ */
+@Composable
+private fun PinDialog(ask: Ask.Pin) {
+    var positions by remember(ask) { mutableStateOf("") }
+    LookDialog(
+        "Enter the ${ask.kind.what}",
+        onDismiss = { ask.answer.complete(null) },
+        keys = listOf(
+            DialogKey("Esc", "Cancel") { ask.answer.complete(null) },
+            DialogKey("Enter", "OK", enabled = positions.isNotEmpty(), primary = true) { ask.answer.complete(positions) },
+        ),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val digit = DIGIT_KEYS.indexOf(event.key)
+                when {
+                    digit >= 1 -> positions += digit.toString()
+                    event.key == ComposeKey.Backspace -> positions = positions.dropLast(1)
+                    else -> return@onPreviewKeyEvent false
+                }
+                true
+            },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("The Trezor shows where the digits are: press the buttons in those places, or the number keys.")
+            Spacer(Modifier.height(12.dp))
+            for (row in listOf(listOf(7, 8, 9), listOf(4, 5, 6), listOf(1, 2, 3))) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 3.dp)) {
+                    for (n in row) LookButton("  •  ", { positions += n.toString() })
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("•".repeat(positions.length).ifEmpty { " " }, Modifier.width(140.dp))
+                LookButton("Backspace", { positions = positions.dropLast(1) }, key = "⌫", enabled = positions.isNotEmpty())
+            }
+        }
+    }
+}
+
+/** The number keys, by their digit (index 0 unused: the grid has 1 to 9). */
+private val DIGIT_KEYS = listOf(
+    ComposeKey.Zero, ComposeKey.One, ComposeKey.Two, ComposeKey.Three, ComposeKey.Four,
+    ComposeKey.Five, ComposeKey.Six, ComposeKey.Seven, ComposeKey.Eight, ComposeKey.Nine,
+)
+
+@Composable
+private fun PassphraseDialog(ask: Ask.Passphrase) {
+    val passphrase = remember(ask) { TextFieldState() }
+    var shown by remember(ask) { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    val ok = { ask.answer.complete(PassphraseAnswer.Typed(passphrase.text.toString())); passphrase.clearText() }
+    LookDialog(
+        "Passphrase",
+        onDismiss = { ask.answer.complete(null) },
+        keys = listOf(
+            DialogKey(null, "Enter it on the Trezor") { ask.answer.complete(PassphraseAnswer.OnDevice) },
+            DialogKey("Esc", "Cancel") { ask.answer.complete(null) },
+            DialogKey("Enter", "OK", primary = true, onClick = ok),
+        ),
+    ) {
+        Text("The passphrase of the wallet the vault is in; empty for the standard wallet.")
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Secure: not copied out, and masked unless shown.
+            BasicSecureTextField(
+                passphrase,
+                textObfuscationMode = if (shown) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                decorator = lookDecorator(),
+                modifier = Modifier.weight(1f).focusRequester(focus),
+            )
+            LookButton(if (shown) "Hide" else "Show", { shown = !shown })
+        }
+    }
+    LaunchedEffect(ask) { runCatching { focus.requestFocus() } }
+}
+
+@Composable
+private fun ConfirmDialog(ask: Ask.Confirm) = LookDialog(
+    ask.title,
+    onDismiss = { ask.answer.complete(false) },
+    keys = listOf(
+        DialogKey("Esc", "No") { ask.answer.complete(false) },
+        DialogKey("Enter", "Yes", primary = true) { ask.answer.complete(true) },
+    ),
+) { Text(ask.text) }
+
+@Composable
+private fun ProblemDialog(text: String, dismiss: () -> Unit) = LookDialog(
+    "Error", onDismiss = dismiss, keys = listOf(DialogKey("Enter", "OK", primary = true, onClick = dismiss)),
+) { Text(text, color = MaterialTheme.colorScheme.error) }
+
+@Composable
+private fun TextDialog(title: String, body: String, close: () -> Unit) = LookDialog(
+    title, onDismiss = close, keys = listOf(DialogKey("Esc", "Close", primary = true, onClick = close)),
+) { Text(body) }

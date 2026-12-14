@@ -17,7 +17,7 @@ kotlin {
         }
         // The desktop's implementations of the ports, shared by the TUI and the GUI.
         jvmMain.dependencies {
-            implementation(project(":trezor"))
+            api(project(":trezor")) // UsbDevice is a TrezorUi
             // The log file (AppLog, logback.xml); libraries logging with java.util.logging end up there too.
             implementation(libs.logback)
             implementation(libs.jul.to.slf4j)

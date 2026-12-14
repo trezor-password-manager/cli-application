@@ -2,6 +2,7 @@ pluginManagement {
     repositories {
         gradlePluginPortal()
         mavenCentral()
+        google()
     }
 }
 
@@ -12,9 +13,10 @@ plugins {
 dependencyResolutionManagement {
     repositories {
         mavenCentral()
+        google() // the GUI's Compose libraries need AndroidX ones
     }
 }
 
 rootProject.name = "tpm2"
 
-include(":trezor", ":vault", ":app", ":cli")
+include(":trezor", ":vault", ":app", ":cli", ":gui")

@@ -744,6 +744,17 @@ java -jar cli/build/libs/tpm2.jar list
 ./gradlew check                            # unit tests (no device needed)
 ```
 
+**The desktop GUI** (new, in progress; Compose): it opens the vault used last and shows its items,
+the search, the types and the details; it copies passwords. Choosing a vault, revealing, editing
+and adding come next: until then `tpm2` does them. The JAR holds the native graphics library of the
+system it's built on:
+
+```sh
+./gradlew :gui:packageUberJarForCurrentOS  # → gui/build/compose/jars/tpm2-gui-<os>-<arch>-1.0.0.jar
+java --enable-native-access=ALL-UNNAMED -jar gui/build/compose/jars/tpm2-gui-linux-x64-1.0.0.jar
+./gradlew :gui:run                         # or straight from the sources
+```
+
 On **Windows**, run it in a console: `java -jar tpm2.jar` in Windows Terminal (best: the mouse
 works there too), PowerShell or cmd, on Windows 10 or newer. Started without a console (`javaw`,
 a shortcut), it opens a window of its own instead.
@@ -773,6 +784,7 @@ app/      The app without its UI (KMP): the session, the command table, the dial
           this computer's configuration, the log)
 cli/      Command-line application (JVM), builds the runnable JAR
   tui/         full-screen interface (Lanterna), drawing :app
+gui/      Desktop GUI (Compose), drawing :app
 ```
 
 `commonMain` code is written to be shared later with the Android and GUI targets. Only the USB

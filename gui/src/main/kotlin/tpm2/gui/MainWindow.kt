@@ -1,0 +1,415 @@
+package tpm2.gui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.platform.LocalDensity
+import tpm2.app.ItemText
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.ApplicationScope
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.rememberWindowState
+import kotlinx.coroutines.delay
+import tpm2.app.CommandState
+import tpm2.app.Commands
+import tpm2.app.ItemDetails
+import tpm2.app.Key
+import tpm2.app.ListColumns
+import tpm2.app.ListState
+import tpm2.app.MenuId
+import tpm2.app.VaultState
+import tpm2.vault.ItemKind
+import androidx.compose.ui.input.key.Key as ComposeKey
+
+/** The main window: the menus, the search, the types, the list, the details, the F-key bar. */
+@Composable
+fun ApplicationScope.MainWindow(gui: Gui) {
+    val opened by gui.session.opened.collectAsState()
+    val list by gui.session.list.collectAsState()
+    val settings by gui.settings.collectAsState()
+    val quitting by gui.quitting.collectAsState()
+    // Closing the window (✕, F10, Vault › Quit) ends the app; main() then lets the Trezor go and exits.
+    val quit = { exitApplication() }
+    if (quitting) LaunchedEffect(Unit) { quit() }
+    // What the commands depend on: drawn again when any of it changes.
+    val state = remember(opened, list, settings) { gui.commandState() }
+    var listFocused by remember { mutableStateOf(false) }
+
+    Window(
+        onCloseRequest = quit,
+        title = title(opened),
+        state = rememberWindowState(width = 1100.dp, height = 720.dp),
+        onPreviewKeyEvent = { event -> handleKey(gui, event, state, listFocused) },
+    ) {
+        MainContent(gui) { listFocused = it }
+        // Once the window shows: the vault, whose Trezor prompts it shows.
+        LaunchedEffect(Unit) { gui.start() }
+    }
+}
+
+/** What the window shows: the menu bar and the rest; [listFocused] tells whether the list has the focus. */
+@Composable
+fun MainContent(gui: Gui, listFocused: (Boolean) -> Unit = {}) {
+    val list by gui.session.list.collectAsState()
+    val settings by gui.settings.collectAsState()
+    val opened by gui.session.opened.collectAsState()
+    val state = remember(opened, list, settings) { gui.commandState() }
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+                MenuBar(gui, state)
+                SearchRow(gui, list)
+                TypeRow(gui, list)
+                ItemTable(gui, list, settings.showTime, Modifier.weight(1f), listFocused)
+                if (settings.showDetails) Details(list)
+                KeyBar(gui, state, keysShown = settings.showKeyBar)
+            }
+            Dialogs(gui)
+        }
+    }
+}
+
+/** The window's title: the app, the vault, its Trezor and how syncing goes, as the TUI's frame shows them. */
+private fun title(opened: VaultState) = listOfNotNull(
+    "Trezor Password Manager",
+    if (opened.open) opened.label.ifEmpty { "Unnamed ${opened.id?.take(8)}" } else null,
+    opened.trezor.ifEmpty { null },
+    opened.sync.ifEmpty { null },
+).joinToString(" · ")
+
+/**
+ * A key the window gets first: Alt+letter opens that menu; a command's key runs it (the list's own,
+ * Enter, Ctrl+C, Del, Ins, only while it has the focus), or says why it doesn't. Not while a dialog
+ * or a menu is open: they take the keys.
+ */
+private fun handleKey(gui: Gui, event: KeyEvent, state: CommandState, inList: Boolean): Boolean {
+    if (event.type != KeyEventType.KeyDown || gui.dialogShown()) return false
+    if (gui.openMenu.value != null) {
+        val menuKey = when (event.key) {
+            ComposeKey.DirectionUp -> MenuKey.UP
+            ComposeKey.DirectionDown -> MenuKey.DOWN
+            ComposeKey.DirectionLeft -> MenuKey.LEFT
+            ComposeKey.DirectionRight -> MenuKey.RIGHT
+            ComposeKey.Enter -> MenuKey.ENTER
+            ComposeKey.Escape -> MenuKey.ESCAPE
+            else -> null
+        }
+        // The menu's keys; others (Alt+letter: another menu) go on.
+        if (menuKey != null) return gui.menuKey(menuKey)
+    }
+    if (event.isAltPressed && !event.isCtrlPressed) {
+        val menu = MenuId.entries.firstOrNull { LETTER_KEYS[it.mnemonic.lowercaseChar()] == event.key } ?: return false
+        gui.openMenu(menu, byKey = true)
+        return true
+    }
+    val key = keyOf(event) ?: return false
+    return gui.key(key, inList)
+}
+
+/** The core's key for a key pressed, if it's one the commands use. */
+private fun keyOf(event: KeyEvent): Key? {
+    F_KEYS.indexOf(event.key).takeIf { it >= 0 }?.let { return Key.F(it + 1) }
+    return when {
+        event.key == ComposeKey.Enter -> Key.Enter
+        event.key == ComposeKey.Insert -> Key.Insert
+        event.key == ComposeKey.Delete -> Key.Delete
+        event.isCtrlPressed -> LETTER_KEYS.entries.firstOrNull { it.value == event.key }?.let { Key.Ctrl(it.key) }
+        else -> null
+    }
+}
+
+private val F_KEYS = listOf(
+    ComposeKey.F1, ComposeKey.F2, ComposeKey.F3, ComposeKey.F4, ComposeKey.F5, ComposeKey.F6,
+    ComposeKey.F7, ComposeKey.F8, ComposeKey.F9, ComposeKey.F10, ComposeKey.F11, ComposeKey.F12,
+)
+
+/** The letter keys, by their letter. */
+private val LETTER_KEYS: Map<Char, ComposeKey> = listOf(
+    ComposeKey.A, ComposeKey.B, ComposeKey.C, ComposeKey.D, ComposeKey.E, ComposeKey.F, ComposeKey.G,
+    ComposeKey.H, ComposeKey.I, ComposeKey.J, ComposeKey.K, ComposeKey.L, ComposeKey.M, ComposeKey.N,
+    ComposeKey.O, ComposeKey.P, ComposeKey.Q, ComposeKey.R, ComposeKey.S, ComposeKey.T, ComposeKey.U,
+    ComposeKey.V, ComposeKey.W, ComposeKey.X, ComposeKey.Y, ComposeKey.Z,
+).mapIndexed { i, key -> 'a' + i to key }.toMap()
+
+@Composable
+private fun SearchRow(gui: Gui, list: ListState) {
+    val field = rememberTextFieldState(list.search)
+    // What's typed, searched (on the app thread, in turn).
+    LaunchedEffect(field) {
+        snapshotFlow { field.text.toString() }.collect { text -> gui.run { if (this.list.value.search != text) search(text) } }
+    }
+    // The session may clear it (an item added, shown): the field follows. (Only then: while typing,
+    // the session's search is a step behind what's typed.)
+    LaunchedEffect(list.search) { if (list.search.isEmpty() && field.text.isNotEmpty()) field.clearText() }
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        BasicTextField(
+            field,
+            enabled = list.vaultOpen, lineLimits = TextFieldLineLimits.SingleLine,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+            cursorBrush = SolidColor(colors.primary),
+            modifier = Modifier.weight(1f).height(Look.controlHeight),
+            decorator = lookDecorator("Search"),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(list.countText, color = if (list.searchError != null) colors.error else colors.onSurface)
+    }
+}
+
+/** F6's types, a button each; the one shown is selected. */
+@Composable
+private fun TypeRow(gui: Gui, list: ListState) {
+    Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("F6", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        for (kind in listOf(null, ItemKind.LOGIN, ItemKind.CARD, ItemKind.SEED, ItemKind.FILE)) {
+            LookButton(kind?.plural ?: "All", { gui.run { showType(kind) } }, selected = list.typeFilter == kind, enabled = list.vaultOpen)
+        }
+    }
+}
+
+/** The colors by meaning: dark or light, as the window is. */
+@Composable
+private fun palette() = if (isSystemInDarkTheme()) Look.dark else Look.light
+
+/**
+ * The list's columns (see [ListColumns]): the date, the type, the versions and P fixed, as wide as
+ * the widest of their heading and what they hold (measured in the font in use); the others share
+ * what's left. With the time, the date column is wider.
+ */
+@Composable
+private fun widths(showTime: Boolean): List<Width> {
+    val measurer = rememberTextMeasurer()
+    val style = LocalTextStyle.current.copy(fontWeight = FontWeight.Bold)
+    val density = LocalDensity.current
+    fun fit(vararg samples: String) = Width.Fixed(
+        with(density) { samples.maxOf { measurer.measure(it, style).size.width }.toDp() } + CELL_PADDING * 2 + 2.dp,
+    )
+    return remember(showTime, style, density) {
+        listOf(
+            fit("Modified", if (showTime) "2026-12-31 23:59" else "2026-12-31"),
+            fit("Type", *ItemKind.entries.map { ItemText.type(it) }.toTypedArray()),
+            Width.Share(2f),
+            fit("Ver", "999"),
+            fit("P", "✓"),
+            Width.Share(1.4f), Width.Share(2f), Width.Share(1.6f),
+        )
+    }
+}
+
+private val CELL_PADDING = 6.dp
+
+/** Each column's color, by what it holds (as the TUI's). */
+@Composable
+private fun columnColors(): List<Color> {
+    val p = palette()
+    return listOf(p.date, p.type, MaterialTheme.colorScheme.onSurface, p.date, p.available, p.username, p.url, p.note)
+}
+
+@Composable
+private fun RowScope.Cell(text: String, width: Width, color: Color, bold: Boolean = false, end: Boolean = false) = Text(
+    text,
+    when (width) {
+        is Width.Fixed -> Modifier.width(width.dp)
+        is Width.Share -> Modifier.weight(width.weight)
+    }.padding(horizontal = CELL_PADDING),
+    color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    fontWeight = if (bold) FontWeight.Bold else null,
+    textAlign = if (end) TextAlign.End else null,
+)
+
+/** The items, a row each; ↑ ↓ PgUp PgDn Home End choose, a click too (a double click reveals). */
+@Composable
+private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Modifier, focused: (Boolean) -> Unit) {
+    val scroll = rememberLazyListState()
+    val focus = remember { FocusRequester() }
+    val items = list.items
+    val selected = list.selectedIndex
+    val widths = widths(showTime)
+    val colors = columnColors()
+    // The selection stays in sight.
+    LaunchedEffect(selected) {
+        if (selected >= 0) {
+            val visible = scroll.layoutInfo.visibleItemsInfo.map { it.index }
+            if (selected !in visible.dropLast(1)) scroll.scrollToItem((selected - (visible.size - 2).coerceAtLeast(0)).coerceAtLeast(0).coerceAtMost(selected))
+            if (visible.isNotEmpty() && selected < visible.first()) scroll.scrollToItem(selected)
+        }
+    }
+    fun select(index: Int) {
+        if (items.isEmpty()) return
+        val id = items[index.coerceIn(0, items.lastIndex)].id
+        gui.run { select(id) }
+    }
+    Column(
+        modifier
+            .focusRequester(focus)
+            .onFocusChanged { focused(it.hasFocus) }
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val page = (scroll.layoutInfo.visibleItemsInfo.size - 1).coerceAtLeast(1)
+                when (event.key) {
+                    ComposeKey.DirectionDown -> select(selected + 1)
+                    ComposeKey.DirectionUp -> select(selected - 1)
+                    ComposeKey.PageDown -> select(selected + page)
+                    ComposeKey.PageUp -> select(selected - page)
+                    ComposeKey.MoveHome -> select(0)
+                    ComposeKey.MoveEnd -> select(items.lastIndex)
+                    else -> return@onPreviewKeyEvent false
+                }
+                true
+            },
+    ) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            ListColumns.names.forEachIndexed { i, name ->
+                Cell(name, widths[i], MaterialTheme.colorScheme.onSurface, bold = true, end = i == ListColumns.VERSIONS)
+            }
+        }
+        HorizontalDivider()
+        LazyColumn(state = scroll, modifier = Modifier.fillMaxSize()) {
+            itemsIndexed(items, key = { _, e -> e.id }) { i, e ->
+                val isSelected = i == selected
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
+                        .pointerInput(e.id) {
+                            detectTapGestures(
+                                // At once on the press: onTap would wait out the double-click time.
+                                onPress = { focus.requestFocus(); gui.run { select(e.id) } },
+                                onDoubleTap = { gui.command(tpm2.app.CommandId.REVEAL) },
+                            )
+                        }
+                        .padding(vertical = 3.dp),
+                ) {
+                    ListColumns.cells(e, showTime).forEachIndexed { c, cell ->
+                        Cell(cell, widths[c], colors[c], bold = c == TITLE_COLUMN, end = c == ListColumns.VERSIONS)
+                    }
+                }
+            }
+        }
+    }
+    // The list has the focus at the start, as in the TUI.
+    LaunchedEffect(list.vaultOpen) { if (list.vaultOpen) runCatching { focus.requestFocus() } }
+}
+
+private const val TITLE_COLUMN = 2
+
+/** The selected item's details, under the list: names and values in the list's colors. */
+@Composable
+private fun Details(list: ListState) {
+    val details = ItemDetails.of(list.selected, list.emptyText)
+    val p = palette()
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    HorizontalDivider()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+        Text(details.heading, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Row(Modifier.fillMaxWidth()) {
+            DetailColumn(details.left, listOf(onSurface, p.username, p.url, p.note), Modifier.weight(2f), firstBold = true)
+            DetailColumn(details.right, List(4) { onSurface }, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun DetailColumn(rows: List<Pair<String, String>>, colors: List<Color>, modifier: Modifier, firstBold: Boolean = false) = Column(modifier) {
+    rows.forEachIndexed { i, (name, value) ->
+        Row {
+            Text(name, Modifier.width(90.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, color = colors[i], maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (firstBold && i == 0) FontWeight.Bold else null)
+        }
+    }
+}
+
+/** The last message, for a few seconds (in the F-key bar's free room, or a line of its own without it). */
+@Composable
+private fun RowScope.Message(gui: Gui) {
+    val message by gui.message.collectAsState()
+    val shown = message
+    LaunchedEffect(shown?.id) {
+        if (shown != null) {
+            delay(4000)
+            gui.dismissMessage(shown.id)
+        }
+    }
+    Text(
+        shown?.text.orEmpty(), Modifier.weight(1f).padding(horizontal = 8.dp),
+        color = if (shown?.error == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+        maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/**
+ * The bottom line: the enabled commands with an F-key, a button each, F10 at the right end, and the
+ * last message between (View › Show the F-key bar hides the keys; the message stays).
+ */
+@Composable
+private fun KeyBar(gui: Gui, state: CommandState, keysShown: Boolean) {
+    val message by gui.message.collectAsState()
+    if (!keysShown && message == null) return
+    HorizontalDivider()
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val keys = if (keysShown) Commands.keyBar(state) else emptyList()
+        val error = MaterialTheme.colorScheme.error
+        for (key in keys.filter { it.key.n != 10 }) {
+            LookButton(key.label, { gui.command(key.command) }, key = key.key.text, labelColor = if (key.danger) error else Color.Unspecified)
+        }
+        Message(gui)
+        keys.firstOrNull { it.key.n == 10 }?.let { key -> LookButton(key.label, { gui.command(key.command) }, key = key.key.text) }
+    }
+}

@@ -1,0 +1,177 @@
+package tpm2.gui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.input.key.Key as ComposeKey
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/** The window's look in one place: one corner, one button, one height; the colors by meaning, as the TUI's. */
+object Look {
+    /** Every rounded thing: buttons, the types, the menus' titles, the search. */
+    val corner = RoundedCornerShape(6.dp)
+
+    /** Buttons and the search: one height. */
+    val controlHeight = 30.dp
+
+    /** The colors by meaning (the TUI's Colors), in shades for a dark or a light background. */
+    class Palette(
+        val date: Color,
+        val type: Color,
+        val username: Color,
+        val url: Color,
+        val note: Color,
+        val available: Color,
+        val secret: Color,
+    )
+
+    val dark = Palette(
+        date = Color(0xFF9AA0A6), type = Color(0xFF4DD0E1), username = Color(0xFFFFD54F),
+        url = Color(0xFF81C784), note = Color(0xFFCE93D8), available = Color(0xFF81C784), secret = Color(0xFFE57373),
+    )
+    val light = Palette(
+        date = Color(0xFF6B7178), type = Color(0xFF00838F), username = Color(0xFF9A6700),
+        url = Color(0xFF2E7D32), note = Color(0xFF8E24AA), available = Color(0xFF2E7D32), secret = Color(0xFFC62828),
+    )
+}
+
+/**
+ * The window's one kind of button: the F-key bar's keys, the types (F6), the menus' titles. [key] in
+ * bold before the [label] (e.g. F2 Reveal); [selected]: the type shown, the menu open; [plain]: no
+ * fill until selected (the menu titles).
+ */
+@Composable
+fun LookButton(
+    label: AnnotatedString,
+    onClick: () -> Unit,
+    key: String? = null,
+    selected: Boolean = false,
+    plain: Boolean = false,
+    enabled: Boolean = true,
+    labelColor: Color = Color.Unspecified,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val fill = when {
+        selected -> colors.secondaryContainer
+        plain -> Color.Transparent
+        else -> colors.surfaceContainerHigh
+    }
+    Surface(
+        shape = Look.corner,
+        color = fill,
+        border = if (plain || selected) null else BorderStroke(1.dp, colors.outlineVariant),
+        modifier = modifier.height(Look.controlHeight).clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            val alpha = if (enabled) 1f else 0.4f
+            if (key != null) Text("$key ", fontWeight = FontWeight.Bold, color = colors.primary.copy(alpha = alpha))
+            Text(label, color = (if (labelColor == Color.Unspecified) colors.onSurface else labelColor).copy(alpha = alpha))
+        }
+    }
+}
+
+@Composable
+fun LookButton(label: String, onClick: () -> Unit, key: String? = null, selected: Boolean = false, enabled: Boolean = true, labelColor: Color = Color.Unspecified) =
+    LookButton(AnnotatedString(label), onClick, key, selected, enabled = enabled, labelColor = labelColor)
+
+/** A fixed width, or a share of what's left. */
+sealed interface Width {
+    data class Fixed(val dp: Dp) : Width
+    data class Share(val weight: Float) : Width
+}
+
+/** A dialog's button: [key] says which key does it too (Enter, Esc), as the F-key bar's keys do. */
+class DialogKey(
+    val key: String?,
+    val label: String,
+    val enabled: Boolean = true,
+    val danger: Boolean = false,
+    /** Enter does it. */
+    val primary: Boolean = false,
+    val onClick: () -> Unit,
+)
+
+/**
+ * The window's one kind of dialog: its corner and border, a bold title, the content, the buttons at
+ * the bottom right like the F-key bar's. Enter does the primary button; Esc [onDismiss]es.
+ */
+@Composable
+fun LookDialog(title: String, onDismiss: () -> Unit, keys: List<DialogKey>, content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = Look.corner,
+            color = colors.surfaceContainer,
+            border = BorderStroke(1.dp, colors.outlineVariant),
+            modifier = Modifier.widthIn(min = 360.dp, max = 600.dp).onPreviewKeyEvent { event ->
+                val primary = keys.firstOrNull { it.primary && it.enabled }
+                if (event.type == KeyEventType.KeyDown && event.key == ComposeKey.Enter && primary != null) {
+                    primary.onClick()
+                    true
+                } else {
+                    false
+                }
+            },
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
+                content()
+                if (keys.isNotEmpty()) {
+                    Spacer(Modifier.height(16.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+                        for (k in keys) {
+                            LookButton(
+                                k.label, k.onClick, key = k.key, selected = k.primary, enabled = k.enabled,
+                                labelColor = if (k.danger) colors.error else Color.Unspecified,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A text field's frame, as the search's: the corner, a thin border, [label] before the text. */
+@Composable
+fun lookDecorator(label: String? = null): TextFieldDecorator {
+    val colors = MaterialTheme.colorScheme
+    return TextFieldDecorator { inner ->
+        Row(
+            Modifier.fillMaxWidth().height(Look.controlHeight).border(1.dp, colors.outline, Look.corner).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (label != null) Text("$label ", color = colors.onSurfaceVariant)
+            Box(Modifier.weight(1f)) { inner() }
+        }
+    }
+}

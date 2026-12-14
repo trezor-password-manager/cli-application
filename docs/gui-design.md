@@ -117,6 +117,20 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   (`TuiTest`, `SettingsDialogTest`, ~45 s) keep what only the TUI does: typing, focus, the arrow
   keys, the mouse, colors, layout at 80×24, and the TUI's own wiring (its config, its sync
   places). A screen test's wait that runs out fails (it used to pass by waiting 10 s).
+- **GUI, step 1** (done): `:gui` (Compose Desktop 1.13, Material 3). `tpm2.gui.Gui` runs the
+  session on one thread of its own (the app thread), so the core's blocking questions and Trezor
+  prompts block it, not the window, which shows them (`Ask`) and answers. The window: the menu bar
+  from the command table (with its accelerators; the list's own keys and F6 handled by the window),
+  the search, the types (chips), the list (`ListColumns`), the details (`ItemDetails`: both moved
+  from the TUI to the core), the messages, the F-key bar; the PIN matrix, the passphrase, yes/no,
+  errors, the busy window. It opens the vault used last; copying works; the other commands say
+  they're not in the GUI yet. Tests: headless (`runComposeUiTest`), with their own few fonts
+  (`fonts.conf`: Skia otherwise loads every font on the system, minutes on some), and a picture of
+  the window (`gui/build/screenshots/main.png`). On Linux the GUI gives fontconfig a cache of its
+  own (`Fonts.kt`, ~/.cache/tpm2): Skia's bundled fontconfig hung on a user's own font cache
+  (~/.cache/fontconfig, stale files), so the window never opened. The vault is opened once the
+  window shows, so the Trezor never asks with no window to answer in.
+  Next: choosing a vault, revealing, then the forms, one window at a time.
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
   their own).
