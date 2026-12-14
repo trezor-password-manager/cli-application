@@ -1,0 +1,173 @@
+package tpm2.app
+
+import kotlinx.coroutines.runBlocking
+import tpm2.vault.AppFolder
+import tpm2.vault.DeviceHint
+import tpm2.vault.GeneratorSettings
+import tpm2.vault.Secret
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import tpm2.app.EntryFormModel.Action
+import tpm2.app.EntryFormModel.Field
+import tpm2.app.EntryFormModel.Row
+
+class EntryFormModelTest {
+    private class FakeTrezor : SessionDevice {
+        var confirmations = 0
+        override fun cipherKeyValue(path: String, label: String, value: ByteArray, encrypt: Boolean, askOnEncrypt: Boolean, askOnDecrypt: Boolean): ByteArray {
+            if (if (encrypt) askOnEncrypt else askOnDecrypt) confirmations++
+            val pad = "$path|$label|$askOnEncrypt|$askOnDecrypt".hashCode()
+            return ByteArray(value.size) { i -> (value[i].toInt() xor (pad shr (i % 4 * 8)) xor i * 31).toByte() }
+        }
+        override fun deviceHint() = DeviceHint("dev1", "Black belt")
+        override fun current() = deviceHint()
+        override fun disconnect() {}
+        override fun close() {}
+    }
+
+    private class Ports : Tasks, Notices, Clipboard, Progress, Questions, UiThread {
+        val said = mutableListOf<String>()
+        var copied: String? = null
+        override suspend fun <T> run(message: String, task: () -> T) = task()
+        override fun info(text: String) { said += text }
+        override fun error(text: String) { said += text }
+        override fun problem(error: Throwable) { said += "problem: ${error.message}" }
+        override fun copy(text: String) = "Copied.".also { copied = text }
+        override fun copySecret(text: String, what: String) = "$what copied.".also { copied = text }
+        override fun paste() = copied
+        override fun status(text: String, cancellable: Boolean, onCancel: (() -> Unit)?) {}
+        override val isCancelled = false
+        override fun confirm(title: String, text: String) = true
+        override fun post(block: () -> Unit) = block()
+    }
+
+    private val dir = Files.createTempDirectory("tpm2-form")
+    private val trezor = FakeTrezor()
+    private val ports = Ports()
+    private val session = AppSession(AppPorts(ports, ports, ports, trezor, ports, ports, ports, DesktopFiles()))
+    private val generator = GeneratorSettings(length = 20)
+
+    init {
+        runBlocking { session.create("One", null, FolderVault.maker(AppFolder(dir.resolve("data"))) { emptyList() }) }
+    }
+
+    @AfterTest
+    fun cleanUp() {
+        session.lock()
+        dir.toFile().deleteRecursively()
+    }
+
+    private fun keys(form: EntryFormModel) = form.state.value.keys.map { "F${it.fKey} ${it.label}" }
+
+    @Test
+    fun aNewEntryIsCheckedThenSaved() = runBlocking {
+        val form = EntryFormModel(session, null, privacy = true, generator)
+        assertTrue(form.start())
+        assertEquals(listOf("F1 Help", "F2 Save", "F3 Generate", "F5 Copy code", "F10 Cancel"), keys(form), "new: no reveal, attach or delete")
+        assertTrue(form.state.value.repeatShown, "privacy: typed twice")
+        assertFalse(form.save())
+        assertEquals("The title must not be empty.", form.state.value.error)
+        form.set(Field.TITLE, "GitHub")
+        assertFalse(form.save())
+        assertEquals("Enter a password.", form.state.value.error)
+        form.set(Field.PASSWORD, "pw1")
+        form.set(Field.REPEAT, "pw2")
+        assertFalse(form.save())
+        assertEquals("The passwords don't match.", form.state.value.error)
+        form.set(Field.REPEAT, "pw1")
+        form.set(Field.TOTP, "not a key")
+        assertFalse(form.save())
+        assertTrue(form.state.value.error!!.startsWith("The 2FA key isn't one"))
+        form.set(Field.TOTP, "")
+        assertTrue(form.save())
+        assertTrue(form.state.value.done)
+        val saved = session.list.value.selected!!
+        assertEquals("GitHub", saved.title)
+        session.reveal(saved.id)!!.use { assertEquals("pw1", it.latest.secret.password) }
+    }
+
+    @Test
+    fun generatingFillsBothAndSaysSoInPrivacyMode() {
+        val form = EntryFormModel(session, null, privacy = true, generator)
+        form.generate()
+        val s = form.state.value
+        assertEquals(20, s.value(Field.PASSWORD).length)
+        assertEquals(s.value(Field.PASSWORD), s.value(Field.REPEAT))
+        assertEquals("Generated 20 characters.", ports.said.last())
+        val broken = EntryFormModel(session, null, privacy = false, GeneratorSettings(lowercase = false, uppercase = false, digits = false, symbols = false))
+        broken.generate()
+        assertTrue(broken.state.value.hints[Row.PASSWORD]!!.endsWith("Fix it in Tools › Password generator."))
+    }
+
+    @Test
+    fun editingKeepsTheSecretsClosedUntilRevealed() = runBlocking {
+        val id = session.add(NewItem(tpm2.vault.ItemKind.LOGIN, "Bank", Secret("s3cret", "pin 1234")))!!
+        val form = EntryFormModel(session, session.list.value.selected, privacy = true, generator)
+        assertTrue(form.start())
+        val closed = form.state.value
+        assertEquals(emptySet(), closed.open)
+        assertTrue(closed.hasNote && !closed.hasTotp, "the note is saved, a 2FA key isn't")
+        assertEquals(listOf("F1 Help", "F2 Save", "F3 Generate", "F4 Reveal", "F7 Attach", "F8 Delete", "F10 Cancel"), keys(form))
+        form.open(Row.NOTE)
+        assertEquals("Leave empty to keep the current note.", form.state.value.hints[Row.NOTE])
+
+        val before = trezor.confirmations
+        assertTrue(form.reveal())
+        assertEquals(before + 1, trezor.confirmations)
+        val shown = form.state.value
+        assertEquals("s3cret" to "pin 1234", shown.value(Field.PASSWORD) to shown.value(Field.NOTE))
+        assertTrue(shown.revealed && !shown.masked && shown.open == Row.entries.toSet())
+        assertTrue("F4 Hide" in keys(form))
+        form.toggleMask()
+        assertTrue("F4 Show" in keys(form))
+
+        form.set(Field.NOTE, "") // revealed, then cleared: on purpose
+        form.set(Field.TITLE, "My bank")
+        assertTrue(form.save())
+        form.close()
+        session.reveal(id)!!.use { assertEquals("My bank" to "", it.latest.title to it.latest.secret.note) }
+    }
+
+    @Test
+    fun unprotectingRevealsFirstAndAnUnprotectedOneOpensRevealed() = runBlocking {
+        session.add(NewItem(tpm2.vault.ItemKind.LOGIN, "Forum", Secret("pw")))
+        val form = EntryFormModel(session, session.list.value.selected, privacy = false, generator)
+        assertTrue(form.start())
+        form.setProtect(false)
+        val before = trezor.confirmations
+        assertTrue(form.save())
+        assertEquals(before + 1, trezor.confirmations, "revealed to unprotect")
+        form.close()
+
+        val again = EntryFormModel(session, session.list.value.selected, privacy = true, generator)
+        val asked = trezor.confirmations
+        assertTrue(again.start())
+        assertEquals(asked, trezor.confirmations, "unprotected: revealed without asking")
+        assertTrue(again.state.value.revealed && again.state.value.masked, "masked, in privacy mode")
+        assertEquals("Second note", again.state.value.noteLabel)
+        again.close()
+    }
+
+    @Test
+    fun theTwoFactorCodeIsCopiedAndFilesAttached() = runBlocking {
+        session.add(NewItem(tpm2.vault.ItemKind.LOGIN, "Mail", Secret("pw", totp = "JBSWY3DPEHPK3PXP"), protect = false))
+        val form = EntryFormModel(session, session.list.value.selected, privacy = false, generator)
+        form.start()
+        form.copyCode()
+        assertEquals(6, ports.copied!!.length)
+        assertEquals("2FA code copied.", ports.said.last())
+        val file = dir.resolve("api.key").also { it.toFile().writeText("KEY") }
+        val attached = form.attach(file.toString())!!
+        assertEquals(listOf(attached), form.state.value.files)
+        assertEquals("Attached “api.key”: it's saved already.", ports.said.last())
+        form.fileDeleted(attached.id)
+        assertTrue(form.state.value.files.isEmpty())
+        assertNull(form.state.value.error)
+        form.close()
+    }
+}

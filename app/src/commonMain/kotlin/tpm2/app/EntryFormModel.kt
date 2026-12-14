@@ -1,0 +1,272 @@
+package tpm2.app
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import tpm2.vault.Entry
+import tpm2.vault.FileEntry
+import tpm2.vault.GeneratorSettings
+import tpm2.vault.ItemKind
+import tpm2.vault.PasswordGenerator
+import tpm2.vault.Revealed
+import tpm2.vault.Secret
+import tpm2.vault.Totp
+
+/** A key of a dialog: its F-key, what it says, whether it deletes (drawn in red). */
+data class FormKey<A>(val action: A, val fKey: Int, val label: String, val danger: Boolean = false)
+
+/**
+ * A password's form, new or editing [entry]: the core's model of it; a front end draws [state] and
+ * sends it what's typed and pressed. In privacy mode the password is masked and typed twice;
+ * otherwise once, in plain sight.
+ *
+ * Editing, the password, the secret note and the 2FA key stay closed, each opening on request (to
+ * change it, or to add a note or a key); Reveal (one confirmation on the Trezor; none for an
+ * unprotected entry, which opens revealed) opens them with their values. *Protect* seals the secrets
+ * to the entry's key; unprotecting needs them: saving reveals them first if they aren't yet.
+ * [already]: revealed by the caller (it closes it), e.g. coming from the reveal window.
+ */
+class EntryFormModel(
+    private val session: AppSession,
+    /** The entry edited; `null`: a new one. */
+    val entry: Entry?,
+    private val privacy: Boolean,
+    private val generator: GeneratorSettings,
+    protectNew: Boolean = true,
+    private val already: Revealed? = null,
+) {
+    enum class Field { TITLE, USERNAME, URL, PUBLIC_NOTE, PASSWORD, REPEAT, NOTE, TOTP }
+
+    /** The secrets' rows, closed while editing until opened. */
+    enum class Row { PASSWORD, TOTP, NOTE }
+
+    enum class Action { HELP, SAVE, GENERATE, REVEAL, HIDE, SHOW, COPY_CODE, ATTACH, DELETE, CANCEL }
+
+    data class State(
+        val isNew: Boolean,
+        val values: Map<Field, String>,
+        val protect: Boolean,
+        /** The rows open (the others show "saved" or "none" and a button to open them). */
+        val open: Set<Row>,
+        /** Whether there's a secret note and a 2FA key saved (a closed row says "saved" or "none"). */
+        val hasNote: Boolean = false,
+        val hasTotp: Boolean = false,
+        /** The secrets are revealed: shown filled in. */
+        val revealed: Boolean = false,
+        /** The password and the 2FA key are masked (privacy mode, until shown). */
+        val masked: Boolean,
+        val privacy: Boolean,
+        /** A hint under a row, e.g. "Leave empty to keep the current password." */
+        val hints: Map<Row, String> = emptyMap(),
+        /** Why saving didn't happen; `null`: nothing wrong. */
+        val error: String? = null,
+        val files: List<FileEntry> = emptyList(),
+        /** Files can be attached (editing an entry). */
+        val canAttach: Boolean = false,
+        /** Saved (or deleted): the front end closes it. */
+        val done: Boolean = false,
+    ) {
+        fun value(field: Field) = values[field].orEmpty()
+
+        /** The note's name: secret when protected, else a second note (not secret: searchable). */
+        val noteLabel: String get() = if (protect) "Secret note" else "Second note"
+
+        /** The password is typed twice while it's hidden; a shown one can be checked by eye. */
+        val repeatShown: Boolean get() = privacy && Row.PASSWORD in open && masked
+
+        val keys: List<FormKey<Action>> get() = listOfNotNull(
+            FormKey(Action.HELP, 1, "Help"),
+            FormKey(Action.SAVE, 2, "Save"),
+            FormKey(Action.GENERATE, 3, "Generate"),
+            when {
+                isNew -> null
+                !revealed -> FormKey(Action.REVEAL, 4, "Reveal")
+                privacy -> if (masked) FormKey(Action.SHOW, 4, "Show") else FormKey(Action.HIDE, 4, "Hide")
+                else -> null
+            },
+            if (Row.TOTP in open) FormKey(Action.COPY_CODE, 5, "Copy code") else null,
+            if (canAttach) FormKey(Action.ATTACH, 7, "Attach") else null,
+            if (!isNew) FormKey(Action.DELETE, 8, "Delete", danger = true) else null,
+            FormKey(Action.CANCEL, 10, "Cancel"),
+        )
+    }
+
+    private val stateFlow = MutableStateFlow(
+        State(
+            isNew = entry == null,
+            values = mapOf(
+                Field.TITLE to entry?.title.orEmpty(), Field.USERNAME to entry?.username.orEmpty(),
+                Field.URL to entry?.url.orEmpty(), Field.PUBLIC_NOTE to entry?.publicNote.orEmpty(),
+            ),
+            protect = entry?.protected ?: protectNew,
+            open = if (entry == null) Row.entries.toSet() else emptySet(),
+            masked = privacy,
+            privacy = privacy,
+            canAttach = entry != null,
+        ),
+    )
+    val state: StateFlow<State> = stateFlow.asStateFlow()
+    private val now get() = stateFlow.value
+
+    /** Revealed here (for saving: unprotecting, a new title); closed by [close]. */
+    private var revealed: Revealed? = null
+
+    /**
+     * Gets it ready (call once, before showing it): whether there's a note and a 2FA key; an entry
+     * revealed already, or unprotected, opens revealed. `false` if it can't be edited now.
+     */
+    suspend fun start(): Boolean {
+        val entry = entry ?: return true
+        if (entry.kind == ItemKind.LOGIN) {
+            val secrets = session.openLogin(entry.id) ?: return false
+            stateFlow.value = now.copy(hasNote = secrets.hasNote, hasTotp = secrets.hasTotp)
+        }
+        stateFlow.value = now.copy(files = session.vault?.attachedFiles(entry.id).orEmpty())
+        if (already != null || !entry.protected) {
+            reveal()
+            // Opened without asking (unprotected): masked as before, in privacy mode.
+            if (already == null && privacy) stateFlow.value = now.copy(masked = true)
+        }
+        return true
+    }
+
+    fun set(field: Field, text: String) {
+        if (now.value(field) == text) return
+        stateFlow.value = now.copy(values = now.values + (field to text), error = null, hints = if (field == Field.TOTP) now.hints - Row.TOTP else now.hints)
+    }
+
+    fun setProtect(on: Boolean) {
+        stateFlow.value = now.copy(protect = on)
+    }
+
+    /** Opens a closed row (to change the secret, or add one), saying that empty keeps it. */
+    fun open(row: Row) {
+        if (row in now.open) return
+        val hint = when (row) {
+            Row.PASSWORD -> "Leave empty to keep the current password."
+            Row.TOTP -> if (now.hasTotp) "Leave empty to keep the current key." else ""
+            Row.NOTE -> if (now.hasNote) "Leave empty to keep the current note." else ""
+        }
+        stateFlow.value = now.copy(open = now.open + row, hints = now.hints + (row to hint))
+    }
+
+    /** A new password, as the generator settings say. */
+    fun generate() {
+        open(Row.PASSWORD)
+        try {
+            val value = PasswordGenerator.generate(generator)
+            stateFlow.value = now.copy(values = now.values + (Field.PASSWORD to value) + (Field.REPEAT to value), hints = now.hints - Row.PASSWORD)
+            if (privacy) session.notices.info("Generated ${value.length} characters.")
+        } catch (e: IllegalArgumentException) {
+            stateFlow.value = now.copy(hints = now.hints + (Row.PASSWORD to "${e.message} Fix it in Tools › Password generator."))
+        }
+    }
+
+    /** Reveals the secrets (the Trezor confirms, if protected) and opens them filled in. */
+    suspend fun reveal(): Boolean {
+        val entry = entry ?: return false
+        val secrets = (already ?: revealed ?: session.reveal(entry.id)?.also { revealed = it }) ?: return false
+        val secret = secrets.latest.secret
+        stateFlow.value = now.copy(
+            values = now.values + mapOf(Field.PASSWORD to secret.password, Field.REPEAT to secret.password, Field.NOTE to secret.note, Field.TOTP to secret.totp),
+            open = Row.entries.toSet(), revealed = true, masked = false, hints = emptyMap(),
+        )
+        return true
+    }
+
+    /** Revealed, in privacy mode: hides the password and the 2FA key again, or shows them. */
+    fun toggleMask() {
+        if (!now.revealed) return
+        // It was in plain sight: hidden again, it needs no second typing.
+        val values = if (!now.masked) now.values + (Field.REPEAT to now.value(Field.PASSWORD)) else now.values
+        stateFlow.value = now.copy(masked = !now.masked, values = values)
+    }
+
+    /** Copies the 2FA code now. */
+    fun copyCode() {
+        val code = Totp.parse(now.value(Field.TOTP))?.code()
+        session.notices.info(if (code == null) "No 2FA key to copy a code of." else session.clipboard.copySecret(code, "2FA code"))
+    }
+
+    /** Attaches the file at [source] (saved right away, not on Save). */
+    suspend fun attach(source: String): FileEntry? {
+        val entry = entry ?: return null
+        val file = session.addFile(source, entry.id) ?: return null
+        stateFlow.value = now.copy(files = now.files + file)
+        session.notices.info("Attached “${file.name}”: it's saved already.")
+        return file
+    }
+
+    /** An attached file was changed in its window (imported again: it has a new ID). */
+    fun fileSaved(old: String, file: FileEntry) {
+        stateFlow.value = now.copy(files = now.files.map { if (it.id == old) file else it })
+    }
+
+    /** An attached file was deleted in its window. */
+    fun fileDeleted(id: String) {
+        stateFlow.value = now.copy(files = now.files.filter { it.id != id })
+    }
+
+    /** Checks the form and saves it: a new entry, or a new version. Whether it did ([State.done] then). */
+    suspend fun save(): Boolean {
+        val s = now
+        // Unprotecting needs the secrets as they are: reveal them now if they aren't yet.
+        if (entry?.protected == true && !s.protect && !s.revealed && !reveal()) {
+            return fail("Unprotecting needs the secrets: confirm on the Trezor, or check Protect again.")
+        }
+        val v = now
+        val problem = when {
+            v.value(Field.TITLE).isBlank() -> "The title must not be empty."
+            entry == null && v.value(Field.PASSWORD).isEmpty() -> "Enter a password."
+            v.repeatShown && v.value(Field.PASSWORD) != v.value(Field.REPEAT) -> "The passwords don't match."
+            Row.TOTP in v.open && !Totp.isValid(v.value(Field.TOTP)) -> "The 2FA key isn't one: paste the otpauth:// address or the secret the site shows."
+            else -> null
+        }
+        if (problem != null) return fail(problem)
+        val title = v.value(Field.TITLE).trim()
+        val password = v.value(Field.PASSWORD)
+        val saved = if (entry == null) {
+            session.add(NewItem(
+                ItemKind.LOGIN, title, Secret(password, v.value(Field.NOTE), v.value(Field.TOTP).trim()),
+                v.value(Field.USERNAME).trim(), v.value(Field.URL).trim(), v.value(Field.PUBLIC_NOTE).trim(), v.protect,
+            )) != null
+        } else {
+            // Unchanged values are fine to pass on: the vault adds a version only if something differs.
+            // An empty note or key keeps the current one, unless it was revealed (then it was cleared on purpose).
+            fun secret(row: Row, field: Field) = when {
+                row !in v.open -> null
+                (if (field == Field.TOTP) v.value(field).isBlank() else v.value(field).isEmpty()) && !v.revealed -> null
+                else -> if (field == Field.TOTP) v.value(field).trim() else v.value(field)
+            }
+            session.edit(
+                entry.id,
+                ItemChanges(
+                    title, v.value(Field.USERNAME).trim(), v.value(Field.URL).trim(), v.value(Field.PUBLIC_NOTE).trim(),
+                    password.ifEmpty { null }, secret(Row.NOTE, Field.NOTE), secret(Row.TOTP, Field.TOTP), v.protect,
+                ),
+                already ?: revealed,
+            )
+        }
+        if (saved) stateFlow.value = now.copy(done = true)
+        return saved
+    }
+
+    /** Deletes the entry (asking first is the front end's). */
+    fun delete(): Boolean {
+        val entry = entry ?: return false
+        val deleted = session.delete(entry.id)
+        if (deleted) stateFlow.value = now.copy(done = true)
+        return deleted
+    }
+
+    /** Done with it: wipes the secrets revealed here. */
+    fun close() {
+        revealed?.close()
+        revealed = null
+    }
+
+    private fun fail(problem: String): Boolean {
+        stateFlow.value = now.copy(error = problem)
+        return false
+    }
+}

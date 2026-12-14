@@ -88,6 +88,17 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   folder, a fake Trezor and fake ports.
   Still in the TUI, to move with their dialogs (step 4): browsing a sync place and checking a vault
   out, saving the settings, and this computer's settings file (`Workspace`).
+- **Step 4, dialogs as models** (in progress). The template, from the first one,
+  `EntryFormModel` (a password's form): the model holds the form's whole state as one immutable
+  `State` in a `StateFlow` (the values, the rows open, masking, hints, the error, its keys as
+  `FormKey`s: F-key, label, danger) and takes what's typed (`set(field, text)`) and pressed
+  (`open`, `generate`, `reveal`, `toggleMask`, `copyCode`, `attach`, `save`, `delete`); long ones
+  are `suspend` and go through the session; `start()` gets it ready, `close()` wipes what it
+  revealed, `State.done` says the front end may close it. The TUI's `EntryDialog` only draws the
+  state (its layout, colours, the live 2FA code) and asks what only a front end can: confirming a
+  delete, choosing a file. Tested in `EntryFormModelTest` without any UI.
+  Done: the password's form. Next: card, seed, file, reveal, the settings windows, choosing a
+  vault, browsing a sync place.
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
   their own).

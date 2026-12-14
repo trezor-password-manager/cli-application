@@ -32,6 +32,7 @@ import com.googlecode.lanterna.terminal.MouseCaptureMode
 import com.googlecode.lanterna.terminal.ansi.UnixLikeTerminal
 import tpm2.app.AppSession
 import tpm2.app.AppPorts
+import tpm2.app.EntryFormModel
 import tpm2.app.DesktopFiles
 import tpm2.app.ItemChanges
 import tpm2.app.NewItem
@@ -896,17 +897,16 @@ private class TuiApp(
 
     private fun addLogin() {
         val vault = vault ?: return
-        val form = EntryDialog(null, settings, protectNew = vault.protectNew).showDialog(gui) ?: return
-        act {
-            add(NewItem(
-                ItemKind.LOGIN, form.title, Secret(form.password!!, form.secretNote ?: "", form.totp.orEmpty()),
-                form.username, form.url, form.publicNote, form.protect,
-            ))
-        } ?: return
+        val model = EntryFormModel(session, null, settings.privacyMode, settings.generator, vault.protectNew)
+        EntryDialog(model, ::actOn).showDialog(gui)
+        if (!model.state.value.done) return
         search.text = "" // (the session cleared it)
         showTypes()
         drawList()
     }
+
+    /** Runs a dialog model's long action from the GUI thread (the busy window shows meanwhile). */
+    private fun actOn(action: suspend () -> Unit) = runBlocking { action() }
 
     /** A new card or seed. */
     private fun addItem(kind: ItemKind) {
@@ -943,32 +943,18 @@ private class TuiApp(
     }
 
     private fun editLogin(entry: Entry, already: Revealed?) {
-        val vault = vault ?: return
-        var revealed: Revealed? = null
+        val model = EntryFormModel(session, entry, settings.privacyMode, settings.generator, already = already)
         try {
-            val revealSecret = {
-                already ?: revealed ?: act { reveal(entry.id) }?.also { revealed = it }
-            }
-            val (hasNote, hasTotp) = act { openLogin(entry.id) } ?: return
-            // An unprotected entry's secrets open right away: revealing them asks nothing.
-            val dialog = EntryDialog(
-                entry, settings, revealSecret, hasNote, hasTotp,
-                revealNow = already != null || !entry.protected,
-                revealMasked = already == null,
-                attachedFiles = vault.attachedFiles(entry.id),
-                attachFile = { attachFile(entry) },
+            if (!act { model.start() }) return
+            EntryDialog(
+                model, ::actOn,
+                chooseAttachment = {
+                    files.openFile("Attach a file to “${entry.title}”", lastDir.toString())?.also { lastDir = Path(it).parent ?: lastDir }
+                },
                 editFile = { file -> editFile(file, fromOwner = true) },
-            )
-            val form = dialog.showDialog(gui) ?: return if (dialog.deleteRequested) remove(entry) else Unit
-            act {
-                edit(
-                    entry.id,
-                    ItemChanges(form.title, form.username, form.url, form.publicNote, form.password, form.secretNote, form.totp, form.protect),
-                    revealed ?: already,
-                )
-            }
+            ).showDialog(gui)
         } finally {
-            revealed?.close()
+            model.close()
         }
         drawList()
     }
@@ -1029,13 +1015,6 @@ private class TuiApp(
         search.text = "" // (the session cleared it)
         showTypes()
         drawList()
-    }
-
-    /** F7 in the edit window: encrypts a file into the vault, attached to [entry]. The original stays where it is. */
-    private fun attachFile(entry: Entry): FileEntry? {
-        val source = files.openFile("Attach a file to “${entry.title}”", lastDir.toString())?.let(::Path) ?: return null
-        lastDir = source.parent ?: lastDir
-        return act { addFile(source.toString(), entry.id) }
     }
 
     /**

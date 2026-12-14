@@ -22,6 +22,7 @@ import tpm2.vault.PaymentCard
 import tpm2.vault.Version
 import tpm2.vault.FileEntry
 import tpm2.app.PinKind
+import tpm2.app.EntryFormModel
 import tpm2.app.Clipboard
 import tpm2.app.ConnectedTrezor
 import tpm2.vault.FileStatus
@@ -252,319 +253,188 @@ internal class PassphraseDialog : ResultDialog<PassphraseDialog.Answer>("Trezor 
 }
 
 /** What the add/edit form returns. `null` password, secret note or 2FA key means "keep the current one". */
-internal data class EntryForm(
-    val title: String,
-    val username: String,
-    val url: String,
-    val publicNote: String,
-    val password: String?,
-    val secretNote: String?,
-    /** The TOTP key; empty: none. */
-    val totp: String? = null,
-    /** Seal the secrets to the entry's key, so revealing them asks the Trezor. */
-    val protect: Boolean = true,
-)
-
 /**
- * Add/edit form. In privacy mode the password is masked and typed twice; otherwise it's typed once in
- * plain sight.
- *
- * When editing, the password, secret note and 2FA key stay closed, each with a button to change it
- * (or add a note or key if [hasNote] or [hasTotp] is false). [reveal] (one confirmation on the
- * Trezor) opens them with the current values filled in; it returns `null` if revealing failed (it
- * reports the error). An open 2FA key shows its live code.
- *
- * *Protect* (under the title) seals the secrets to the entry's key; it starts as the entry
- * is, or for a new one as [protectNew] says. Unprotecting a protected entry needs its secrets: saving
- * reveals it first (one confirmation) if it isn't yet.
+ * A password's form, new or edited: draws [model]'s state and sends it what's typed and pressed (see
+ * [EntryFormModel]). [act] runs the model's long actions (revealing, saving) from the GUI thread;
+ * [chooseAttachment] picks a file to attach; [editFile] opens an attached file's window.
  */
 internal class EntryDialog(
-    existing: Entry?,
-    settings: Settings,
-    reveal: (() -> Revealed?)? = null,
-    hasNote: Boolean = false,
-    hasTotp: Boolean = false,
-    /** Open the secrets right away (they're revealed already, e.g. coming from the reveal window). */
-    revealNow: Boolean = false,
-    /** Whether a new entry starts protected (the vault's setting). */
-    protectNew: Boolean = true,
-    /** With [revealNow]: keep the password masked in privacy mode (it wasn't shown before). */
-    revealMasked: Boolean = false,
-    /** The files attached to the entry (editing). */
-    attachedFiles: List<FileEntry> = emptyList(),
-    /** F7: chooses a file and attaches it right away (not on Save); `null` if none was. */
-    attachFile: (() -> FileEntry?)? = null,
-    /** A click on an attached file: its edit window; the file as saved, or `null` if unchanged. */
-    editFile: ((FileEntry) -> FileChange?)? = null,
-) : ResultDialog<EntryForm>(if (existing == null) "New entry" else "Edit entry") {
+    private val model: EntryFormModel,
+    private val act: (suspend () -> Unit) -> Unit,
+    private val chooseAttachment: () -> String? = { null },
+    private val editFile: ((FileEntry) -> FileChange?)? = null,
+) : ResultDialog<Unit>(if (model.entry == null) "New entry" else "Edit entry") {
     override val confirmDiscard = true
 
-    private var revealed: Secret? = null
-
-    /** Set when saving revealed the secrets (to unprotect): the caller holds them. */
-    private var revealedForSave = false
-
-    /** F8 was pressed and confirmed: the caller deletes the entry (the dialog gives no result then). */
-    var deleteRequested = false
-        private set
+    private val fields = EntryFormModel.Field.entries.associateWith { field ->
+        when (field) {
+            EntryFormModel.Field.PUBLIC_NOTE -> field(rows = 3)
+            EntryFormModel.Field.NOTE -> field(rows = 4).apply { secret = true }
+            EntryFormModel.Field.PASSWORD, EntryFormModel.Field.REPEAT, EntryFormModel.Field.TOTP -> field().apply { secret = true }
+            else -> field()
+        }
+    }
+    private val protect = CheckBox("")
+    private val noteName = fieldName("", Colors.secret)
+    private val hints = EntryFormModel.Row.entries.associateWith { hint("") }
+    private val totpCode = TotpCode(width = 16) { fields.getValue(EntryFormModel.Field.TOTP).text }
+    private val error = ErrorLabel()
+    private val form = Form()
+    private var fileButtons = listOf<KeyButton>()
+    /** What the form was last built for: it's built again when that changes. */
+    private var builtFor: Any? = null
 
     init {
-        val privacy = settings.privacyMode
-        val title = field(existing?.title ?: "")
-        val username = field(existing?.username ?: "")
-        val url = field(existing?.url ?: "")
-        val publicNote = field(existing?.publicNote ?: "", rows = 3)
-        val password = field().apply { if (privacy) setMask('*'); secret = true }
-        val repeat = field().apply { setMask('*'); secret = true }
-        /** Secret note, or Second note when not protected (see [noteLabel]). */
-        val noteName = fieldName(noteLabel(existing?.protected ?: protectNew), Colors.secret)
-        val protect = CheckBox("").setChecked(existing?.protected ?: protectNew)
-        protect.addListener { noteName.text = noteLabel(it) }
-        val generated = hint("")
-        val secretNote = field(rows = 4).apply { secret = true }
-        val noteHint = hint("")
-        val totp = field().apply { if (privacy) setMask('*'); secret = true }
-        val totpCode = TotpCode(width = 16) { totp.text }
-        val totpHint = hint("")
-        // The key and its live code, right-aligned, on one line (F5 copies the code).
-        val totpRow = Panel(BorderLayout()).apply {
-            addComponent(totp, BorderLayout.Location.CENTER)
-            addComponent(totpCode, BorderLayout.Location.RIGHT)
+        val s = model.state.value
+        for ((f, box) in fields) {
+            box.text = s.value(f)
+            box.setTextChangeListener { _, _ -> model.set(f, box.text); if (f == EntryFormModel.Field.TOTP) totpCode.update(); showError() }
         }
-        val copyCode = {
-            val code = totpCode.code
-            toast(if (code == null) "No 2FA key to copy a code of." else EditField.clipboard?.copySecret(code, "2FA code") ?: "No clipboard here.")
-        }
-        totp.setTextChangeListener { _, _ -> totpCode.update(); totpHint.text = "" }
-        val error = ErrorLabel()
-        val files = attachedFiles.toMutableList()
-
-        // Editing: the password and the secret note open only on request.
-        var passwordOpen = existing == null
-        var noteOpen = existing == null
-        var totpOpen = existing == null
-        val form = Form()
-        lateinit var keys: () -> Array<Key>
-        lateinit var openPassword: () -> Unit
-        lateinit var openNote: () -> Unit
-        lateinit var openTotp: () -> Unit
-        lateinit var attach: () -> Unit
-        var fileButtons = listOf<KeyButton>()
-        lateinit var fileDeleted: () -> Unit
-
-        fun closed(text: String, button: String, open: () -> Unit) = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
-            addComponent(hint(text))
-            addComponent(KeyButton(button, action = open))
-        }
-        fun buildForm() = form.apply {
-            removeAllComponents()
-            row("Title", Colors.title, title)
-            row("Protect", null, protect)
-            row("Username", Colors.username, username)
-            row("URL", Colors.url, url)
-            note(EmptySpace())
-            row("Public note", Colors.note, publicNote)
-            note(EmptySpace())
-            if (passwordOpen) {
-                row("Password", Colors.secret, password)
-                // Typed twice only while hidden: a shown password can be checked by eye.
-                if (privacy && password.mask != null) row("Repeat", Colors.secret, repeat)
-                note(generated)
-            } else {
-                row("Password", Colors.secret, closed("saved", "Change") { openPassword() })
-            }
-            if (totpOpen) {
-                row("2FA key", Colors.secret, totpRow)
-                note(totpHint)
-            } else if (hasTotp) {
-                row("2FA key", Colors.secret, closed("saved", "Change") { openTotp() })
-            } else {
-                row("2FA key", Colors.secret, closed("none", "Add") { openTotp() })
-            }
-            if (noteOpen) {
-                row(noteName, secretNote)
-                if (existing != null) note(noteHint)
-            } else if (hasNote) {
-                row(noteName, closed("saved", "Change") { openNote() })
-            } else {
-                row(noteName, closed("none", "Add") { openNote() })
-            }
-            if (attachFile != null) {
-                if (files.isEmpty()) {
-                    row("Attached files", Colors.title, closed("none", "Attach") { attach() })
-                } else {
-                    val row = AttachedFiles(files, editFile) { fileDeleted() }
-                    fileButtons = row.buttons
-                    row("Attached files", Colors.title, row)
-                }
-            }
-        }
-        /** Rebuilds the form after a row opened; focuses [focus]. */
-        fun reopen(focus: Interactable) {
-            buildForm()
-            setKeys(*keys()) // before refitting: new keys may need a wider window
-            refit()
-            focus.takeFocus()
-        }
-        openPassword = {
-            if (!passwordOpen) {
-                passwordOpen = true
-                generated.text = "Leave empty to keep the current password."
-                reopen(password)
-            }
-        }
-        openTotp = {
-            if (!totpOpen) {
-                totpOpen = true
-                totpHint.text = if (hasTotp) "Leave empty to keep the current key." else ""
-                reopen(totp)
-            }
-        }
-        openNote = {
-            if (!noteOpen) {
-                noteOpen = true
-                noteHint.text = if (hasNote) "Leave empty to keep the current note." else ""
-                reopen(secretNote)
-            }
-        }
-        fileDeleted = { reopen(title) }
-        attach = {
-            attachFile?.invoke()?.let { f ->
-                files += f
-                reopen(title)
-                fileButtons.last().takeFocus()
-                toast("Attached “${f.name}”: it's saved already.")
-            }
-        }
-        buildForm()
-
-        val save: () -> Unit = save@{
-            // Unprotecting needs the secrets as they are: reveal them now if they aren't yet.
-            if (existing?.protected == true && !protect.isChecked && revealed == null && reveal != null && !revealedForSave) {
-                if (reveal() == null) {
-                    error.text = "Unprotecting needs the secrets: confirm on the Trezor, or check Protect again."
-                    return@save
-                }
-                revealedForSave = true
-            }
-            error.text = when {
-                title.text.isBlank() -> "The title must not be empty."
-                existing == null && password.text.isEmpty() -> "Enter a password."
-                privacy && passwordOpen && password.mask != null && password.text != repeat.text -> "The passwords don't match."
-                totpOpen && !tpm2.vault.Totp.isValid(totp.text) -> "The 2FA key isn't one: paste the otpauth:// address or the secret the site shows."
-                else -> {
-                    // Unchanged values are fine to pass on: the vault adds a version only if something differs.
-                    finish(EntryForm(
-                        title = title.text.trim(),
-                        username = username.text.trim(),
-                        url = url.text.trim(),
-                        publicNote = publicNote.text.trim(),
-                        password = password.text.ifEmpty { null },
-                        // An empty note keeps the current one, unless it was revealed (then it was cleared on purpose).
-                        secretNote = when {
-                            existing == null -> secretNote.text
-                            !noteOpen -> null
-                            secretNote.text.isEmpty() && revealed == null -> null
-                            else -> secretNote.text
-                        },
-                        // Likewise: an empty key keeps the current one unless it was revealed.
-                        totp = when {
-                            existing == null -> totp.text.trim()
-                            !totpOpen -> null
-                            totp.text.isBlank() && revealed == null -> null
-                            else -> totp.text.trim()
-                        },
-                        protect = protect.isChecked,
-                    ))
-                    ""
-                }
-            }
-        }
-        val generate = {
-            openPassword()
-            try {
-                val value = PasswordGenerator.generate(settings.generator)
-                password.text = value
-                repeat.text = value
-                generated.text = ""
-                if (privacy) toast("Generated ${value.length} characters.")
-            } catch (e: IllegalArgumentException) {
-                generated.text = "${e.message} Fix it in the settings (F9)."
-            }
-        }
-        fun setMasked(masked: Boolean) {
-            password.setMask(if (masked) '*' else null)
-            repeat.setMask(if (masked) '*' else null)
-            totp.setMask(if (masked) '*' else null)
-        }
-
-        val revealKey = {
-            when {
-                reveal == null -> null
-                revealed == null -> Key(KeyType.F4, "Reveal") {
-                    val secret = reveal()?.latest?.secret
-                    if (secret != null) {
-                        revealed = secret
-                        showsSecrets = true
-                        passwordOpen = true
-                        noteOpen = true
-                        totpOpen = true
-                        password.text = secret.password
-                        repeat.text = secret.password
-                        secretNote.text = secret.note
-                        totp.text = secret.totp
-                        rebase(password, repeat, secretNote, totp) // revealed, not changed
-                        setMasked(false)
-                        generated.text = ""
-                        noteHint.text = ""
-                        totpHint.text = ""
-                        reopen(password)
-                    }
-                }
-                // Revealed: in privacy mode F4 hides and shows the password again.
-                privacy -> Key(KeyType.F4, if (password.mask == null) "Hide" else "Show") {
-                    val hide = password.mask == null
-                    // It was in plain sight: hidden again, it needs no second typing.
-                    if (hide) repeat.text = password.text
-                    setMasked(hide)
-                    reopen(password)
-                }
-                else -> null
-            }
-        }
-        keys = {
-            listOfNotNull(
-                Key(KeyType.F1, "Help") { help(existing != null) },
-                Key(KeyType.F2, "Save", save),
-                Key(KeyType.F3, "Generate", generate),
-                revealKey(),
-                if (totpOpen) Key(KeyType.F5, "Copy code", copyCode) else null,
-                if (attachFile != null) Key(KeyType.F7, "Attach") { attach() } else null,
-                existing?.let { entry ->
-                    Key(KeyType.F8, "Delete") {
-                        if (confirmDeleteEntry(textGUI as WindowBasedTextGUI, entry)) {
-                            deleteRequested = true
-                            close()
-                        }
-                    }.danger()
-                },
-                cancelKey(),
-            ).toTypedArray()
-        }
+        protect.setChecked(s.protect)
+        protect.addListener { model.setProtect(it); draw() }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 addComponent(form, FILL)
                 addComponent(error)
             },
-            *keys(),
         )
-        if (revealNow) revealKey()?.action?.invoke()
-        if (revealNow && revealMasked && privacy && revealed != null) {
-            // Opened without asking (unprotected): masked, as before it was revealed.
-            repeat.text = password.text
-            setMasked(true)
-            reopen(title)
+        draw()
+        fields.getValue(EntryFormModel.Field.TITLE).takeFocus()
+    }
+
+    /** Draws the model's state: the values, masks, names, hints, the rows open, the keys. */
+    private fun draw() {
+        val s = model.state.value
+        for ((f, box) in fields) if (box.text != s.value(f)) box.text = s.value(f)
+        val mask = if (s.masked) '*' else null
+        fields.getValue(EntryFormModel.Field.PASSWORD).setMask(mask)
+        fields.getValue(EntryFormModel.Field.TOTP).setMask(mask)
+        fields.getValue(EntryFormModel.Field.REPEAT).setMask('*')
+        if (protect.isChecked != s.protect) protect.setChecked(s.protect)
+        noteName.text = s.noteLabel
+        for ((row, label) in hints) label.text = s.hints[row].orEmpty()
+        showError()
+        showsSecrets = s.revealed
+        totpCode.update()
+        // The keys first: refitting makes room for them.
+        setKeys(*s.keys.map { key -> Key(KeyType.entries[KeyType.F1.ordinal + key.fKey - 1], key.label) { press(key.action) }.apply { if (key.danger) danger() } }.toTypedArray())
+        val shape = listOf(s.open, s.repeatShown, s.hasNote, s.hasTotp, s.canAttach, s.files.map { it.id })
+        if (shape != builtFor) {
+            builtFor = shape
+            build(s)
+            refit()
         }
+    }
+
+    private fun showError() {
+        error.text = model.state.value.error.orEmpty()
+    }
+
+    private fun build(s: EntryFormModel.State) = form.apply {
+        removeAllComponents()
+        fun closed(text: String, button: String, open: () -> Unit) = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
+            addComponent(hint(text))
+            addComponent(KeyButton(button, action = open))
+        }
+        fun secretRow(row: EntryFormModel.Row, name: Label, saved: Boolean, open: Component) {
+            when {
+                row in s.open -> {
+                    row(name, open)
+                    note(hints.getValue(row))
+                }
+                saved -> row(name, closed("saved", "Change") { openRow(row) })
+                else -> row(name, closed("none", "Add") { openRow(row) })
+            }
+        }
+        row("Title", Colors.title, fields.getValue(EntryFormModel.Field.TITLE))
+        row("Protect", null, protect)
+        row("Username", Colors.username, fields.getValue(EntryFormModel.Field.USERNAME))
+        row("URL", Colors.url, fields.getValue(EntryFormModel.Field.URL))
+        note(EmptySpace())
+        row("Public note", Colors.note, fields.getValue(EntryFormModel.Field.PUBLIC_NOTE))
+        note(EmptySpace())
+        if (EntryFormModel.Row.PASSWORD in s.open) {
+            row("Password", Colors.secret, fields.getValue(EntryFormModel.Field.PASSWORD))
+            // Typed twice only while hidden: a shown password can be checked by eye.
+            if (s.repeatShown) row("Repeat", Colors.secret, fields.getValue(EntryFormModel.Field.REPEAT))
+            note(hints.getValue(EntryFormModel.Row.PASSWORD))
+        } else {
+            row("Password", Colors.secret, closed("saved", "Change") { openRow(EntryFormModel.Row.PASSWORD) })
+        }
+        // The key and its live code, right-aligned, on one line (F5 copies the code).
+        val totpRow = Panel(BorderLayout()).apply {
+            addComponent(fields.getValue(EntryFormModel.Field.TOTP), BorderLayout.Location.CENTER)
+            addComponent(totpCode, BorderLayout.Location.RIGHT)
+        }
+        secretRow(EntryFormModel.Row.TOTP, fieldName("2FA key", Colors.secret), s.hasTotp, totpRow)
+        secretRow(EntryFormModel.Row.NOTE, noteName, s.hasNote, fields.getValue(EntryFormModel.Field.NOTE))
+        if (s.canAttach) {
+            if (s.files.isEmpty()) {
+                row("Attached files", Colors.title, closed("none", "Attach") { press(EntryFormModel.Action.ATTACH) })
+            } else {
+                val files = AttachedFiles(s.files.toMutableList(), { f -> editAttached(f) }) { draw() }
+                fileButtons = files.buttons
+                row("Attached files", Colors.title, files)
+            }
+        }
+    }
+
+    /** An attached file's window; the model follows what was done there. */
+    private fun editAttached(file: FileEntry): FileChange? {
+        val change = editFile?.invoke(file)
+        when (change) {
+            is FileChange.Saved -> model.fileSaved(file.id, change.file)
+            FileChange.Deleted -> model.fileDeleted(file.id)
+            null -> {}
+        }
+        return change
+    }
+
+    private fun openRow(row: EntryFormModel.Row) {
+        model.open(row)
+        draw()
+        focus(row)
+    }
+
+    private fun focus(row: EntryFormModel.Row) = fields.getValue(
+        when (row) {
+            EntryFormModel.Row.PASSWORD -> EntryFormModel.Field.PASSWORD
+            EntryFormModel.Row.TOTP -> EntryFormModel.Field.TOTP
+            EntryFormModel.Row.NOTE -> EntryFormModel.Field.NOTE
+        },
+    ).takeFocus()
+
+    private fun press(action: EntryFormModel.Action) {
+        val gui = textGUI as WindowBasedTextGUI
+        when (action) {
+            EntryFormModel.Action.HELP -> help(model.entry != null)
+            EntryFormModel.Action.SAVE -> act { model.save() }
+            EntryFormModel.Action.GENERATE -> model.generate()
+            EntryFormModel.Action.REVEAL -> {
+                act { model.reveal() }
+                val secrets = listOf(EntryFormModel.Field.PASSWORD, EntryFormModel.Field.REPEAT, EntryFormModel.Field.NOTE, EntryFormModel.Field.TOTP)
+                draw()
+                rebase(*secrets.map { fields.getValue(it) }.toTypedArray()) // revealed, not changed
+            }
+            EntryFormModel.Action.HIDE, EntryFormModel.Action.SHOW -> model.toggleMask()
+            EntryFormModel.Action.COPY_CODE -> model.copyCode()
+            EntryFormModel.Action.ATTACH -> chooseAttachment()?.let { source ->
+                act { model.attach(source) }
+                draw()
+                fileButtons.lastOrNull()?.takeFocus()
+            }
+            EntryFormModel.Action.DELETE -> model.entry?.let { entry ->
+                if (confirmDeleteEntry(gui, entry)) model.delete()
+            }
+            EntryFormModel.Action.CANCEL -> return cancel()
+        }
+        draw()
+        when (action) {
+            EntryFormModel.Action.GENERATE, EntryFormModel.Action.REVEAL, EntryFormModel.Action.HIDE, EntryFormModel.Action.SHOW ->
+                if (model.state.value.done.not()) focus(EntryFormModel.Row.PASSWORD)
+            else -> {}
+        }
+        if (model.state.value.done) finish(Unit)
     }
 
     /** F1: what the fields and keys do. */
