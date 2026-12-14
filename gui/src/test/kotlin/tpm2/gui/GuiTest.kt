@@ -3,10 +3,13 @@ package tpm2.gui
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlinx.coroutines.runBlocking
@@ -151,6 +154,14 @@ class GuiTest {
         waitUntil(timeoutMillis = 5_000) { gui.reveal.value != null }
         waitForIdle()
         onNodeWithText("1 of 1 (latest)", substring = true).assertExists()
+        // A right-click in it: its keys as a menu, Copy username among them.
+        onNodeWithText("1 of 1 (latest)", substring = true).performMouseInput { rightClick() }
+        waitForIdle()
+        onNodeWithText("Copy username").assertExists()
+        onNodeWithText("F6  Ctrl+B").assertExists()
+        onNodeWithText("Copy username").performMouseInput { click() }
+        waitForIdle()
+        onNodeWithText("Copy username").assertDoesNotExist()
         onNodeWithText("pw").assertDoesNotExist() // privacy mode: hidden
         onNodeWithText("Show").performClick() // F2 Show
         waitForIdle()
@@ -600,6 +611,83 @@ class GuiTest {
         repeat(3) { scene.render(it * 16_000_000L) }
         Path.of("screenshots").createDirectories().resolve("long.png").writeBytes(scene.render(1_000_000_000L).encodeToData()!!.bytes)
         scene.close()
+        gui.close()
+    }
+
+    @Test
+    fun helpShows() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        onNodeWithText("Help").performClick()
+        waitForIdle()
+        onNodeWithText("Keys and search").performClick()
+        waitForIdle()
+        onNodeWithText("Alt+V, O", substring = true).assertExists()
+        onNodeWithText("Close").performClick()
+        waitForIdle()
+        onNodeWithText("Help").performClick()
+        waitForIdle()
+        onNodeWithText("About").performClick()
+        waitForIdle()
+        onNodeWithText("Free software", substring = true).assertExists()
+        gui.close()
+    }
+
+    @Test
+    fun aVaultIsRemovedFromASyncPlace() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        // The place holds the open vault and another one.
+        val place = tpm2.vault.SyncTarget("usb", tpm2.vault.SyncTarget.FOLDER, name = "USB stick", path = dir.resolve("usb").toString())
+        val data = AppFolder(dir.resolve("data"))
+        tpm2.sync.syncVault(data.vault(gui.session.vault!!.id), listOf(place))
+        val other = AppFolder(dir.resolve("other"))
+        val family = other.createVault(trezor, "Family").use { it.id }
+        tpm2.sync.syncVault(other.vault(family), listOf(place))
+        gui.workspace.saveSyncTargets(listOf(place))
+        gui.command(tpm2.app.CommandId.SYNC_PLACES)
+        waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value is tpm2.app.SyncPlacesModel }
+        gui.syncPlacesAction(tpm2.app.SyncPlacesModel.Action.BROWSE)
+        waitUntil(timeoutMillis = 5_000) { gui.browsing.value != null }
+        waitForIdle()
+        val model = gui.browsing.value!!.model
+        // The open vault's row: nothing to check out or remove there; the keys follow at once.
+        onNodeWithText("Personal").performClick()
+        waitForIdle()
+        assertEquals("Personal", model.state.value.row?.name)
+        assertEquals(1, onAllNodesWithText("Remove").fetchSemanticsNodes().size, "only Sync places' (under it)")
+        onAllNodes(androidx.compose.ui.test.isFocused())[0].performKeyInput { pressKey(androidx.compose.ui.input.key.Key.F8) }
+        waitForIdle()
+        assertEquals(null, gui.ask.value, "F8 on the open vault: nothing")
+        // A click on Family's row: its keys at once; then F8 Remove (the browse window's).
+        onNodeWithText("Family").performClick()
+        waitForIdle()
+        assertEquals(2, onAllNodesWithText("Remove").fetchSemanticsNodes().size)
+        onNodeWithText("Check out").assertExists()
+        assertEquals("Family", model.state.value.row?.name)
+        // F8, as pressed: the browse window has the keys (not Sync places under it).
+        onAllNodes(androidx.compose.ui.test.isFocused())[0].performKeyInput { pressKey(androidx.compose.ui.input.key.Key.F8) }
+        waitForIdle()
+        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.Confirm }
+        assertEquals("Delete “Family” from USB stick, for good?", (gui.ask.value as Ask.Confirm).text.lines().first())
+        (gui.ask.value as Ask.Confirm).answer.complete(true)
+        waitUntil(timeoutMillis = 5_000) { model.state.value.rows.size == 1 }
+        assertEquals(listOf(gui.session.vault!!.id), tpm2.sync.FolderProvider(dir.resolve("usb")).vaults())
+        gui.close()
+    }
+
+    @Test
+    fun theSelectionStaysInSight() = runComposeUiTest {
+        val gui = started()
+        runBlocking { gui.run { repeat(40) { i -> add(tpm2.app.NewItem(ItemKind.LOGIN, "Site $i", Secret("pw"), username = "user$i")) } }.join() }
+        setContent { MainContent(gui) }
+        waitForIdle()
+        onNodeWithText("user0").assertDoesNotExist() // far down: not laid out
+        // The oldest selected (End): the list scrolls to it.
+        runBlocking { gui.run { select(list.value.items.last().id) }.join() }
+        waitForIdle()
+        // GitHub, the last row: laid out (scrolled to), and its username in the details too.
+        assertEquals(2, onAllNodesWithText("pavel").fetchSemanticsNodes().size)
         gui.close()
     }
 

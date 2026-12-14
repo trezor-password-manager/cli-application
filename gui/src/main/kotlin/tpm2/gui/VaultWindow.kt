@@ -271,7 +271,8 @@ fun BrowseWindow(gui: Gui, shown: Browsing) {
     val s by model.state.collectAsState()
     val colors = MaterialTheme.colorScheme
     val p = palette()
-    val keys = model.keys
+    // Read with the state they follow (the row chosen): drawn again as it changes, not later.
+    val keys = remember(s) { model.keys }
     val close = { gui.browseAction(tpm2.app.BrowseModel.Action.CLOSE) }
     LookDialog(
         "Vaults in ${model.placeTitle}",

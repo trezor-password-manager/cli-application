@@ -8,6 +8,8 @@ import kotlin.system.exitProcess
 /** The desktop GUI: opens the vault used last (choosing another comes later) and shows its items. */
 fun main() {
     AppLog.init()
+    // Whatever fails unexpectedly is kept in the log (not only printed to the terminal).
+    Thread.setDefaultUncaughtExceptionHandler { thread, e -> log.error(e) { "unexpected error on ${thread.name}: ${e.message ?: e.javaClass.simpleName}" } }
     useOwnFontCache() // before anything loads Skia
     val gui = Gui(Workspace())
     application(exitProcessOnExit = false) { MainWindow(gui) }

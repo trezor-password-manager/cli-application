@@ -86,6 +86,7 @@ import tpm2.vault.ItemKind
 import androidx.compose.ui.input.key.Key as ComposeKey
 
 /** The main window: the menus, the search, the types, the list, the details, the F-key bar. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun ApplicationScope.MainWindow(gui: Gui) {
     val opened by gui.session.opened.collectAsState()
@@ -105,6 +106,15 @@ fun ApplicationScope.MainWindow(gui: Gui) {
     val state = remember(opened, list, settings) { gui.commandState() }
     var listFocused by remember { mutableStateOf(false) }
 
+    // An error in the window (drawing it, a click) is logged and shown, not the end of the app.
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.window.LocalWindowExceptionHandlerFactory provides androidx.compose.ui.window.WindowExceptionHandlerFactory { _ ->
+            androidx.compose.ui.window.WindowExceptionHandler { e ->
+                log.error(e) { "error in the window: ${e.message ?: e.javaClass.simpleName}" }
+                gui.showProblem("Something went wrong: ${e.message ?: e.javaClass.simpleName}\n\nIt's in the log (${tpm2.app.AppLog.file}).")
+            }
+        },
+    ) {
     Window(
         onCloseRequest = quit,
         title = title(opened),
@@ -114,6 +124,7 @@ fun ApplicationScope.MainWindow(gui: Gui) {
         MainContent(gui) { listFocused = it }
         // Once the window shows: the vault, whose Trezor prompts it shows.
         LaunchedEffect(Unit) { gui.start() }
+    }
     }
 }
 
@@ -340,12 +351,15 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
     val colors = columnColors()
     /** A row's menu open: the row, and where (in the row). */
     var context by remember { mutableStateOf<Pair<String, IntOffset>?>(null) }
-    // The selection stays in sight.
+    // The selection stays in sight: scrolled there at the next layout (asked, not done now: scrolling
+    // at once can land in the middle of one, which Compose refuses).
     LaunchedEffect(selected) {
         if (selected >= 0) {
             val visible = scroll.layoutInfo.visibleItemsInfo.map { it.index }
-            if (selected !in visible.dropLast(1)) scroll.scrollToItem((selected - (visible.size - 2).coerceAtLeast(0)).coerceAtLeast(0).coerceAtMost(selected))
-            if (visible.isNotEmpty() && selected < visible.first()) scroll.scrollToItem(selected)
+            when {
+                visible.isNotEmpty() && selected < visible.first() -> scroll.requestScrollToItem(selected)
+                selected !in visible.dropLast(1) -> scroll.requestScrollToItem((selected - (visible.size - 2).coerceAtLeast(0)).coerceAtLeast(0).coerceAtMost(selected))
+            }
         }
     }
     fun select(index: Int) {

@@ -329,6 +329,11 @@ class Gui(
         messageFlow.compareAndSet(messageFlow.value?.takeIf { it.id == id }, null)
     }
 
+    /** Shows [text] as an error (until dismissed). */
+    fun showProblem(text: String) {
+        problemFlow.value = text
+    }
+
     fun dismissProblem() {
         problemFlow.value = null
     }
@@ -467,6 +472,8 @@ class Gui(
     fun browseAction(action: BrowseModel.Action) {
         val shown = browseFlow.value ?: return
         val model = shown.model
+        // Only what the highlighted row offers now (a key drawn a moment late mustn't act on another).
+        if (action != BrowseModel.Action.CLOSE && model.keys.none { it.action == action }) return
         val row = model.state.value.row
         when (action) {
             BrowseModel.Action.CHECK_OUT -> {
@@ -1013,6 +1020,8 @@ class Gui(
     /** A key or button in Sync places. */
     fun syncPlacesAction(action: SyncPlacesModel.Action) {
         val model = settingsWindowFlow.value as? SyncPlacesModel ?: return
+        // Only what the highlighted place offers now.
+        if (action != SyncPlacesModel.Action.CANCEL && model.keys.none { it.action == action }) return
         when (action) {
             SyncPlacesModel.Action.HELP -> textFlow.value = "Help: Sync places" to SYNC_HELP
             SyncPlacesModel.Action.SAVE -> run { if (model.save()) settingsSaved(model) }

@@ -1,6 +1,13 @@
 package tpm2.gui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.round
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.FlowRow
@@ -40,13 +47,14 @@ import androidx.compose.ui.input.key.Key as ComposeKey
  * ← → page through older ones), what changed from the one before, its rows in the list's colors,
  * the live 2FA code, the attached files; the keys at the bottom, as the TUI's.
  */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun RevealWindow(gui: Gui, model: RevealModel) {
     val state by model.state.collectAsState()
     // The model closed itself (Edit, All versions, deleted): the GUI does what's next.
     if (state.closed) LaunchedEffect(model) { gui.revealClosed(model) }
-    val keys = model.keys
+    // Read with the state they follow (Show/Hide, paging): drawn again as it changes.
+    val keys = remember(state) { model.keys }
     LookDialog(
         model.title,
         onDismiss = { gui.revealAction(RevealModel.Action.CLOSE) },
@@ -57,6 +65,12 @@ fun RevealWindow(gui: Gui, model: RevealModel) {
         minWidth = 800.dp, // the keys in one line
         onKey = { event -> revealKey(gui, model, event) },
     ) {
+        // A right-click: its keys as a menu where the mouse is (Copy username among them).
+        var menuAt by remember(model) { mutableStateOf<IntOffset?>(null) }
+        Box(Modifier.onPointerEvent(PointerEventType.Press) { event ->
+            if (event.buttons.isSecondaryPressed) menuAt = event.changes.first().position.round()
+        }) {
+        Column {
         Text(model.header(::formatTime), color = MaterialTheme.colorScheme.onSurfaceVariant)
         model.changes.takeIf { it.isNotEmpty() }?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Spacer(Modifier.height(10.dp))
@@ -72,6 +86,20 @@ fun RevealWindow(gui: Gui, model: RevealModel) {
                     }
                 }
             }
+        }
+        }
+        menuAt?.let { at ->
+            PointMenu(at, { menuAt = null }) {
+                for (k in keys.filter { it.action != RevealModel.Action.CLOSE }) {
+                    LookMenuItem(
+                        if (k.action == RevealModel.Action.COPY_USER) "Copy username" else k.label,
+                        { menuAt = null; gui.revealAction(k.action) },
+                        shortcut = "F${k.fKey}" + if (k.action == RevealModel.Action.COPY_USER) "  Ctrl+B" else "",
+                        danger = k.danger,
+                    )
+                }
+            }
+        }
         }
         model.leftOutText.takeIf { it.isNotEmpty() }?.let {
             Spacer(Modifier.height(8.dp))
@@ -89,6 +117,11 @@ private fun revealKey(gui: Gui, model: RevealModel, event: KeyEvent): Boolean {
         else -> {
             if (event.isCtrlPressed && event.key == ComposeKey.C) {
                 model.keys.firstOrNull { it.action == RevealModel.Action.COPY_SECRET }?.let { gui.revealAction(it.action) }
+                return true
+            }
+            // Ctrl+B: the username, as in the list.
+            if (event.isCtrlPressed && event.key == ComposeKey.B) {
+                model.keys.firstOrNull { it.action == RevealModel.Action.COPY_USER }?.let { gui.revealAction(it.action) }
                 return true
             }
             val f = F_KEYS.indexOf(event.key) + 1

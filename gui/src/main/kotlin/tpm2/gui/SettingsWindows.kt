@@ -176,7 +176,8 @@ fun SyncPlacesWindow(gui: Gui, model: tpm2.app.SyncPlacesModel) {
     val s by model.state.collectAsState()
     val p = palette()
     val colors = MaterialTheme.colorScheme
-    val keys = model.keys // they follow the place chosen
+    // Read with the state they follow (the place chosen): drawn again as it changes, not later.
+    val keys = androidx.compose.runtime.remember(s) { model.keys }
     LookDialog(
         "Sync places",
         onDismiss = { gui.syncPlacesAction(tpm2.app.SyncPlacesModel.Action.CANCEL) },
