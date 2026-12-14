@@ -1,5 +1,6 @@
 package tpm2.cli.tui
 
+import tpm2.app.formatTime
 import tpm2.app.ItemText
 import tpm2.cli.appLog
 import com.googlecode.lanterna.SGR
@@ -1026,12 +1027,6 @@ internal fun showError(gui: WindowBasedTextGUI, e: Throwable) {
     }
     TextDialog("Error", Label(wrap(text, 60)).addStyle(SGR.BOLD)).showDialog(gui)
 }
-
-internal fun formatDate(millis: Long): String =
-    DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(millis))
-
-internal fun formatTime(millis: Long): String =
-    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(millis))
 
 private fun wrap(text: String, width: Int): String = text.lines().joinToString("\n") { line ->
     val out = StringBuilder()

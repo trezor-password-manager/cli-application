@@ -768,8 +768,11 @@ vault/    Vault format and operations (KMP)
                configuration and settings, password generator
   jvmMain      AES-GCM and random numbers (JCA), file storage, data folder layout, config file,
                sync (three-way vault sync, folder and Google Drive places)
+app/      The app without its UI (KMP): the session, the command table, the dialogs as models,
+          the ports a front end implements; jvmMain: the desktop's (USB Trezor, clipboard, files,
+          this computer's configuration, the log)
 cli/      Command-line application (JVM), builds the runnable JAR
-  tui/         full-screen interface (Lanterna)
+  tui/         full-screen interface (Lanterna), drawing :app
 ```
 
 `commonMain` code is written to be shared later with the Android and GUI targets. Only the USB

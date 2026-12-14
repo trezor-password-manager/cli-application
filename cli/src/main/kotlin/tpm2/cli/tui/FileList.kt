@@ -1,5 +1,6 @@
 package tpm2.cli.tui
 
+import tpm2.app.formatTime
 import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.gui2.table.TableModel
 import java.nio.file.Path

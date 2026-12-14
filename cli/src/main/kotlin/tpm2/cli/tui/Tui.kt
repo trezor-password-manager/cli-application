@@ -68,6 +68,10 @@ import tpm2.sync.SignInRequiredException
 import tpm2.sync.TargetResult
 import tpm2.cli.Target
 import tpm2.app.Workspace
+import tpm2.app.ItemDetails
+import tpm2.app.ListColumns
+import tpm2.app.formatDate
+import tpm2.app.formatTime
 import tpm2.app.asComputerConfig
 import tpm2.vault.*
 import tpm2.vault.importer.BitwardenImport
@@ -777,13 +781,9 @@ private class TuiApp(
         val model = TableModel<String>(*ITEM_COLUMNS.mapIndexed { i, name -> fit(name, widths[i]) }.toTypedArray())
         for (e in shown) {
             model.addRow(
-                listOf(
-                    listDate(e.modified), ItemText.type(e.kind), e.title,
-                    if (e.kind == ItemKind.FILE) "" else e.versions.toString().padStart(VERSIONS_WIDTH),
-                    // P: protected (revealing asks the Trezor); files always ask, so they show nothing.
-                    if (e.kind != ItemKind.FILE && e.protected) "✓" else "",
-                    ItemText.who(e), ItemText.detail(e), e.publicNote,
-                ).mapIndexed { i, cell -> fit(cell, widths[i]) },
+                ListColumns.cells(e, settings.showTime).mapIndexed { i, cell ->
+                    fit(if (i == ListColumns.VERSIONS) cell.padStart(VERSIONS_WIDTH) else cell, widths[i])
+                },
             )
         }
         table.tableModel = model
@@ -792,38 +792,14 @@ private class TuiApp(
     }
 
     private fun showDetails() {
-        val e = selected()
-        val kind = e?.kind
+        val details = ItemDetails.of(selected(), session.list.value.emptyText)
         // The section's line names what's selected: Password, Card, Seed, File.
-        if (settings.showDetails) frame.setTitle(2, kind?.title ?: "Item")
+        if (settings.showDetails) frame.setTitle(2, details.heading)
         updateKeyBar()
-        val left = when (kind) {
-            ItemKind.CARD -> listOf("Title", "Holder", "Card", "Note")
-            ItemKind.SEED -> listOf("Title", "Wallet", "Seed", "Note")
-            ItemKind.FILE -> listOf("Title", "", "Size", "Note")
-            else -> listOf("Title", "Username", "URL", "Note")
-        }
-        val right = if (kind == ItemKind.FILE) listOf("Added", "", "", "") else listOf("Modified", "Versions", "Protected", "Last read")
-        left.forEachIndexed { i, name -> leftNames[i].text = name }
-        right.forEachIndexed { i, name -> rightNames[i].text = name }
-        detailTitle.text = e?.title ?: session.list.value.emptyText
-        detailUsername.text = e?.let(ItemText::who) ?: ""
-        detailUrl.text = e?.let(ItemText::detail) ?: ""
-        detailNote.text = e?.publicNote?.lines()?.joinToString(" ") ?: ""
-        detailModified.text = e?.let { formatTime(it.modified) } ?: ""
-        if (kind == ItemKind.FILE) {
-            detailVersions.text = ""
-            detailProtected.text = ""
-            detailRead.text = ""
-            return
-        }
-        detailVersions.text = e?.let { if (it.versions == 1) "1" else "${it.versions} (F2 shows them)" } ?: ""
-        detailProtected.text = when (e?.protected) {
-            null -> ""
-            true -> "yes"
-            false -> "no"
-        }
-        detailRead.text = e?.let { if (it.readAt == 0L) "not recorded" else formatTime(it.readAt) } ?: ""
+        details.left.forEachIndexed { i, (name, _) -> leftNames[i].text = name }
+        details.right.forEachIndexed { i, (name, _) -> rightNames[i].text = name }
+        listOf(detailTitle, detailUsername, detailUrl, detailNote).zip(details.left).forEach { (label, row) -> label.text = row.second }
+        listOf(detailModified, detailVersions, detailProtected, detailRead).zip(details.right).forEach { (label, row) -> label.text = row.second }
     }
 
     /**
@@ -849,9 +825,6 @@ private class TuiApp(
         tpm2.app.AppLog.debug(settings.debugLog)
         refresh()
     }
-
-    /** When an entry or file changed, as the list shows it: the day, or (Settings) to the minute. */
-    private fun listDate(millis: Long) = if (settings.showTime) formatTime(millis) else formatDate(millis)
 
     private fun dateWidth() = if (settings.showTime) DATE_TIME_WIDTH else DATE_WIDTH
 
@@ -1125,7 +1098,7 @@ private class TuiApp(
         }
 
     private companion object {
-        val ITEM_COLUMNS = arrayOf("Modified", "Type", "Title", "Ver", "P", "Username", "URL, details", "Note")
+        val ITEM_COLUMNS = ListColumns.names.toTypedArray()
         const val TITLE_COLUMN = 2
         const val TYPE_WIDTH = 4
         const val DATE_WIDTH = 10 // yyyy-MM-dd
