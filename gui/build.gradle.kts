@@ -56,3 +56,24 @@ tasks.test {
     }
     timeout = Duration.ofMinutes(3)
 }
+
+/**
+ * The GUI and all it needs in one runnable JAR, `tpm2-gui.jar`: for every platform (Compose's
+ * runtime brings Skia's native library for each). deploy/package.sh bundles it.
+ */
+tasks.register<Jar>("guiJar") {
+    group = "build"
+    description = "Builds a runnable JAR of the GUI with all its dependencies."
+    archiveFileName = "tpm2-gui.jar"
+    manifest {
+        attributes(
+            "Main-Class" to "tpm2.gui.MainKt",
+            "Enable-Native-Access" to "ALL-UNNAMED",
+        )
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(sourceSets.main.get().output)
+    from(configurations.runtimeClasspath.map { cp -> cp.map { if (it.isDirectory) it else zipTree(it) } }) {
+        exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "META-INF/versions/*/module-info.class", "module-info.class")
+    }
+}
