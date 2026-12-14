@@ -296,6 +296,9 @@ internal open class ClickableTable(vararg columns: String, private val onMove: (
     private var lastRow = -1
     private var action: Runnable? = null
 
+    /** A click on the header line, at this many columns from the table's left edge (e.g. to sort by a column). */
+    var onHeaderClick: ((Int) -> Unit)? = null
+
     override fun setSelectAction(selectAction: Runnable?): Table<String> {
         action = selectAction
         return super.setSelectAction(selectAction)
@@ -322,6 +325,10 @@ internal open class ClickableTable(vararg columns: String, private val onMove: (
             MouseActionType.SCROLL_DOWN -> if (rows > 0) selectedRow = (selectedRow + SCROLL_ROWS).coerceAtMost(rows - 1)
             MouseActionType.CLICK_DOWN -> {
                 if (!isFocused) takeFocus()
+                if (keyStroke.position.row == globalPosition.row) {
+                    onHeaderClick?.invoke(keyStroke.position.column - globalPosition.column)
+                    return Interactable.Result.HANDLED
+                }
                 val row = firstViewedRowIndex + keyStroke.position.row - globalPosition.row - 1 // the header takes a line
                 if (row !in 0 until rows || row > lastViewedRowIndex) return Interactable.Result.HANDLED
                 val now = System.currentTimeMillis()

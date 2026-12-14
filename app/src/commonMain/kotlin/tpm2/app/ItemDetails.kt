@@ -71,4 +71,45 @@ object ListColumns {
         ItemText.detail(e),
         e.publicNote,
     )
+
+    /**
+     * The list's order by [column] (ascending; the front end reverses it): by what the column shows,
+     * empty cells last either way, then newest first.
+     */
+    fun order(column: Int, descending: Boolean): Comparator<Entry> {
+        fun text(of: (Entry) -> String) = Comparator<Entry> { a, b ->
+            val x = of(a).trim().lowercase()
+            val y = of(b).trim().lowercase()
+            when {
+                x.isEmpty() && y.isEmpty() -> 0
+                x.isEmpty() -> 1 // empty last, whichever way
+                y.isEmpty() -> -1
+                else -> if (descending) y.compareTo(x) else x.compareTo(y)
+            }
+        }
+        fun <T : Comparable<T>> value(of: (Entry) -> T) = Comparator<Entry> { a, b -> if (descending) of(b).compareTo(of(a)) else of(a).compareTo(of(b)) }
+        val by: Comparator<Entry> = when (column) {
+            0 -> value { it.modified }
+            1 -> value { it.kind.ordinal }
+            2 -> text { it.title }
+            VERSIONS -> value { if (it.kind == ItemKind.FILE) -1 else it.versions }
+            PROTECTED -> value { it.kind != ItemKind.FILE && it.protected }
+            5 -> text(ItemText::who)
+            6 -> text(ItemText::detail)
+            7 -> text { it.publicNote }
+            else -> value { it.modified }
+        }
+        return by.then(NEWEST_FIRST)
+    }
+}
+
+/** How the list is sorted: by [column] (one of [ListColumns.names]), [descending] or not. Newest first by default. */
+data class ListSort(val column: Int = 0, val descending: Boolean = true) {
+    /** A click on [clicked]'s heading: the other way round if it's this one; else by it (the newest, the most, first; text A to Z). */
+    fun next(clicked: Int): ListSort = if (clicked == column) copy(descending = !descending) else ListSort(clicked, descending = clicked in FIRST_DESCENDING)
+
+    private companion object {
+        /** Columns sorted the most first on the first click: the date, the versions, protected. */
+        val FIRST_DESCENDING = setOf(0, ListColumns.VERSIONS, ListColumns.PROTECTED)
+    }
 }
