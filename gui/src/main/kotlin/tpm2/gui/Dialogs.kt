@@ -52,6 +52,8 @@ fun Dialogs(gui: Gui) {
     // (saved, closed), which would close the next one at once.
     reveal?.let { key(it) { RevealWindow(gui, it) } }
     choose?.let { key(it) { VaultWindow(gui, it) } }
+    val file by gui.file.collectAsState()
+    file?.let { key(it) { FileWindow(gui, it) } }
     form?.let { shown ->
         key(shown) {
             when (shown) {

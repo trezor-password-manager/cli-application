@@ -24,6 +24,8 @@ import tpm2.app.PinKind
 import tpm2.app.Progress
 import tpm2.app.Questions
 import tpm2.app.RevealModel
+import tpm2.app.FileFormModel
+import tpm2.vault.FileEntry
 import tpm2.app.EntryFormModel
 import tpm2.app.ItemFormModel
 import tpm2.app.CardFormModel
@@ -150,7 +152,19 @@ class Gui(
 
     /** Something is shown over the window (a prompt, the busy window, an error, a text, a window): it takes the keys. */
     fun dialogShown() = askFlow.value != null || busyFlow.value != null || problemFlow.value != null || textFlow.value != null ||
-        revealFlow.value != null || chooseFlow.value != null || formFlow.value != null
+        revealFlow.value != null || chooseFlow.value != null || formFlow.value != null || fileFlow.value != null
+
+    /** An encrypted file's window; `null`: none. */
+    private val fileFlow = MutableStateFlow<FileFormModel?>(null)
+    val file: StateFlow<FileFormModel?> = fileFlow.asStateFlow()
+
+    /** The file window was opened from its item's window ([fileFromOwner]): it tells it what changed there. */
+    @Volatile private var fileOpener: ((old: String, now: FileEntry?) -> Unit)? = null
+    @Volatile var fileFromOwner = false
+        private set
+
+    /** The reveal window shows the file window's item (Belongs to): its files aren't opened from there. */
+    @Volatile private var revealForFile: FileFormModel? = null
 
     /** The form shown (an [EntryFormModel] or an [ItemFormModel]); `null`: none. */
     private val formFlow = MutableStateFlow<Any?>(null)
@@ -382,7 +396,16 @@ class Gui(
             CommandId.HELP -> textFlow.value = "Keys and search" to HELP
             CommandId.ABOUT -> textFlow.value = "About" to ABOUT
             CommandId.OPEN_VAULT -> { run { chooseVault() } }
-            CommandId.REVEAL -> { run { list.value.selected?.let { showRevealed(it, all = false) } } }
+            CommandId.REVEAL -> {
+                // A file: Enter decrypts it to a place chosen (the Trezor confirms).
+                val selected = session.list.value.selected
+                if (selected?.kind == ItemKind.FILE) {
+                    val file = session.vault?.files?.find { it.id == selected.id } ?: return
+                    exportTarget(file)?.let { target -> run { exportFile(file, target) } }
+                } else {
+                    run { list.value.selected?.let { showRevealed(it, all = false) } }
+                }
+            }
             // F7: a new item of the type shown, or (showing all) the New menu.
             CommandId.NEW -> session.list.value.typeFilter?.let { add(it) } ?: openMenu(MenuId.NEW, byKey = true)
             CommandId.NEW_PASSWORD -> add(ItemKind.LOGIN)
@@ -390,8 +413,9 @@ class Gui(
             CommandId.NEW_SEED -> add(ItemKind.SEED)
             CommandId.EDIT -> run { list.value.selected?.let { edit(it, null) } }
             CommandId.DELETE -> run { list.value.selected?.let { deleteAsked(it) } }
+            CommandId.NEW_FILE -> add(ItemKind.FILE)
             // Not in the GUI yet: the TUI does them.
-            CommandId.IMPORT, CommandId.VAULT_SETTINGS, CommandId.NEW_FILE,
+            CommandId.IMPORT, CommandId.VAULT_SETTINGS,
             CommandId.SETTINGS, CommandId.GENERATOR_SETTINGS, CommandId.SYNC_PLACES,
             -> say("${Commands.get(id).label(commandState()).removeSuffix("…")}: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
         }
@@ -434,6 +458,7 @@ class Gui(
     private suspend fun AppSession.closeRevealed(model: RevealModel) {
         if (revealFlow.value !== model) return
         revealFlow.value = null
+        revealForFile?.let { it.ownerChanged(); revealForFile = null }
         if (model.state.value.next != RevealModel.Next.EDIT) {
             revealed?.close() // the secrets, wiped
             revealed = null
@@ -451,15 +476,26 @@ class Gui(
         }
     }
 
-    /** New › Password, Card or Seed (a file comes with its window, next). */
-    private fun add(kind: ItemKind) = run {
+    /** New › Password, Card or Seed. */
+    private fun addItem(kind: ItemKind) = run {
         val vault = vault ?: return@run
         val s = settingsFlow.value
         when (kind) {
             ItemKind.LOGIN -> showForm(EntryFormModel(this, null, s.privacyMode, s.generator, vault.protectNew), null)
             ItemKind.CARD, ItemKind.SEED -> showForm(itemForm(kind, null, vault.protectNew, null), null)
-            ItemKind.FILE -> say("New › File: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
+            ItemKind.FILE -> {}
         }
+    }
+
+    /** New › File: encrypts a file chosen into the vault; the original stays where it is. */
+    private fun add(kind: ItemKind) {
+        if (kind != ItemKind.FILE) {
+            addItem(kind)
+            return
+        }
+        if (session.vault == null) return
+        val source = chooseOpenFile("Encrypt a file") ?: return
+        run { addFile(source) }
     }
 
     /** F4: edits [entry]; [already] revealed (the form wipes it when it closes): its secrets open right away. */
@@ -470,7 +506,9 @@ class Gui(
             ItemKind.CARD, ItemKind.SEED -> showForm(itemForm(entry.kind, entry, vault.protectNew, already), already)
             ItemKind.FILE -> {
                 already?.close()
-                say("A file's window: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
+                vault.files.find { it.id == entry.id }?.let { file ->
+                    showFile(file, fromOwner = false) { _, now -> if (now != null) showItem(now.id) }
+                }
             }
         }
     }
@@ -559,10 +597,16 @@ class Gui(
         run { model.attach(path) }
     }
 
-    /** A click on an attached file in the form: a pending one asks whether to drop it. */
-    fun attachedFile(pending: String?) {
+    /** A click on an attached file in the form: its window; a pending one asks whether to drop it. */
+    fun attachedFile(file: FileEntry?, pending: String? = null) {
         val model = formFlow.value as? EntryFormModel ?: return
-        if (pending == null) return say("A file's window: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
+        if (file != null) {
+            run {
+                showFile(file, fromOwner = true) { old, now -> if (now == null) model.fileDeleted(old) else model.fileSaved(old, now) }
+            }
+            return
+        }
+        if (pending == null) return
         run {
             if (questions.confirm("Attached files", "Don't attach “${pending.substringAfterLast('/').substringAfterLast('\\')}” after all?")) model.dropPending(pending)
         }
@@ -620,6 +664,86 @@ class Gui(
         else -> ""
     }
 
+    /** The file window for [file]; [opened] hears what changed there (imported again: a new ID; deleted: `null`). */
+    private fun showFile(file: FileEntry, fromOwner: Boolean, opened: ((old: String, now: FileEntry?) -> Unit)?) {
+        val model = FileFormModel(session, file)
+        model.start() // how the file where it came from compares: may read it whole
+        fileOpener = opened
+        fileFromOwner = fromOwner
+        startId[model] = file.id
+        fileFlow.value = model
+    }
+
+    /** A click on an attached file in the reveal window: its window (not when that shows the file window's item). */
+    fun revealedFile(file: FileEntry) {
+        val reveal = revealFlow.value ?: return
+        if (revealForFile != null) return say("Its window is open already, under this one.", error = false)
+        run { showFile(file, fromOwner = true) { old, now -> reveal.fileChanged(old, now) } }
+    }
+
+    /** A key or button in the file window. */
+    fun fileAction(action: FileFormModel.Action) {
+        val model = fileFlow.value ?: return
+        val file = model.state.value.file
+        when (action) {
+            FileFormModel.Action.HELP -> textFlow.value = "Help: Edit file" to FILE_HELP
+            FileFormModel.Action.SAVE -> run { model.save() }
+            FileFormModel.Action.EXPORT -> exportTarget(file)?.let { target -> run { model.export(target) } }
+            FileFormModel.Action.REIMPORT -> {
+                val start = file.path?.let { Path.of(it).parent?.toFile() }?.takeIf { it.isDirectory }
+                chooseOpenFile("Import “${file.name}” again", start)?.let { source -> run { model.reimport(source) } }
+            }
+            FileFormModel.Action.RESTORE -> run { model.restore() }
+            FileFormModel.Action.UPDATE -> run { model.reimport(null) }
+            FileFormModel.Action.DELETE -> run {
+                if (questions.confirm("Delete", "Delete the encrypted “${file.name}”?\nThis cannot be undone.")) model.delete()
+            }
+            FileFormModel.Action.CANCEL -> run {
+                if (fileFlow.value !== model) return@run
+                val s = model.state.value
+                val changed = s.title != s.file.name || s.note != s.file.publicNote
+                if (changed && !questions.confirm("Discard changes?", "Close without saving what you changed?")) return@run
+                closeFile(model)
+            }
+        }
+    }
+
+    /** "Belongs to": the item's reveal window, over the file window. */
+    fun fileOwner() {
+        val model = fileFlow.value ?: return
+        val id = model.state.value.file.entryId ?: return
+        run {
+            val entry = vault?.entries?.find { it.id == id } ?: return@run model.ownerChanged()
+            revealForFile = model
+            showRevealed(entry, all = false)
+            if (revealFlow.value == null) revealForFile = null
+        }
+    }
+
+    /** The file window saved or deleted ([FileFormModel.State.done]): it closes. */
+    fun fileDone(model: FileFormModel) = run { closeFile(model) }
+
+    private fun AppSession.closeFile(model: FileFormModel) {
+        if (fileFlow.value !== model) return
+        fileFlow.value = null
+        val s = model.state.value
+        val old = startId.remove(model) ?: s.file.id
+        val opener = fileOpener
+        fileOpener = null
+        refresh()
+        // What changed, for the window it was opened from (or the list).
+        opener?.invoke(old, if (s.deleted) null else s.file)
+    }
+
+    /** The file each file window started with (re-importing gives it a new ID). */
+    private val startId = java.util.concurrent.ConcurrentHashMap<FileFormModel, String>()
+
+    /** Where to export [file] to: the name it was imported as suggested, not its title. */
+    private fun exportTarget(file: FileEntry): String? {
+        val name = file.path?.let { Path.of(it).fileName?.toString() } ?: file.name
+        return chooseSaveFile("Export “${file.name}”", name)
+    }
+
     /** Set when the window should close (Quit). */
     private val quitFlow = MutableStateFlow(false)
     val quitting: StateFlow<Boolean> = quitFlow.asStateFlow()
@@ -659,6 +783,7 @@ class Gui(
             chooseFlow.value = null
             val form = formFlow.value
             formFlow.value = null
+            fileFlow.value = null
             runCatching {
                 executor.submit {
                     runCatching { revealed?.close() }
@@ -696,8 +821,11 @@ class Gui(
             F4 edits it (a change adds a version: nothing is overwritten); F7 adds one: of the type
             shown, or (showing all) the New menu asks which. Alt+V, O chooses another vault.
 
-            The GUI is new: files, importing and the settings come next. Until then, tpm2 (the
-            full-screen interface) does them.
+            Files: New › File encrypts one; Enter decrypts a copy to a place chosen; F4 opens its
+            window (title, note, export, import again, restore, delete).
+
+            The GUI is new: importing and the settings come next. Until then, tpm2 (the full-screen
+            interface) does them.
         """.trimIndent()
 
         val VAULT_HELP = """
@@ -712,6 +840,23 @@ class Gui(
 
             A Trezor in green is unlocked (its PIN entered); in gray, locked: it asks for the PIN
             when the vault opens. F3 looks for Trezors again, after plugging one in.
+        """.trimIndent()
+
+        val FILE_HELP = """
+            Title: the Trezor shows it when decrypting; not the file name. A new one asks once.
+            Note: not secret; searchable.
+            Imported from: where it was imported from, on this computer.
+            SHA-256: the checksum of the content in the vault.
+            Content: the file there, by checksum: the same, changed since imported, or missing.
+            Belongs to: the password it's attached to; its button shows it.
+
+            F2  save the title and note
+            F3  export: decrypt a copy to a place you choose (confirm)
+            F4  re-import: a file you choose becomes the content (saved at once, a new ID)
+            F5  restore: decrypt it back to where it came from (confirm)
+            F6  update: import the changed file there again
+            F8  delete it from the vault (asks first)
+            F10, Esc  close
         """.trimIndent()
 
         val ABOUT = """

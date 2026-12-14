@@ -3,6 +3,8 @@ package tpm2.gui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -38,6 +40,7 @@ import androidx.compose.ui.input.key.Key as ComposeKey
  * ← → page through older ones), what changed from the one before, its rows in the list's colors,
  * the live 2FA code, the attached files; the keys at the bottom, as the TUI's.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun RevealWindow(gui: Gui, model: RevealModel) {
     val state by model.state.collectAsState()
@@ -62,8 +65,11 @@ fun RevealWindow(gui: Gui, model: RevealModel) {
             for (row in model.rows) RevealRow(row)
             if (state.files.isNotEmpty()) {
                 Row {
-                    Text("Attached files", Modifier.width(NAME_WIDTH), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(state.files.joinToString("   ") { it.name }, color = palette().url)
+                    Text("Attached files", Modifier.width(NAME_WIDTH).padding(top = 5.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // A click opens the file's window.
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (file in state.files) LookButton(shortName(file.name), { gui.revealedFile(file) })
+                    }
                 }
             }
         }

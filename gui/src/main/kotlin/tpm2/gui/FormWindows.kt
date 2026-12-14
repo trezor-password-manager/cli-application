@@ -68,8 +68,6 @@ import tpm2.app.SeedFormModel
 import tpm2.vault.ItemFields
 import tpm2.vault.PaymentCard
 import tpm2.vault.seed.SeedWords
-import java.io.File
-import javax.swing.JFileChooser
 import androidx.compose.ui.input.key.Key as ComposeKey
 
 /*
@@ -96,7 +94,7 @@ fun EntryWindow(gui: Gui, model: EntryFormModel) {
     fun open(row: EntryFormModel.Row) = model.open(row)
     fun press(action: EntryFormModel.Action) {
         when (action) {
-            EntryFormModel.Action.ATTACH -> chooseFile("Attach a file")?.let(gui::attach)
+            EntryFormModel.Action.ATTACH -> chooseOpenFile("Attach a file")?.let(gui::attach)
             else -> gui.entryAction(action)
         }
     }
@@ -155,10 +153,10 @@ fun EntryWindow(gui: Gui, model: EntryFormModel) {
                 Closed("none", "Attach") { press(EntryFormModel.Action.ATTACH) }
             } else {
                 FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (file in s.files) LookButton(shortName(file.name), { gui.attachedFile(null) })
+                    for (file in s.files) LookButton(shortName(file.name), { gui.attachedFile(file) })
                     // A new entry's files wait for Save; a click on one asks whether to drop it.
                     s.pending.zip(s.pendingNames).forEach { (source, name) ->
-                        LookButton("${shortName(name)} · on Save", { gui.attachedFile(source) })
+                        LookButton("${shortName(name)} · on Save", { gui.attachedFile(null, source) })
                     }
                 }
             }
@@ -544,18 +542,4 @@ private fun WordList(words: List<String>, highlight: Int, pick: (String) -> Unit
 private const val VISIBLE = 8
 
 /** A file's name on a button: long ones cut. */
-private fun shortName(name: String) = if (name.length > 32) name.take(31) + "…" else name
-
-/** The folder the last file was chosen in. */
-private var lastDir: File? = null
-
-/** A file chosen in the system's file chooser; `null` if none. */
-private fun chooseFile(title: String): String? {
-    val chooser = JFileChooser(lastDir ?: File(System.getProperty("user.home"))).apply {
-        dialogTitle = title
-        fileSelectionMode = JFileChooser.FILES_ONLY
-    }
-    if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return null
-    lastDir = chooser.selectedFile.parentFile
-    return chooser.selectedFile.path
-}
+internal fun shortName(name: String) = if (name.length > 32) name.take(31) + "…" else name

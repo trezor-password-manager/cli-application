@@ -285,6 +285,60 @@ class GuiTest {
     }
 
     @Test
+    fun theFileWindowSavesUpdatesDeletesAndShowsItsItem() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        val source = dir.resolve("notes.txt").also { Files.writeString(it, "one") }
+        val gitHub = gui.session.list.value.items.single { it.title == "GitHub" }
+        runBlocking { gui.run { addFile(source.toString()) }.join() }
+        val own = gui.session.list.value.items.single { it.kind == ItemKind.FILE }
+        assertEquals(own.id, gui.session.list.value.selectedId, "the new file, selected")
+        runBlocking { gui.run { addFile(source.toString(), gitHub.id) }.join() }
+        runBlocking { gui.run { select(own.id) }.join() }
+        // F4: its window. The file there is the same.
+        gui.command(tpm2.app.CommandId.EDIT)
+        waitUntil(timeoutMillis = 5_000) { gui.file.value != null }
+        waitForIdle()
+        onNodeWithText("Edit file").assertExists()
+        onNodeWithText(tpm2.vault.FileStatus.SAME.text).assertExists()
+        onNodeWithText("Belongs to").assertDoesNotExist()
+        val model = gui.file.value!!
+        model.set(tpm2.app.FileFormModel.Field.TITLE, "Notes")
+        onNodeWithText("Save").performClick()
+        waitUntil(timeoutMillis = 5_000) { gui.file.value == null }
+        assertEquals("Notes", gui.session.list.value.items.single { it.id == own.id }.title)
+
+        // Changed there: F6 Update imports it again (a new ID).
+        Files.writeString(source, "two")
+        gui.command(tpm2.app.CommandId.EDIT)
+        waitUntil(timeoutMillis = 5_000) { gui.file.value != null }
+        val changed = gui.file.value!!
+        assertEquals(tpm2.vault.FileStatus.CHANGED, changed.state.value.status)
+        gui.fileAction(tpm2.app.FileFormModel.Action.UPDATE)
+        waitUntil(timeoutMillis = 5_000) { changed.state.value.status == tpm2.vault.FileStatus.SAME }
+        gui.fileAction(tpm2.app.FileFormModel.Action.DELETE)
+        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.Confirm }
+        (gui.ask.value as Ask.Confirm).answer.complete(true)
+        waitUntil(timeoutMillis = 5_000) { gui.file.value == null }
+        assertEquals(1, gui.session.list.value.items.count { it.kind == ItemKind.FILE }, "the attached one left")
+
+        // An attached file from its item's reveal window: no "Belongs to" button there.
+        runBlocking { gui.run { select(gitHub.id) }.join() }
+        gui.command(tpm2.app.CommandId.REVEAL)
+        waitUntil(timeoutMillis = 5_000) { gui.reveal.value != null }
+        val attached = gui.reveal.value!!.state.value.files.single()
+        gui.revealedFile(attached)
+        waitUntil(timeoutMillis = 5_000) { gui.file.value != null }
+        assertTrue(gui.fileFromOwner)
+        assertEquals("GitHub", gui.file.value!!.state.value.owner)
+        gui.fileAction(tpm2.app.FileFormModel.Action.CANCEL)
+        waitUntil(timeoutMillis = 5_000) { gui.file.value == null }
+        gui.revealAction(tpm2.app.RevealModel.Action.CLOSE)
+        waitUntil(timeoutMillis = 5_000) { gui.reveal.value == null }
+        gui.close()
+    }
+
+    @Test
     fun aNewCardAndSeedInTheirForms() = runComposeUiTest {
         val gui = started()
         setContent { MainContent(gui) }
@@ -410,6 +464,16 @@ class GuiTest {
         waitFor("the seed form") { gui.form.value != null }
         (gui.form.value as tpm2.app.SeedFormModel).set(tpm2.vault.ItemFields.MNEMONIC, "abandon ab")
         picture("seed")
+        gui.itemAction(tpm2.app.ItemFormModel.Action.CANCEL)
+        waitFor("the question") { gui.ask.value is Ask.Confirm }
+        (gui.ask.value as Ask.Confirm).answer.complete(true)
+        waitFor("it closed") { gui.form.value == null }
+        val source = dir.resolve("server-certificate.pem").also { Files.writeString(it, "cert") }
+        val gitHub = gui.session.list.value.items.single { it.title == "GitHub" }.id
+        runBlocking { gui.run { addFile(source.toString(), gitHub); select(list.value.items.single { it.kind == ItemKind.FILE }.id) }.join() }
+        gui.command(tpm2.app.CommandId.EDIT)
+        waitFor("the file window") { gui.file.value != null }
+        picture("file")
         gui.close()
 
         // The passphrase, as the Trezor asks for it on opening the vault.

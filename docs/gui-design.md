@@ -144,7 +144,13 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   card's number grouped and the expiry's slash as they're typed, and a seed word's candidates under
   the words, Tab completing. F8 in the list deletes too. Each window is keyed by its model, so
   nothing of one carries over to the next.
-  Next: the file window, then New › File, importing, the settings windows, Get from sync, New vault.
+- **GUI, step 4** (done): the file window (`FileFormModel`): title and note, where it came from,
+  its checksum and how the file there compares, Belongs to (the item's reveal window over it, unless
+  opened from there), export, re-import, restore, update, delete. New › File encrypts one; Enter on
+  a file decrypts a copy to a place chosen; an attached file's button (in the password's form and
+  reveal window) opens its window, which tells that window what changed. Editing a card or seed:
+  its public fields without revealing (a core change, on `main`).
+  Next: importing, the settings windows, Get from sync, New vault.
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
   their own).
