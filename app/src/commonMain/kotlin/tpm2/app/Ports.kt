@@ -2,6 +2,8 @@ package tpm2.app
 
 import tpm2.vault.DeviceCipher
 import tpm2.vault.DeviceHint
+import tpm2.vault.FileEntry
+import tpm2.vault.FileStatus
 import tpm2.vault.Vault
 import tpm2.vault.VaultInfo
 
@@ -82,8 +84,32 @@ interface Tasks {
     suspend fun <T> run(message: String, task: () -> T): T
 }
 
-/** The open vault's encrypted files, where they're kept (the vault's folder, on the desktop). */
+/**
+ * The open vault's encrypted files, where they're kept (the vault's folder, on the desktop). Paths
+ * are this platform's; [progress] gets the bytes done so far (and may throw to stop).
+ */
 interface ItemFiles {
+    /** Encrypts the file at [source] into the vault (attached to entry [entryId], if given). No confirmation. */
+    fun add(source: String, entryId: String?, progress: (Long) -> Unit): FileEntry
+
+    /** Decrypts file [id] to [target] (replacing it). The Trezor confirms. */
+    fun export(id: String, target: String, progress: (Long) -> Unit)
+
+    /** Imports file [id]'s content again, from [source] (`null`: where it came from); it gets a new ID. */
+    fun reimport(id: String, source: String?, progress: (Long) -> Unit): FileEntry
+
+    /** Decrypts file [id] back to where it came from; that place. */
+    fun restore(id: String, progress: (Long) -> Unit): String
+
+    /** How the file where [file] came from compares with the vault's (it may read it whole). */
+    fun status(file: FileEntry): FileStatus
+
+    /** The size of the file at [path]; 0 if unknown. */
+    fun sizeOf(path: String): Long
+
+    /** [path] as people read it: the home folder as `~`, cut from the left to [max] characters. */
+    fun shown(path: String, max: Int): String
+
     /** Forgets the file and deletes its encrypted content. */
     fun delete(id: String)
 

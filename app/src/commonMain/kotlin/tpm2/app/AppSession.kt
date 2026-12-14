@@ -4,6 +4,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import tpm2.vault.DeviceHint
+import tpm2.vault.FileEntry
+import tpm2.vault.FileStatus
 import tpm2.vault.ItemFields
 import tpm2.vault.ItemKind
 import tpm2.vault.Revealed
@@ -365,6 +367,85 @@ class AppSession(private val ports: AppPorts) {
         val vault = vault ?: return null
         val title = item(id)?.title ?: return null
         return attempt { ports.tasks.run("Opening “$title”…") { LoginSecrets(vault.hasSecretNote(id), vault.hasTotp(id)) } }
+    }
+
+    /**
+     * Encrypts the file at [source] into the vault (attached to entry [entryId], if given): no
+     * confirmation; the original stays where it is. A file of its own is shown selected. The file,
+     * `null` if it failed.
+     */
+    suspend fun addFile(source: String, entryId: String? = null): FileEntry? {
+        val files = files ?: return null
+        val name = source.substringAfterLast('/').substringAfterLast('\\')
+        val file = attempt {
+            ports.tasks.run("Encrypting “$name”…") { files.add(source, entryId, progress(files.sizeOf(source))) }
+        } ?: return null
+        if (entryId == null) {
+            appLog.info { "file ${file.id.take(8)}: added" }
+            showItem(file.id)
+            ports.notices.info("Encrypted “${file.name}”; the original is still at ${files.shown(source, 40)}")
+        } else {
+            appLog.info { "entry ${entryId.take(8)}: file ${file.id.take(8)} attached" }
+            refresh()
+        }
+        return file
+    }
+
+    /** Decrypts [file] to [target] (the Trezor confirms). Whether it did. */
+    suspend fun exportFile(file: FileEntry, target: String): Boolean {
+        val files = files ?: return false
+        attempt { ports.tasks.run("Decrypting “${file.name}”…") { files.export(file.id, target, progress(file.size)) } } ?: return false
+        appLog.info { "file ${file.id.take(8)} decrypted to a file (${file.size} B)" }
+        appLog.debug { "file ${file.id.take(8)} decrypted to $target" }
+        ports.notices.info("Saved to ${files.shown(target, 50)}")
+        return true
+    }
+
+    /** Imports [file]'s content again from [source] (`null`: where it came from): saved right away, with a new ID. The file as it is now. */
+    suspend fun reimportFile(file: FileEntry, source: String?): FileEntry? {
+        val files = files ?: return null
+        val size = (source ?: file.path)?.let(files::sizeOf) ?: 0
+        val new = attempt { ports.tasks.run("Encrypting “${file.name}”…") { files.reimport(file.id, source, progress(size)) } } ?: return null
+        appLog.info { "file ${file.id.take(8)}: imported again as ${new.id.take(8)}" }
+        refresh()
+        return new
+    }
+
+    /** Decrypts [file] back to where it came from (asking first if the file there changed). Whether it did. */
+    suspend fun restoreFile(file: FileEntry, status: FileStatus): Boolean {
+        val files = files ?: return false
+        val path = file.path ?: return false
+        if (status == FileStatus.CHANGED &&
+            !ports.questions.confirm("Restore?", "${files.shown(path, 50)} changed since it was imported.\nReplace it with the vault's?")
+        ) return false
+        attempt { ports.tasks.run("Decrypting “${file.name}”…") { files.restore(file.id, progress(file.size)) } } ?: return false
+        appLog.info { "file ${file.id.take(8)} restored to where it came from" }
+        ports.notices.info("Restored to ${files.shown(path, 50)}")
+        return true
+    }
+
+    /** Gives [file] a new title or note (a new title asks the Trezor once: it shows it when decrypting). The file as saved. */
+    suspend fun editFile(file: FileEntry, title: String, note: String): FileEntry? {
+        val vault = vault ?: return null
+        val saved = attempt { ports.tasks.run("Saving “$title”…") { vault.editFile(file.id, title, note) } } ?: return null
+        refresh()
+        return saved
+    }
+
+    /** How the file where [file] came from compares with the vault's. */
+    fun fileStatus(file: FileEntry): FileStatus = files?.status(file) ?: FileStatus.UNKNOWN
+
+    /** Progress for encrypting or decrypting [total] bytes: shown at most once per percent; stopping throws. */
+    private fun progress(total: Long): (Long) -> Unit {
+        var shownPercent = -1
+        return { done ->
+            if (ports.progress.isCancelled) throw CancelledException()
+            val percent = if (total <= 0) 100 else (done * 100 / total).toInt()
+            if (percent != shownPercent) {
+                shownPercent = percent
+                ports.progress.status("$percent %  (${formatSize(done)} of ${formatSize(total)})", cancellable = true)
+            }
+        }
     }
 
     /** Item [id] among all the vault's (shown or not). */

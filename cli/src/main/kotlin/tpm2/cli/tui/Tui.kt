@@ -1036,28 +1036,20 @@ private class TuiApp(
 
     /** New › File: encrypts a file into the vault folder. The original stays where it is. */
     private fun addFile() {
-        val vault = vault ?: return
+        if (vault == null) return
         val source = files.openFile("Encrypt a file", lastDir.toString())?.let(::Path) ?: return
         lastDir = source.parent ?: lastDir
-        val total = runCatching { source.fileSize() }.getOrDefault(0)
-        val file = attempt {
-            worker.run("Encrypting “${source.fileName}”…") { vault.importFile(vaultFolder!!, source, progress = progress(total)) }
-        } ?: return
-        select(file.id)
-        message("Encrypted “${file.name}”; the original is still at ${shortPath(source, 40)}")
+        act { addFile(source.toString()) } ?: return
+        search.text = "" // (the session cleared it)
+        showTypes()
+        drawList()
     }
 
     /** F7 in the edit window: encrypts a file into the vault, attached to [entry]. The original stays where it is. */
     private fun attachFile(entry: Entry): FileEntry? {
-        val vault = vault ?: return null
         val source = files.openFile("Attach a file to “${entry.title}”", lastDir.toString())?.let(::Path) ?: return null
         lastDir = source.parent ?: lastDir
-        val total = runCatching { source.fileSize() }.getOrDefault(0)
-        val file = attempt {
-            worker.run("Encrypting “${source.fileName}”…") { vault.importFile(vaultFolder!!, source, entryId = entry.id, progress = progress(total)) }
-        } ?: return null
-        appLog.info { "entry ${entry.id.take(8)}: file ${file.id.take(8)} attached" }
-        return file
+        return act { addFile(source.toString(), entry.id) }
     }
 
     /**
@@ -1066,7 +1058,6 @@ private class TuiApp(
      */
     private fun editFile(file: FileEntry, fromOwner: Boolean = false): FileChange? {
         val vault = vault ?: return null
-        val folder = vaultFolder ?: return null
         val ops = object : FileOps {
             override fun owner(file: FileEntry) = file.entryId?.let { id -> vault.entries.find { it.id == id } }?.title
 
@@ -1079,7 +1070,7 @@ private class TuiApp(
                 }
             }
 
-            override fun status(file: FileEntry) = fileStatus(file)
+            override fun status(file: FileEntry) = session.fileStatus(file)
 
             override fun export(file: FileEntry) = exportFile(file)
 
@@ -1088,24 +1079,10 @@ private class TuiApp(
                     val start = file.path?.let { Path(it).parent }?.takeIf { it.isDirectory() } ?: lastDir
                     files.openFile("Import “${file.name}” again", start.toString())?.let(::Path)?.also { lastDir = it.parent ?: lastDir } ?: return null
                 }
-                val size = (source ?: file.path?.let { Path(it) })?.let { runCatching { it.fileSize() }.getOrNull() } ?: 0
-                val new = attempt {
-                    worker.run("Encrypting “${file.name}”…") { vault.reimportFile(folder, file.id, source, progress(size)) }
-                } ?: return null
-                appLog.info { "file ${file.id.take(8)}: imported again as ${new.id.take(8)}" }
-                return new
+                return act { reimportFile(file, source?.toString()) }
             }
 
-            override fun restore(file: FileEntry, status: FileStatus): Unit? {
-                val path = file.path ?: return null
-                if (status == FileStatus.CHANGED &&
-                    !confirm(gui, "Restore?", "${shortPath(Path(path), 50)} changed since it was imported.\nReplace it with the vault's?")
-                ) return null
-                attempt { worker.run("Decrypting “${file.name}”…") { vault.restoreFile(folder, file.id, progress(file.size)) } } ?: return null
-                appLog.info { "file ${file.id.take(8)} restored to where it came from" }
-                message("Restored to ${shortPath(Path(path), 50)}")
-                return Unit
-            }
+            override fun restore(file: FileEntry, status: FileStatus): Unit? = if (act { restoreFile(file, status) }) Unit else null
         }
         val dialog = FileDialog(file, ops, ownerButton = !fromOwner)
         val form = dialog.showDialog(gui)
@@ -1117,24 +1094,17 @@ private class TuiApp(
         }
         if (form == null) return imported
         val (name, note) = form
-        return attempt { worker.run("Saving “$name”…") { vault.editFile(now.id, name, note) } }?.let { FileChange.Saved(it) } ?: imported
+        return act { editFile(now, name, note) }?.let { FileChange.Saved(it) } ?: imported
     }
 
     /** F2 / Enter on a file: decrypts the file to a chosen place (confirm on the Trezor). */
     private fun exportFile(file: FileEntry? = selectedFile()): Unit? {
-        val vault = vault ?: return null
         file ?: return null
         // Suggested: the file's own name (where it came from), not its title.
         val fileName = file.path?.let { Path(it).fileName?.toString() } ?: file.name
         val target = files.saveFile("Export “${file.name}”", lastDir.toString(), fileName)?.let(::Path) ?: return null
         lastDir = target.parent ?: lastDir
-        attempt {
-            worker.run("Decrypting “${file.name}”…") { vault.exportFile(vaultFolder!!, file.id, target, progress(file.size)) }
-        } ?: return null
-        appLog.info { "file ${file.id.take(8)} decrypted to a file (${file.size} B)" }
-        appLog.debug { "file ${file.id.take(8)} decrypted to $target" }
-        message("Saved to ${shortPath(target, 50)}")
-        return Unit
+        return if (act { exportFile(file, target.toString()) }) Unit else null
     }
 
     private fun editFile() {
@@ -1150,19 +1120,6 @@ private class TuiApp(
         if (!confirmDelete(gui, "Delete", "Delete the encrypted “${file.name}”?\nThis cannot be undone.")) return
         session.delete(file.id)
         drawList()
-    }
-
-    /** Progress for the busy window, updated at most once per percent. */
-    private fun progress(total: Long): (Long) -> Unit {
-        var shownPercent = -1
-        return { done ->
-            if (worker.isCancelled) throw CancelledException()
-            val percent = if (total <= 0) 100 else (done * 100 / total).toInt()
-            if (percent != shownPercent) {
-                shownPercent = percent
-                worker.status("$percent %  (${formatSize(done)} of ${formatSize(total)})", cancellable = true)
-            }
-        }
     }
 
     /** Feedback on the bottom line, fading (and in the log). */

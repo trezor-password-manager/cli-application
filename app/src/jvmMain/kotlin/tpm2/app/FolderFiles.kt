@@ -7,13 +7,34 @@ import tpm2.vault.SyncTarget
 import tpm2.vault.Vault
 import tpm2.vault.VaultFolder
 import tpm2.vault.VaultLocation
+import tpm2.vault.FileEntry
 import tpm2.vault.deleteFile
+import tpm2.vault.exportFile
+import tpm2.vault.fileStatus
+import tpm2.vault.importFile
+import tpm2.vault.reimportFile
+import tpm2.vault.restoreFile
+import kotlin.io.path.Path
+import kotlin.io.path.fileSize
 import tpm2.vault.deleteRemovedFiles
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 /** The open vault's encrypted files in its folder, on the desktop. */
 class FolderFiles(private val vault: Vault, private val folder: VaultFolder) : ItemFiles {
+    override fun add(source: String, entryId: String?, progress: (Long) -> Unit) = vault.importFile(folder, Path(source), entryId = entryId, progress = progress)
+    override fun export(id: String, target: String, progress: (Long) -> Unit) = vault.exportFile(folder, id, Path(target), progress)
+    override fun reimport(id: String, source: String?, progress: (Long) -> Unit) = vault.reimportFile(folder, id, source?.let(::Path), progress)
+    override fun restore(id: String, progress: (Long) -> Unit) = vault.restoreFile(folder, id, progress).toString()
+    override fun status(file: FileEntry) = fileStatus(file)
+    override fun sizeOf(path: String) = runCatching { Path(path).fileSize() }.getOrDefault(0)
+
+    override fun shown(path: String, max: Int): String {
+        val home = System.getProperty("user.home")
+        val text = Path(path).toAbsolutePath().toString().let { if (it == home || it.startsWith("$home/")) "~" + it.removePrefix(home) else it }
+        return if (text.length <= max) text else "…" + text.takeLast(max - 1)
+    }
+
     override fun delete(id: String) = vault.deleteFile(folder, id)
     override fun deleteRemoved() = vault.deleteRemovedFiles(folder)
 }

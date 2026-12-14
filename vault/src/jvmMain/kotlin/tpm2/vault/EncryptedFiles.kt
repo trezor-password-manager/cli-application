@@ -40,15 +40,6 @@ fun Vault.reimportFile(folder: VaultFolder, id: String, source: Path? = null, pr
     return replaced
 }
 
-/** How the file where it was imported from compares with the vault's content. */
-enum class FileStatus(val text: String) {
-    /** Where it came from (or its checksum) isn't known: imported before they were kept. */
-    UNKNOWN("not known"),
-    SAME("same as in the vault"),
-    CHANGED("changed since imported"),
-    MISSING("missing"),
-}
-
 /** How the file at its original location compares with the vault's, by SHA-256. Needs no confirmation. */
 fun fileStatus(file: FileEntry): FileStatus {
     val path = file.path?.let { Path(it) } ?: return FileStatus.UNKNOWN

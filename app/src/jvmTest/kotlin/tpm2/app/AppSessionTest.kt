@@ -9,7 +9,10 @@ import tpm2.vault.Secret
 import tpm2.vault.Vault
 import tpm2.vault.importFile
 import java.nio.file.Files
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import kotlin.io.path.deleteExisting
+import tpm2.vault.FileStatus
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -181,5 +184,43 @@ class AppSessionTest {
         assertEquals("My bank" to 2, edited.title to edited.versions)
         assertEquals("Saving “My bank”…", ports.busy.last())
         session.reveal(id)!!.use { assertEquals("n3w", it.latest.secret.password) }
+    }
+
+    @Test
+    fun filesAreEncryptedExportedImportedAgainAndRestored() = runBlocking {
+        val vault = opened()
+        val source = dir.resolve("work/.env").also { it.parent.toFile().mkdirs(); it.writeText("KEY=1") }
+        val gitHub = id("GitHub")
+        val attached = session.addFile(source.toString(), entryId = gitHub)!!
+        assertEquals(gitHub, attached.entryId)
+        assertEquals(FileStatus.SAME, session.fileStatus(attached))
+        val own = session.addFile(source.toString())!!
+        assertEquals(own.id, session.list.value.selectedId, "a file of its own: shown")
+        assertTrue(ports.said.last().startsWith("Encrypted “.env”; the original is still at "), ports.said.last())
+        assertTrue(ports.busy.contains("Encrypting “.env”…"))
+
+        val before = trezor.confirmations
+        val copy = dir.resolve("copy.env")
+        assertTrue(session.exportFile(own, copy.toString()))
+        assertEquals("KEY=1", copy.readText())
+        assertEquals(before + 1, trezor.confirmations, "decrypting: the Trezor confirms")
+
+        source.writeText("KEY=2")
+        assertEquals(FileStatus.CHANGED, session.fileStatus(attached))
+        val again = session.reimportFile(attached, null)!!
+        assertEquals(FileStatus.SAME, session.fileStatus(again))
+        source.deleteExisting()
+        assertTrue(session.restoreFile(again, FileStatus.MISSING))
+        assertEquals("KEY=2", source.readText())
+
+        source.writeText("KEY=3")
+        ports.answer = false
+        assertFalse(session.restoreFile(again, FileStatus.CHANGED), "changed there: asks, and no is no")
+        assertTrue(ports.asked.last().endsWith("changed since it was imported.\nReplace it with the vault's?"), ports.asked.last())
+        assertEquals("KEY=3", source.readText())
+
+        val renamed = session.editFile(again, "Prod env", "the API key")!!
+        assertEquals("Prod env" to "the API key", renamed.name to renamed.publicNote)
+        assertEquals(listOf(again.id, own.id).toSet(), vault.files.map { it.id }.toSet().minus(vault.files.single { it.name == "scan.pdf" }.id))
     }
 }
