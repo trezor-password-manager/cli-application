@@ -322,7 +322,7 @@ internal class EntryDialog(
         totpCode.update()
         // The keys first: refitting makes room for them.
         setKeys(*s.keys.map { key -> Key(KeyType.entries[KeyType.F1.ordinal + key.fKey - 1], key.label) { press(key.action) }.apply { if (key.danger) danger() } }.toTypedArray())
-        val shape = listOf(s.open, s.repeatShown, s.hasNote, s.hasTotp, s.canAttach, s.files.map { it.id })
+        val shape = listOf(s.open, s.repeatShown, s.hasNote, s.hasTotp, s.files.map { it.id }, s.pending)
         if (shape != builtFor) {
             builtFor = shape
             build(s)
@@ -372,16 +372,27 @@ internal class EntryDialog(
         }
         secretRow(EntryFormModel.Row.TOTP, fieldName("2FA key", Colors.secret), s.hasTotp, totpRow)
         secretRow(EntryFormModel.Row.NOTE, noteName, s.hasNote, fields.getValue(EntryFormModel.Field.NOTE))
-        if (s.canAttach) {
-            if (s.files.isEmpty()) {
-                row("Attached files", Colors.title, closed("none", "Attach") { press(EntryFormModel.Action.ATTACH) })
-            } else {
-                val files = AttachedFiles(s.files.toMutableList(), { f -> editAttached(f) }) { draw() }
-                fileButtons = files.buttons
-                row("Attached files", Colors.title, files)
+        if (s.files.isEmpty() && s.pending.isEmpty()) {
+            row("Attached files", Colors.title, closed("none", "Attach") { press(EntryFormModel.Action.ATTACH) })
+        } else {
+            val files = AttachedFiles(s.files.toMutableList(), { f -> editAttached(f) }) { draw() }
+            // A new entry's files wait for Save; a click on one asks whether to drop it.
+            val pending = s.pending.zip(s.pendingNames).map { (source, name) ->
+                KeyButton("$name · on Save", maxWidth = 32) {
+                    if (confirm(textGUI as WindowBasedTextGUI, "Attached files", "Don't attach “$name” after all?")) {
+                        model.dropPending(source)
+                        draw()
+                    }
+                }
             }
+            pending.forEach(files::addComponent)
+            fileButtons = files.buttons + pending
+            row("Attached files", Colors.title, files)
         }
     }
+
+    /** Files picked to attach (a new entry's, attached on Save): a change to discard or keep. */
+    override fun otherChanges() = model.state.value.pending.isNotEmpty()
 
     /** An attached file's window; the model follows what was done there. */
     private fun editAttached(file: FileEntry): FileChange? {
@@ -426,6 +437,7 @@ internal class EntryDialog(
                 act { model.attach(source) }
                 draw()
                 fileButtons.lastOrNull()?.takeFocus()
+                return
             }
             EntryFormModel.Action.DELETE -> model.entry?.let { entry ->
                 if (confirmDeleteEntry(gui, entry)) model.delete()
@@ -464,7 +476,8 @@ internal class EntryDialog(
                 "F3" to "generate a password",
                 if (editing) "F4" to "reveal the secrets (confirm, if protected); show, hide" else null,
                 "F5" to "copy the 2FA code (it shows next to the key)",
-                if (editing) "F7" to "attach a file: encrypted into the vault right away, like\nNew › File in the list; Enter or a click on its name opens it" else null,
+                if (editing) "F7" to "attach a file: encrypted into the vault right away, like\nNew › File in the list; Enter or a click on its name opens it"
+                else "F7" to "attach a file: encrypted into the vault when you save\n(Enter or a click on it: don't attach it after all)",
                 if (editing) "F8" to "delete the entry with its history (asks first)" else null,
                 "F10, Esc" to "cancel",
             ), keys = true))

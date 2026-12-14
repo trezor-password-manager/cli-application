@@ -68,7 +68,7 @@ class EntryFormModelTest {
     fun aNewEntryIsCheckedThenSaved() = runBlocking {
         val form = EntryFormModel(session, null, privacy = true, generator)
         assertTrue(form.start())
-        assertEquals(listOf("F1 Help", "F2 Save", "F3 Generate", "F5 Copy code", "F10 Cancel"), keys(form), "new: no reveal, attach or delete")
+        assertEquals(listOf("F1 Help", "F2 Save", "F3 Generate", "F5 Copy code", "F7 Attach", "F10 Cancel"), keys(form), "new: no reveal or delete")
         assertTrue(form.state.value.repeatShown, "privacy: typed twice")
         assertFalse(form.save())
         assertEquals("The title must not be empty.", form.state.value.error)
@@ -169,12 +169,35 @@ class EntryFormModelTest {
         assertEquals(6, ports.copied!!.length)
         assertEquals("2FA code copied.", ports.said.last())
         val file = dir.resolve("api.key").also { it.toFile().writeText("KEY") }
-        val attached = form.attach(file.toString())!!
-        assertEquals(listOf(attached), form.state.value.files)
+        assertTrue(form.attach(file.toString()))
+        val attached = form.state.value.files.single()
+        assertEquals("api.key", attached.name)
         assertEquals("Attached “api.key”: it's saved already.", ports.said.last())
         form.fileDeleted(attached.id)
         assertTrue(form.state.value.files.isEmpty())
         assertNull(form.state.value.error)
         form.close()
+    }
+
+    @Test
+    fun aNewEntrysFilesAreAttachedWhenItIsSaved() = runBlocking {
+        val cert = dir.resolve("cert.pem").also { it.toFile().writeText("CERT") }
+        val key = dir.resolve("server.key").also { it.toFile().writeText("KEY") }
+        val form = EntryFormModel(session, null, privacy = false, generator)
+        assertTrue(form.start())
+        assertTrue(form.attach(cert.toString()))
+        assertTrue(form.attach(key.toString()))
+        assertTrue(form.attach(key.toString()))
+        assertEquals("“server.key” is attached when you save.", ports.said.last())
+        assertEquals(listOf("cert.pem", "server.key"), form.state.value.pendingNames, "once each, waiting for Save")
+        assertTrue(session.vault!!.files.isEmpty(), "nothing encrypted yet")
+        form.dropPending(key.toString())
+
+        form.set(Field.TITLE, "Prod API")
+        form.set(Field.PASSWORD, "pw")
+        assertTrue(form.save())
+        val entry = session.list.value.selected!!
+        assertEquals("Prod API", entry.title, "the entry stays selected")
+        assertEquals(listOf("cert.pem" to entry.id), session.vault!!.files.map { it.name to it.entryId })
     }
 }

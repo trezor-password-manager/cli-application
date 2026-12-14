@@ -392,7 +392,7 @@ class AppSession(private val ports: AppPorts) {
      */
     suspend fun addFile(source: String, entryId: String? = null): FileEntry? {
         val files = files ?: return null
-        val name = source.substringAfterLast('/').substringAfterLast('\\')
+        val name = fileName(source)
         val file = attempt {
             ports.tasks.run("Encrypting “$name”…") { files.add(source, entryId, progress(files.sizeOf(source))) }
         } ?: return null

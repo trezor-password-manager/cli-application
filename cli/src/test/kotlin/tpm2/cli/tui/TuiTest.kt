@@ -818,6 +818,45 @@ class TuiTest {
     }
 
     @Test
+    fun aNewPasswordsFilesWaitForSave() {
+        val source = dir.resolve("cert.pem").also { it.writeText("CERT") }
+        val (terminal, ui) = start(rows = 40)
+        waitFor(terminal) { "GitHub" in it && "Black belt" in it }
+        fun newPassword() {
+            terminal.addInput(KeyStroke(KeyType.F7))
+            waitFor(terminal) { "Seed…" in it && "File…" in it } // the New menu
+            terminal.addInput(KeyStroke(KeyType.Enter))
+            waitFor(terminal) { "New entry" in it && "F7 Attach" in it }
+        }
+        fun attach() {
+            terminal.addInput(KeyStroke(KeyType.F7))
+            waitFor(terminal) { "Attach a file to the new entry" in it }
+            terminal.addInput(KeyStroke(KeyType.ReverseTab)) // the path field, replacing what's there
+            terminal.addInput(KeyStroke('a', true, false))
+            type(terminal, source.toAbsolutePath().toString())
+            terminal.addInput(KeyStroke(KeyType.Enter))
+            waitFor(terminal) { it.lines().any { l -> "Attached files" in l && "cert.pem · on Save" in l } }
+        }
+        // Attached, then cancelled: it was a change; discarded, nothing is encrypted.
+        newPassword()
+        attach()
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Discard changes?" in it }
+        terminal.addInput(KeyStroke(KeyType.F2)) // yes, discard
+        waitFor(terminal) { "New entry" !in it && "Discard" !in it }
+        // Saved: the file is encrypted then, and in the list.
+        newPassword()
+        type(terminal, "Prod API")
+        terminal.addInput(KeyStroke(KeyType.F3)) // a password
+        attach()
+        terminal.addInput(KeyStroke(KeyType.F2))
+        val saved = waitFor(terminal) { "New entry" !in it && "cert.pem" in it && "Prod API" in it }
+        assertTrue(saved.lines().count { "cert.pem" in it && "│" in it } == 1, "one file\n$saved")
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
     fun theViewsFileButtonsWorkByKeyboard() {
         val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
         val folder = AppFolder(dir.resolve("data"))

@@ -934,12 +934,16 @@ private class TuiApp(
     private fun addLogin() {
         val vault = vault ?: return
         val model = EntryFormModel(session, null, settings.privacyMode, settings.generator, vault.protectNew)
-        EntryDialog(model, ::actOn).showDialog(gui)
+        EntryDialog(model, ::actOn, chooseAttachment = { chooseAttachment("Attach a file to the new entry") }).showDialog(gui)
         if (!model.state.value.done) return
         search.text = "" // (the session cleared it)
         showTypes()
         drawList()
     }
+
+    /** A file to attach, chosen where the last one was. */
+    private fun chooseAttachment(title: String) =
+        files.openFile(title, lastDir.toString())?.also { lastDir = Path(it).parent ?: lastDir }
 
     /** Runs a dialog model's long action from the GUI thread (the busy window shows meanwhile). */
     private fun actOn(action: suspend () -> Unit) = runBlocking { action() }
@@ -980,9 +984,7 @@ private class TuiApp(
             if (!act { model.start() }) return
             EntryDialog(
                 model, ::actOn,
-                chooseAttachment = {
-                    files.openFile("Attach a file to “${entry.title}”", lastDir.toString())?.also { lastDir = Path(it).parent ?: lastDir }
-                },
+                chooseAttachment = { chooseAttachment("Attach a file to “${entry.title}”") },
                 editFile = { file -> editFile(file, fromOwner = true) },
             ).showDialog(gui)
         } finally {

@@ -331,6 +331,10 @@ target only when decryption succeeded.
 Adding a file leaves the original where it was: delete it yourself if you no longer need it (on SSDs
 and journaling file systems, deleting doesn't reliably wipe the data).
 
+A file can be attached to a password: F7 in the password's form encrypts it into the vault right
+away when editing, and when you save a new password (till then it shows as *on Save*, and Cancel drops
+it). The form lists the attached files under *Attached files*.
+
 A file remembers where it was imported from and the SHA-256 of its content. Its edit window (F4, or
 a click on an attached file) shows both, and whether the file there is the same, changed or missing:
 F3 exports it, F4 imports it again from a file you choose, F5 restores it to where it came from

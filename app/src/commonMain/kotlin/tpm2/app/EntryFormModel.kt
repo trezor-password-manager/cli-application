@@ -61,8 +61,11 @@ class EntryFormModel(
         /** Why saving didn't happen; `null`: nothing wrong. */
         val error: String? = null,
         val files: List<FileEntry> = emptyList(),
-        /** Files can be attached (editing an entry). */
-        val canAttach: Boolean = false,
+        /**
+         * Files picked to attach to a new entry (their paths): attached on Save, once the entry is
+         * there to link them to. An entry being edited attaches right away (see [attach]).
+         */
+        val pending: List<String> = emptyList(),
         /** Saved (or deleted): the front end closes it. */
         val done: Boolean = false,
     ) {
@@ -73,6 +76,9 @@ class EntryFormModel(
 
         /** The password is typed twice while it's hidden; a shown one can be checked by eye. */
         val repeatShown: Boolean get() = privacy && Row.PASSWORD in open && masked
+
+        /** The pending files' names, as shown. */
+        val pendingNames: List<String> get() = pending.map(::fileName)
 
         val keys: List<FormKey<Action>> get() = listOfNotNull(
             FormKey(Action.HELP, 1, "Help"),
@@ -85,7 +91,7 @@ class EntryFormModel(
                 else -> null
             },
             if (Row.TOTP in open) FormKey(Action.COPY_CODE, 5, "Copy code") else null,
-            if (canAttach) FormKey(Action.ATTACH, 7, "Attach") else null,
+            FormKey(Action.ATTACH, 7, "Attach"),
             if (!isNew) FormKey(Action.DELETE, 8, "Delete", danger = true) else null,
             FormKey(Action.CANCEL, 10, "Cancel"),
         )
@@ -102,7 +108,6 @@ class EntryFormModel(
             open = if (entry == null) Row.entries.toSet() else emptySet(),
             masked = privacy,
             privacy = privacy,
-            canAttach = entry != null,
         ),
     )
     val state: StateFlow<State> = stateFlow.asStateFlow()
@@ -188,13 +193,26 @@ class EntryFormModel(
         session.notices.info(if (code == null) "No 2FA key to copy a code of." else session.clipboard.copySecret(code, "2FA code"))
     }
 
-    /** Attaches the file at [source] (saved right away, not on Save). */
-    suspend fun attach(source: String): FileEntry? {
-        val entry = entry ?: return null
-        val file = session.addFile(source, entry.id) ?: return null
+    /**
+     * Attaches the file at [source]: to an entry being edited right away (saved already, not on
+     * Save); to a new one on Save (it's [State.pending] till then). Whether it was.
+     */
+    suspend fun attach(source: String): Boolean {
+        val entry = entry
+        if (entry == null) {
+            if (source !in now.pending) stateFlow.value = now.copy(pending = now.pending + source)
+            session.notices.info("“${fileName(source)}” is attached when you save.")
+            return true
+        }
+        val file = session.addFile(source, entry.id) ?: return false
         stateFlow.value = now.copy(files = now.files + file)
         session.notices.info("Attached “${file.name}”: it's saved already.")
-        return file
+        return true
+    }
+
+    /** Doesn't attach the pending file [source] after all. */
+    fun dropPending(source: String) {
+        stateFlow.value = now.copy(pending = now.pending - source)
     }
 
     /** An attached file was changed in its window (imported again: it has a new ID). */
@@ -226,10 +244,13 @@ class EntryFormModel(
         val title = v.value(Field.TITLE).trim()
         val password = v.value(Field.PASSWORD)
         val saved = if (entry == null) {
-            session.add(NewItem(
+            val id = session.add(NewItem(
                 ItemKind.LOGIN, title, Secret(password, v.value(Field.NOTE), v.value(Field.TOTP).trim()),
                 v.value(Field.USERNAME).trim(), v.value(Field.URL).trim(), v.value(Field.PUBLIC_NOTE).trim(), v.protect,
-            )) != null
+            ))
+            // Now it's there: its files. One that fails is said (by the session); the entry stays saved.
+            if (id != null) for (source in v.pending) session.addFile(source, id)
+            id != null
         } else {
             // Unchanged values are fine to pass on: the vault adds a version only if something differs.
             // An empty note or key keeps the current one, unless it was revealed (then it was cleared on purpose).
@@ -270,3 +291,6 @@ class EntryFormModel(
         return false
     }
 }
+
+/** The file name in a path (either separator: the core doesn't know the platform's). */
+internal fun fileName(path: String) = path.substringAfterLast('/').substringAfterLast('\\')
