@@ -442,7 +442,8 @@ delete files (`RemoteStore` in `vault/src/jvmMain/kotlin/tpm2/sync/`).
 As KeePassXC-Browser with KeePassXC: an extension asks the running tpm2 for the logins of the page
 shown and fills one in when you choose. Off by default: Tools › *This computer* › *Browser
 extensions*. Then `tpm2 browser install` registers the native host with the browsers (Firefox;
-with `--chrome-id ID`, Chrome, Chromium and Brave too; Linux and macOS), and the extension pairs
+with `--chrome-id ID`, Chrome, Chromium, Brave and Edge too; on Windows through the registry, HKCU,
+no administrator needed), and the extension pairs
 with tpm2: tpm2 asks you to allow it, by the name it gives. Paired browsers are listed in *This
 computer*, each with *Remove*.
 

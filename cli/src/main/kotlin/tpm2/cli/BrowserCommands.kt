@@ -43,6 +43,8 @@ internal class BrowserHostCommand : CliktCommand("browser-host") {
 
     override fun help(context: Context) = "The native messaging host for the browser extension (the browser starts it)."
     override val hiddenFromHelp = true
+    // Chrome on Windows adds --parent-window=<n>: taken as an argument, not refused as an option.
+    override val treatUnknownOptionsAsArgs = true
 
     override fun run() {
         appLog.info { "browser host started for ${browserArgs.lastOrNull { it.startsWith("chrome-extension://") || "@" in it } ?: "a browser"}" }
@@ -100,9 +102,10 @@ internal class BrowserHostCommand : CliktCommand("browser-host") {
 }
 
 /**
- * Registers the native host with the browsers on this computer: a launcher script (the browsers
- * start a program without arguments of our choosing), and each browser's manifest naming it and
- * the extension allowed to use it. Linux and macOS; Windows keeps them in the registry (later).
+ * Registers the native host with the browsers on this computer: a launcher (the browsers start a
+ * program without arguments of our choosing), and each browser's manifest naming it and the
+ * extension allowed to use it. Linux and macOS find the manifests in their folders; Windows, in
+ * the registry (HKCU, the user's own: no administrator needed).
  */
 internal class BrowserInstallCommand : CliktCommand("install") {
     private val chromeId by option("--chrome-id", help = "The Chrome extension's ID (chrome://extensions shows it); without it, only Firefox")
@@ -110,12 +113,35 @@ internal class BrowserInstallCommand : CliktCommand("install") {
     override fun help(context: Context) = "Lets the browsers' tpm2 extension reach tpm2: writes the native host's manifests."
 
     override fun run() {
-        val written = install(Path.of(System.getProperty("user.home")), chromeId, launcherCommand())
-        for (path in written) echo("Wrote $path")
+        val written = install(Path.of(System.getProperty("user.home")), chromeId, launcherCommand(), Os.current(), ::setRegistry)
+        for (what in written) echo("Wrote $what")
         echo("Then turn on Tools › This computer › Browser extensions in tpm2, and pair the extension.")
     }
 
+    enum class Os {
+        LINUX, MAC, WINDOWS;
+
+        companion object {
+            fun current(): Os = System.getProperty("os.name").lowercase().let {
+                when {
+                    it.startsWith("windows") -> WINDOWS
+                    "mac" in it -> MAC
+                    else -> LINUX
+                }
+            }
+        }
+    }
+
     companion object {
+        /** The registry keys (under HKCU) where Windows browsers look for a native host's manifest. */
+        private val WINDOWS_FIREFOX_KEYS = listOf("""Software\Mozilla\NativeMessagingHosts""")
+        private val WINDOWS_CHROME_KEYS = listOf(
+            """Software\Google\Chrome\NativeMessagingHosts""",
+            """Software\Chromium\NativeMessagingHosts""",
+            """Software\BraveSoftware\Brave-Browser\NativeMessagingHosts""",
+            """Software\Microsoft\Edge\NativeMessagingHosts""",
+        )
+
         /** How this tpm2 runs: this Java with this JAR (or the classes, from the sources). */
         fun launcherCommand(): List<String> {
             val java = ProcessHandle.current().info().command().orElse("java")
@@ -124,19 +150,42 @@ internal class BrowserInstallCommand : CliktCommand("install") {
             else listOf(java, "-cp", System.getProperty("java.class.path"), "tpm2.cli.MainKt")
         }
 
-        /** Writes the launcher and the manifests under [home]; what was written. */
-        fun install(home: Path, chromeId: String?, command: List<String>): List<Path> {
-            val mac = System.getProperty("os.name").lowercase().contains("mac")
-            val written = mutableListOf<Path>()
-            val launcher = (if (mac) home.resolve("Library/Application Support/tpm2") else home.resolve(".local/share/tpm2")).resolve("tpm2-browser-host")
-            Files.createDirectories(launcher.parent)
-            val quoted = command.joinToString(" ") { "'" + it.replace("'", "'\\''") + "'" }
-            Files.writeString(launcher, "#!/bin/sh\n# Started by the browser for the tpm2 extension (tpm2 browser install wrote it).\nexec $quoted browser-host \"$@\"\n")
-            Files.setPosixFilePermissions(launcher, PosixFilePermissions.fromString("rwx------"))
-            written.add(launcher)
-            fun manifest(dir: Path, allowed: String) {
-                Files.createDirectories(dir)
-                val file = dir.resolve("$BROWSER_HOST_NAME.json")
+        /** Sets the default value of HKCU\[key] to [value] (Windows: `reg add`). */
+        fun setRegistry(key: String, value: String) {
+            val reg = ProcessBuilder("reg", "add", "HKCU\\$key", "/ve", "/t", "REG_SZ", "/d", value, "/f")
+                .redirectErrorStream(true).start()
+            val said = reg.inputStream.bufferedReader().readText()
+            check(reg.waitFor() == 0) { "Couldn't write HKCU\\$key: ${said.trim()}" }
+        }
+
+        /**
+         * Writes the launcher and the manifests under [home] (on Windows, [registry] gets each
+         * browser's key and the manifest it points to); what was written.
+         */
+        fun install(home: Path, chromeId: String?, command: List<String>, os: Os = Os.current(), registry: (key: String, value: String) -> Unit = ::setRegistry): List<String> {
+            val written = mutableListOf<String>()
+            val folder = when (os) {
+                Os.WINDOWS -> home.resolve("AppData/Local/tpm2/browser")
+                Os.MAC -> home.resolve("Library/Application Support/tpm2")
+                Os.LINUX -> home.resolve(".local/share/tpm2")
+            }
+            Files.createDirectories(folder)
+            val launcher = if (os == Os.WINDOWS) {
+                // A batch file: @ keeps cmd from echoing (only the messages may go to stdout); %% for a %.
+                val quoted = command.joinToString(" ") { "\"" + it.replace("%", "%%") + "\"" }
+                folder.resolve("tpm2-browser-host.cmd").also {
+                    Files.writeString(it, "@REM Started by the browser for the tpm2 extension (tpm2 browser install wrote it).\r\n@$quoted browser-host %*\r\n")
+                }
+            } else {
+                val quoted = command.joinToString(" ") { "'" + it.replace("'", "'\\''") + "'" }
+                folder.resolve("tpm2-browser-host").also {
+                    Files.writeString(it, "#!/bin/sh\n# Started by the browser for the tpm2 extension (tpm2 browser install wrote it).\nexec $quoted browser-host \"$@\"\n")
+                    Files.setPosixFilePermissions(it, PosixFilePermissions.fromString("rwx------"))
+                }
+            }
+            written.add(launcher.toString())
+            fun manifest(file: Path, allowed: String): Path {
+                Files.createDirectories(file.parent)
                 Files.writeString(file, """
                     {
                       "name": "$BROWSER_HOST_NAME",
@@ -146,14 +195,33 @@ internal class BrowserInstallCommand : CliktCommand("install") {
                       $allowed
                     }
                 """.trimIndent() + "\n")
-                written.add(file)
+                written.add(file.toString())
+                return file
             }
-            val firefox = if (mac) home.resolve("Library/Application Support/Mozilla/NativeMessagingHosts") else home.resolve(".mozilla/native-messaging-hosts")
-            manifest(firefox, "\"allowed_extensions\": [\"$FIREFOX_EXTENSION_ID\"]")
-            if (chromeId != null) {
-                val chromes = if (mac) listOf("Google/Chrome", "Chromium", "BraveSoftware/Brave-Browser").map { home.resolve("Library/Application Support/$it/NativeMessagingHosts") }
-                else listOf("google-chrome", "chromium", "BraveSoftware/Brave-Browser").map { home.resolve(".config/$it/NativeMessagingHosts") }
-                for (dir in chromes) manifest(dir, "\"allowed_origins\": [\"chrome-extension://$chromeId/\"]")
+            val firefoxAllowed = "\"allowed_extensions\": [\"$FIREFOX_EXTENSION_ID\"]"
+            val chromeAllowed = "\"allowed_origins\": [\"chrome-extension://$chromeId/\"]"
+            when (os) {
+                Os.WINDOWS -> {
+                    // One manifest per kind of browser, next to the launcher; the registry points to it.
+                    val firefox = manifest(folder.resolve("$BROWSER_HOST_NAME-firefox.json"), firefoxAllowed)
+                    for (key in WINDOWS_FIREFOX_KEYS) registry("$key\\$BROWSER_HOST_NAME", firefox.toString()).also { written.add("HKCU\\$key\\$BROWSER_HOST_NAME") }
+                    if (chromeId != null) {
+                        val chrome = manifest(folder.resolve("$BROWSER_HOST_NAME-chrome.json"), chromeAllowed)
+                        for (key in WINDOWS_CHROME_KEYS) registry("$key\\$BROWSER_HOST_NAME", chrome.toString()).also { written.add("HKCU\\$key\\$BROWSER_HOST_NAME") }
+                    }
+                }
+                Os.MAC -> {
+                    manifest(home.resolve("Library/Application Support/Mozilla/NativeMessagingHosts/$BROWSER_HOST_NAME.json"), firefoxAllowed)
+                    if (chromeId != null) for (it in listOf("Google/Chrome", "Chromium", "BraveSoftware/Brave-Browser", "Microsoft Edge")) {
+                        manifest(home.resolve("Library/Application Support/$it/NativeMessagingHosts/$BROWSER_HOST_NAME.json"), chromeAllowed)
+                    }
+                }
+                Os.LINUX -> {
+                    manifest(home.resolve(".mozilla/native-messaging-hosts/$BROWSER_HOST_NAME.json"), firefoxAllowed)
+                    if (chromeId != null) for (it in listOf("google-chrome", "chromium", "BraveSoftware/Brave-Browser", "microsoft-edge")) {
+                        manifest(home.resolve(".config/$it/NativeMessagingHosts/$BROWSER_HOST_NAME.json"), chromeAllowed)
+                    }
+                }
             }
             return written
         }

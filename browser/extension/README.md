@@ -7,7 +7,9 @@ KeePassXC-Browser does from KeePassXC. The protocol: `docs/browser-protocol.md`.
 
 1. In tpm2: Tools › This computer › **Browser extensions** on (and a vault open).
 2. Register the native host (once, from the JAR you keep): `tpm2 browser install`
-   (Chrome, Chromium, Brave: after step 3, `tpm2 browser install --chrome-id <the ID>`).
+   (Chrome, Chromium, Brave, Edge: after step 3, `tpm2 browser install --chrome-id <the ID>`).
+   On Windows it registers them in the registry (your user's, no administrator needed); in the
+   downloaded folder: `tpm2.cmd browser install`.
 3. Load the extension, this folder:
    - **Firefox** (130 or newer): `about:debugging` › This Firefox › *Load Temporary Add-on…* ›
      `manifest.json`. It stays until Firefox restarts (for good: signed, or Firefox Developer
