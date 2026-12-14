@@ -1,10 +1,10 @@
-package tpm2.cli
+package tpm2.app
 
 import java.awt.Desktop
 import java.net.URI
 
 /** Opens [url] in the browser, if there's a way; never fails. Returns whether it (probably) did. */
-internal fun openBrowser(url: String): Boolean {
+fun openBrowser(url: String): Boolean {
     val viaDesktop = runCatching {
         // Not on Linux: the browser it starts would write to the terminal (Chrome's sandbox notes),
         // over the full-screen interface; xdg-open below gets no terminal.

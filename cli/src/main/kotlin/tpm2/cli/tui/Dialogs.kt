@@ -10,7 +10,7 @@ import com.googlecode.lanterna.gui2.*
 import com.googlecode.lanterna.gui2.dialogs.DialogWindow
 import com.googlecode.lanterna.input.KeyStroke
 import com.googlecode.lanterna.input.KeyType
-import tpm2.cli.openBrowser
+import tpm2.app.openBrowser
 import tpm2.sync.GoogleAuth
 import tpm2.sync.GoogleDriveProvider
 import tpm2.sync.SyncTargets

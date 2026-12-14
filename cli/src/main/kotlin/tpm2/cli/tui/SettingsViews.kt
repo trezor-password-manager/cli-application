@@ -243,20 +243,10 @@ internal class GeneratorSettingsDialog(private val model: GeneratorSettingsModel
     }
 }
 
-/** The places as [SyncSetup] reaches them on the desktop. */
-internal class SetupPlaces(private val setup: SyncSetup) : SyncPlaces {
-    override fun status(place: SyncTarget) = when (place.type) {
-        SyncTarget.GOOGLE_DRIVE -> if (setup.signedIn(place)) SyncPlaces.Status.SIGNED_IN else SyncPlaces.Status.SIGN_IN_NEEDED
-        SyncTarget.FOLDER -> if (place.path != null && java.nio.file.Files.isDirectory(java.nio.file.Path.of(place.path))) SyncPlaces.Status.OK else SyncPlaces.Status.FOLDER_MISSING
-        else -> SyncPlaces.Status.UNKNOWN
-    }
-
-    override fun newId(type: String, taken: Collection<String>) = SyncTargets.newId(type, taken)
-    override fun hasGoogleClient() = setup.hasGoogleClient()
-    override fun settle(signedIn: SyncTarget, account: String?, existing: List<SyncTarget>) = setup.settle(signedIn, account, existing)
-    override fun adopt(from: SyncTarget, to: SyncTarget) = setup.adopt(from, to)
-    override fun forget(place: SyncTarget) = setup.forget(place)
-}
+/** The places as [SyncSetup] reaches them on the desktop (its steps replaceable, for the tests). */
+internal fun SetupPlaces(setup: SyncSetup): SyncPlaces = tpm2.app.DesktopSyncPlaces(
+    signedIn = setup::signedIn, googleClient = setup.hasGoogleClient, settleFn = setup.settle, adoptFn = setup.adopt, forgetFn = setup.forget,
+)
 
 /**
  * Tools › Sync places (see [SyncPlacesModel]): the places and their state. Signing in to Google (in
