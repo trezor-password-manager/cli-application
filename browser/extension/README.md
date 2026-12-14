@@ -24,9 +24,15 @@ KeePassXC-Browser does from KeePassXC. The protocol: `docs/browser-protocol.md`.
    Each login also has *User* and *Pass*: tpm2 copies the username or password to the clipboard
    itself (the password never comes to the browser, and tpm2 clears it after a while). The popup
    stays open after filling or copying (the browser closes it on a click elsewhere).
+5. To keep it open: tick *Open in the sidebar* at the bottom. The button then opens tpm2 in the
+   browser's sidebar (Firefox) or side panel (Chrome), which follows the tab you look at. For that
+   it asks once to see the tabs' addresses and fill in on any site (*Allow* in the sidebar);
+   untick it to go back to the popup.
 
 ## What it may do
 
 `nativeMessaging` (to reach tpm2), `activeTab` and `scripting` (the tab you clicked it on, only
-then), `storage` (its pairing: an id and a token). It fills only the tab's top page, and only if
+then), `storage` (its pairing, and whether to open in the sidebar), `sidePanel` (Chrome's side
+panel). Only for the sidebar, and only once you allow them: `tabs` and every site (to follow the
+tab you look at and fill in there). It fills only the tab's top page, and only if
 it's still on the site tpm2 gave the login for. It never stores a password.

@@ -3,14 +3,36 @@
   "name": "tpm2",
   "version": "0.1.0",
   "description": "Fills in logins from tpm2, the Trezor Password Manager, running on this computer.",
-  "permissions": ["nativeMessaging", "activeTab", "scripting", "storage"],
+  "permissions": [
+    "nativeMessaging",
+    "activeTab",
+    "scripting",
+    "storage",
+    "sidePanel"
+  ],
+  "optional_permissions": [
+    "tabs"
+  ],
+  "optional_host_permissions": [
+    "<all_urls>"
+  ],
   "action": {
     "default_title": "tpm2",
     "default_popup": "popup.html"
   },
+  "sidebar_action": {
+    "default_title": "tpm2",
+    "default_panel": "sidebar.html",
+    "open_at_install": false
+  },
+  "side_panel": {
+    "default_path": "sidebar.html"
+  },
   "background": {
     "service_worker": "background.js",
-    "scripts": ["background.js"],
+    "scripts": [
+      "background.js"
+    ],
     "type": "module"
   },
   "browser_specific_settings": {
