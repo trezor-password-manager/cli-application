@@ -215,7 +215,7 @@ class RevealModel(
 
     /** Deletes the entry (asking first is the front end's). */
     fun delete(): Boolean {
-        if (!session.delete(entry.id)) return false
+        if (!session.trash(entry.id)) return false // to the trash: restored from there, or deleted for good
         stateFlow.value = now.copy(next = Next.DELETED, closed = true)
         return true
     }

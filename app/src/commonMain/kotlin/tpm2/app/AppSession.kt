@@ -280,13 +280,50 @@ class AppSession(private val ports: AppPorts) {
     /** No item marked. */
     fun clearMarks() = update(marked = emptySet())
 
-    /** Deletes the marked items (asking first is the front end's); how many were. */
-    fun deleteMarked(): Int {
-        val ids = list.value.marked.toList()
+    /** The trash shown instead of the items ([on] `false`: the items again); nothing marked. */
+    fun showTrash(on: Boolean) = update(trash = on, marked = emptySet(), selectedId = null)
+
+    /**
+     * Moves item [id] to the trash (an entry with its history, or a file; a password's attached
+     * files stay where they are): hidden until restored. No Trezor needed. Whether it was moved.
+     */
+    fun trash(id: String): Boolean = setTrashed(id, true)
+
+    /** Takes item [id] out of the trash. Whether it was. */
+    fun restore(id: String): Boolean = setTrashed(id, false)
+
+    private fun setTrashed(id: String, trash: Boolean): Boolean {
+        val vault = vault ?: return false
+        val entry = item(id) ?: return false
+        val done = attempt { if (entry.kind == ItemKind.FILE) vault.setFileTrashed(id, trash) else vault.setTrashed(id, trash) } != null
+        if (done) appLog.info { "${if (entry.kind == ItemKind.FILE) "file" else "entry"} ${id.take(8)}: ${if (trash) "moved to the trash" else "restored"}" }
+        refresh()
+        return done
+    }
+
+    /** Moves the marked items to the trash (out of it, while it's shown: [restoring]); how many were. */
+    fun trashMarked(restoring: Boolean = false): Int = forMarked { if (restoring) restore(it) else trash(it) }
+        .also { if (it > 0) appLog.info { "${if (restoring) "restored" else "moved to the trash"}: ${Commands.itemsText(it)} at once" } }
+
+    /** Deletes the marked items for good (asking first is the front end's); how many were. */
+    fun deleteMarked(): Int = forMarked(::delete).also { if (it > 0) appLog.info { "deleted ${Commands.itemsText(it)} at once" } }
+
+    /** Deletes everything in the trash for good (asking first is the front end's); how many. */
+    fun emptyTrash(): Int {
+        val vault = vault ?: return 0
+        val ids = (vault.entries.filter { it.trashed }.map { it.id } + vault.files.filter { it.trashed }.map { it.id })
         var done = 0
         for (id in ids) if (delete(id)) done++
+        if (done > 0) appLog.info { "the trash emptied: ${Commands.itemsText(done)}" }
+        update(marked = emptySet())
+        return done
+    }
+
+    private fun forMarked(action: (String) -> Boolean): Int {
+        val ids = list.value.marked.toList()
+        var done = 0
+        for (id in ids) if (action(id)) done++
         update(marked = list.value.marked - ids.toSet())
-        if (done > 0) appLog.info { "deleted ${Commands.itemsText(done)} at once" }
         return done
     }
 
@@ -312,8 +349,9 @@ class AppSession(private val ports: AppPorts) {
 
     /** Shows the item [id] selected: the search cleared, and the type too if it hides it. */
     fun showItem(id: String) {
-        update(search = "", orSearch = null, selectedId = id)
-        if (list.value.selectedId != id) update(typeFilter = null, selectedId = id)
+        val inTrash = item(id)?.trashed == true
+        update(search = "", orSearch = null, selectedId = id, trash = inTrash)
+        if (list.value.selectedId != id) update(typeFilter = null, selectedId = id, trash = inTrash)
     }
 
     /**
@@ -372,7 +410,7 @@ class AppSession(private val ports: AppPorts) {
         return revealed
     }
 
-    /** Deletes item [id] (an entry with its history, or an encrypted file); asking first is the front end's. */
+    /** Deletes item [id] for good (an entry with its history, or an encrypted file); asking first is the front end's. */
     fun delete(id: String): Boolean {
         val vault = vault ?: return false
         val entry = item(id) ?: return false
@@ -560,9 +598,10 @@ class AppSession(private val ports: AppPorts) {
         orSearch: String? = list.value.orSearch,
         sort: ListSort = list.value.sort,
         marked: Set<String> = list.value.marked,
+        trash: Boolean = list.value.trash,
     ) {
         val vault = vault
         val items = vault?.let { v -> v.entries + v.files.map { it.asItem() } }.orEmpty()
-        listState.value = ItemList.of(vault != null, items, search, typeFilter, selectedId, orSearch, sort, marked)
+        listState.value = ItemList.of(vault != null, items, search, typeFilter, selectedId, orSearch, sort, marked, trash)
     }
 }

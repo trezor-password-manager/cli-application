@@ -107,6 +107,7 @@ class FileFormModelTest {
         val other = FileFormModel(session, session.vault!!.file(file.id))
         assertTrue(other.delete())
         assertTrue(other.state.value.deleted)
-        assertTrue(session.vault!!.files.isEmpty())
+        assertTrue(session.vault!!.files.single().trashed, "to the trash: kept, hidden")
+        assertTrue(session.list.value.items.none { it.id == file.id })
     }
 }

@@ -275,7 +275,7 @@ class EntryFormModel(
     /** Deletes the entry (asking first is the front end's). */
     fun delete(): Boolean {
         val entry = entry ?: return false
-        val deleted = session.delete(entry.id)
+        val deleted = session.trash(entry.id) // to the trash: restored from there, or deleted for good
         if (deleted) stateFlow.value = now.copy(done = true)
         return deleted
     }

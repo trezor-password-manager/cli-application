@@ -228,7 +228,7 @@ class Vault private constructor(
     fun file(id: String): FileEntry = storedFile(id).toFileEntry()
 
     /** The files attached to an entry, in the order they were added. */
-    fun attachedFiles(entryId: String): List<FileEntry> = files.filter { it.entryId == entryId }
+    fun attachedFiles(entryId: String): List<FileEntry> = files.filter { it.entryId == entryId && !it.trashed }
 
     /**
      * Adds an encrypted file. Generates the file's content key and calls [encrypt] with the new ID
@@ -308,6 +308,23 @@ class Vault private constructor(
         }
         commit(VaultContent(files = listOf(updated.copy(at = now()))))
         return updated.toFileEntry()
+    }
+
+    /**
+     * Moves entry [id] to the trash ([trash] `false`: out of it again). It's kept whole (its
+     * versions, its files); the list and search leave it out while it's there. No Trezor needed.
+     */
+    fun setTrashed(id: String, trash: Boolean) {
+        val old = stored(id)
+        if (old.trashed == trash) return
+        commit(VaultContent(entries = listOf(old.copy(versions = emptyList(), removed = emptySet(), trashed = trash, trashedAt = now()))))
+    }
+
+    /** Moves file [id] to the trash ([trash] `false`: out of it again); its content stays. */
+    fun setFileTrashed(id: String, trash: Boolean) {
+        val old = storedFile(id)
+        if (old.trashed == trash) return
+        commit(VaultContent(files = listOf(old.copy(trashed = trash, at = now()))))
     }
 
     /** Forgets a file; deleting its encrypted content is up to the caller. */

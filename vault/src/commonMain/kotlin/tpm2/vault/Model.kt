@@ -81,6 +81,10 @@ data class Entry(
     val kind: ItemKind = ItemKind.LOGIN,
     /** A card's or seed's public fields (see [ItemFields]). */
     val fields: Map<String, String> = emptyMap(),
+    /** In the trash: hidden from the list and search until restored, or deleted for good. */
+    val trashed: Boolean = false,
+    /** When it was moved to the trash (or out of it); 0: never. */
+    val trashedAt: Long = 0,
 ) {
     /** Without the note: it may be secret. */
     override fun toString() =
@@ -129,6 +133,8 @@ data class FileEntry(
     val path: String? = null,
     /** The SHA-256 of its content, hex; `null`: not known. */
     val sha256: String? = null,
+    /** In the trash: hidden until restored, or deleted for good. */
+    val trashed: Boolean = false,
 )
 
 /** One state of an entry, as revealed. */
@@ -281,8 +287,10 @@ internal data class StoredFile(
     val path: String? = null,
     /** The SHA-256 of its content, hex. */
     val sha256: String? = null,
+    /** In the trash (part of the file's state: the latest wins). */
+    val trashed: Boolean = false,
 ) {
-    fun toFileEntry() = FileEntry(id, name, size, publicNote, added, entryId, path, sha256)
+    fun toFileEntry() = FileEntry(id, name, size, publicNote, added, entryId, path, sha256, trashed)
 }
 
 /**
@@ -309,6 +317,9 @@ internal data class StoredEntry(
     val readAt: Long = 0,
     /** [ItemKind.id]; `null`: a login. Set when the entry is made, never changed. */
     val kind: String? = null,
+    /** In the trash; with [trashedAt], when it was moved there (or out): the latest wins. */
+    val trashed: Boolean = false,
+    val trashedAt: Long = 0,
 ) {
     val current: StoredVersion get() = versions.last()
 
@@ -320,6 +331,7 @@ internal data class StoredEntry(
         id, current.title, current.username, current.url, current.publicNote, created, maxOf(current.modified, filesAt),
         versions.size, importId, protected = current.open == null, openNote = current.open?.note.orEmpty(),
         readAt = readAt, kind = ItemKind.of(kind), fields = current.fields,
+        trashed = trashed, trashedAt = trashedAt,
     )
 }
 

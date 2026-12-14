@@ -577,6 +577,7 @@ private class TuiApp(
         marked = session.list.value.marked.size,
         selectedMarked = selected()?.id in session.list.value.marked,
         allMarked = session.list.value.let { it.items.isNotEmpty() && it.marked.size == it.items.size },
+        trash = session.list.value.trash,
     )
 
     /** The F-key bar for the selected item: the enabled commands with an F-key. */
@@ -642,6 +643,13 @@ private class TuiApp(
             CommandId.COPY_USERNAME -> selected()?.let { session.copyUsername(it.id) }
             CommandId.EDIT -> edit()
             CommandId.DELETE -> delete()
+            CommandId.RESTORE -> restore()
+            CommandId.EMPTY_TRASH -> emptyTrash()
+            CommandId.SHOW_TRASH -> {
+                session.showTrash(!session.list.value.trash)
+                showTypes()
+                drawList()
+            }
             CommandId.SELECT -> selected()?.let { e ->
                 session.toggleMark(e.id)
                 // On to the next row, as in Midnight Commander: Ins Ins Ins marks a run.
@@ -708,7 +716,13 @@ private class TuiApp(
     private fun showTypes() {
         fun plain(text: String, bold: Boolean = false, action: (() -> Unit)? = null) =
             FramePanel.Segment(text, Colors.menu, Colors.menuBackground, bold, action)
-        val segments = mutableListOf(plain(" "), plain("F6", bold = true) { nextType() }, plain(" type: ") { nextType() })
+        // The trash shown: said first (View › Show trash again shows the items).
+        val segments = mutableListOf(plain(" "))
+        if (session.list.value.trash) {
+            segments += FramePanel.Segment("Trash", Colors.focused, Colors.focusedBackground, bold = true) { run(CommandId.SHOW_TRASH) }
+            segments += plain("  ")
+        }
+        segments += listOf(plain("F6", bold = true) { nextType() }, plain(" type: ") { nextType() })
         (listOf(null) + ItemKind.entries).forEachIndexed { i, kind ->
             if (i > 0) segments += plain(" | ")
             val name = kind?.plural?.lowercase() ?: "all"
@@ -988,24 +1002,50 @@ private class TuiApp(
         drawList()
     }
 
+    /**
+     * F8: the item (or the marked ones) to the trash, no question (it can be restored); in the
+     * trash, deleted for good, asking first.
+     */
     private fun delete() {
         val marked = session.list.value.marked
+        val inTrash = session.list.value.trash
         if (marked.isNotEmpty()) {
             val n = tpm2.app.Commands.itemsText(marked.size)
-            if (!confirmDelete(gui, "Delete", "Delete $n (their histories, and the encrypted files)?\nThis cannot be undone.")) return
-            val done = session.deleteMarked()
-            message("Deleted ${tpm2.app.Commands.itemsText(done)}")
+            if (inTrash) {
+                if (!confirmDelete(gui, "Delete for good", "Delete $n for good (their histories, the encrypted files)?\nThis cannot be undone.")) return
+                message("Deleted ${tpm2.app.Commands.itemsText(session.deleteMarked())} for good")
+            } else {
+                message("Moved ${tpm2.app.Commands.itemsText(session.trashMarked())} to the trash (View › Show trash)")
+            }
             drawList()
             return
         }
         val entry = selected() ?: return
-        if (entry.kind == ItemKind.FILE) return deleteFile()
-        if (confirmDeleteEntry(gui, entry)) remove(entry)
+        if (inTrash) {
+            if (!confirmDelete(gui, "Delete for good", "Delete “${entry.title}” for good?\nThis cannot be undone.")) return
+            if (session.delete(entry.id)) message("Deleted “${entry.title}” for good")
+        } else if (session.trash(entry.id)) {
+            message("“${entry.title}” moved to the trash (View › Show trash)")
+        }
+        drawList()
     }
 
-    /** Deletes [entry] (asked already). */
-    private fun remove(entry: Entry) {
-        session.delete(entry.id)
+    /** F5 in the trash: the item (or the marked ones) back where it was. */
+    private fun restore() {
+        val marked = session.list.value.marked
+        if (marked.isNotEmpty()) {
+            message("Restored ${tpm2.app.Commands.itemsText(session.trashMarked(restoring = true))}")
+        } else {
+            val entry = selected() ?: return
+            if (session.restore(entry.id)) message("“${entry.title}” restored")
+        }
+        drawList()
+    }
+
+    /** Everything in the trash deleted for good, asking first. */
+    private fun emptyTrash() {
+        if (!confirmDelete(gui, "Delete all", "Delete everything in the trash for good?\nThis cannot be undone.")) return
+        message("Deleted ${tpm2.app.Commands.itemsText(session.emptyTrash())} for good")
         drawList()
     }
 
@@ -1075,13 +1115,6 @@ private class TuiApp(
         if (change is FileChange.Saved) select(change.file.id)
     }
 
-    private fun deleteFile() {
-        val vault = vault ?: return
-        val file = selectedFile() ?: return
-        if (!confirmDelete(gui, "Delete", "Delete the encrypted “${file.name}”?\nThis cannot be undone.")) return
-        session.delete(file.id)
-        drawList()
-    }
 
     /** Feedback on the bottom line, fading (and in the log). */
     private fun message(text: String, error: Boolean = false) = if (error) notices.error(text) else notices.info(text)

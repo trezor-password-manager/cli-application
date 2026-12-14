@@ -40,6 +40,7 @@ internal class Changes(before: VaultContent, after: VaultContent) {
                     if (gone.isNotEmpty() && e.visible) out += "entry ${ref(e.id, e.current.title)}: versions marked removed ${gone.joinToString(", ", "[", "]") { it.take(8) }}"
                     if (e.keyAt != was.keyAt) out += "entry ${ref(e.id, e.current.title)}: key re-wrapped"
                     if (e.readAt != was.readAt && e.visible) out += "entry ${ref(e.id, e.current.title)}: read"
+                    if (e.trashed != was.trashed && e.visible) out += "entry ${ref(e.id, e.current.title)}: ${if (e.trashed) "moved to the trash" else "restored from the trash"}"
                 }
             }
         }
@@ -50,6 +51,7 @@ internal class Changes(before: VaultContent, after: VaultContent) {
                 was == null && !f.removed -> out += "file added ${ref(f.id, f.name)} (${f.size} B)"
                 was == null -> out += "file ${ref(f.id, null)} seen removed already"
                 !was.removed && f.removed -> out += "file removed ${ref(f.id, was.name)} (its encrypted content can be deleted)"
+                was.trashed != f.trashed -> out += "file ${ref(f.id, f.name)} ${if (f.trashed) "moved to the trash" else "restored from the trash"}"
                 was.at != f.at -> out += "file details changed ${ref(f.id, f.name)}"
             }
         }

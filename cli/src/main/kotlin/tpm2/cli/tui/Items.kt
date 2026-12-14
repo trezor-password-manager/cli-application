@@ -159,7 +159,7 @@ internal abstract class ItemDialog(
             }
             ItemFormModel.Action.SHOW, ItemFormModel.Action.HIDE -> model.toggleMask()
             ItemFormModel.Action.DELETE -> model.entry?.let { entry ->
-                if (confirmDeleteEntry(textGUI as WindowBasedTextGUI, entry)) model.delete()
+                model.delete() // to the trash: no question
             }
             ItemFormModel.Action.CANCEL -> return cancel()
         }
