@@ -162,8 +162,13 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   no screen shows any more isn't used); the file choosers in FlatLaf, dark or light as the system
   is; the forms wide enough for all their keys in one line. F7 New is off the key bar (core: the
   bar is about the selected item; F7 and the New menu stay).
-  Next: Sync places (its Google sign-in is the CLI's yet: to the core first), then Get from sync
-  and browsing a place.
+- **GUI, step 7** (done): Sync places (`SyncPlacesModel`): the places and how each is; F5 adds
+  Google Drive (a sign-in window: the browser opens Google's page, the address shown and copied
+  to open elsewhere, or the last page's address pasted back), F6 a folder, F7 signs in again, F8
+  removes; saved, syncing restarts. The desktop's places (`DesktopSyncPlaces`) and opening the
+  browser moved from the CLI to `:app` first (on `main`). Every command is in the GUI now.
+  Next: Get from sync and browsing a place (F3 Browse in Sync places, F5 in the vault window), and
+  offering the vaults a newly added place has.
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
   their own).

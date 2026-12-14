@@ -140,14 +140,12 @@ class GuiTest {
         gui.command(tpm2.app.CommandId.REVEAL)
         waitUntil(timeoutMillis = 5_000) { gui.reveal.value != null }
         setContent { MainContent(gui) }
-        // Only Reveal reveals: F7 opens the New menu; what's not in the GUI yet says so.
+        // Only Reveal reveals: F7 opens the New menu.
         gui.revealAction(tpm2.app.RevealModel.Action.CLOSE)
         waitUntil(timeoutMillis = 5_000) { gui.reveal.value == null }
         gui.command(tpm2.app.CommandId.NEW)
         assertEquals(tpm2.app.MenuId.NEW, gui.openMenu.value)
         gui.openMenu(null)
-        gui.command(tpm2.app.CommandId.SYNC_PLACES)
-        waitUntil(timeoutMillis = 5_000) { gui.message.value?.text?.contains("not in the GUI yet") == true }
         assertEquals(null, gui.reveal.value)
         gui.command(tpm2.app.CommandId.REVEAL)
         waitUntil(timeoutMillis = 5_000) { gui.reveal.value != null }
@@ -459,6 +457,50 @@ class GuiTest {
     }
 
     @Test
+    fun syncPlacesAddsSavesAndRemovesAFolder() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        gui.command(tpm2.app.CommandId.SYNC_PLACES)
+        waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value is tpm2.app.SyncPlacesModel }
+        waitForIdle()
+        onNodeWithText("Nothing yet: F5 adds Google Drive, F6 a folder.").assertExists()
+        val model = gui.settingsWindow.value as tpm2.app.SyncPlacesModel
+        val place = dir.resolve("synced").createDirectories().toAbsolutePath().normalize().toString()
+        runBlocking { gui.run { model.addFolder(place) }.join() }
+        waitForIdle()
+        onNodeWithText("ok").assertExists()
+        gui.syncPlacesAction(tpm2.app.SyncPlacesModel.Action.SAVE)
+        waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value == null }
+        assertEquals(listOf(place), gui.workspace.config.sync.map { it.path })
+
+        // Removed, then cancelled: it asks first, and the place stays.
+        gui.command(tpm2.app.CommandId.SYNC_PLACES)
+        waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value is tpm2.app.SyncPlacesModel }
+        gui.syncPlacesAction(tpm2.app.SyncPlacesModel.Action.REMOVE)
+        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.Confirm }
+        (gui.ask.value as Ask.Confirm).answer.complete(true)
+        waitUntil(timeoutMillis = 5_000) { (gui.settingsWindow.value as tpm2.app.SyncPlacesModel).state.value.rows.isEmpty() }
+        gui.syncPlacesAction(tpm2.app.SyncPlacesModel.Action.CANCEL)
+        waitUntil(timeoutMillis = 5_000) { (gui.ask.value as? Ask.Confirm)?.title == "Discard changes?" }
+        (gui.ask.value as Ask.Confirm).answer.complete(true)
+        waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value == null }
+        assertEquals(1, gui.workspace.config.sync.size)
+        gui.close()
+    }
+
+    @Test
+    fun theSignInWindowTellsAWrongAddressPasted() {
+        val auth = tpm2.sync.GoogleAuth("client", null, dir.resolve("token.json"))
+        val session = auth.startSignIn()
+        val signIn = GoogleSignIn(session)
+        signIn.paste("")
+        assertTrue(signIn.error.value!!.startsWith("Paste the address"))
+        signIn.paste("http://example.com/?code=1&state=nope")
+        assertTrue(signIn.error.value!!.startsWith("That's not the address"))
+        session.close()
+    }
+
+    @Test
     fun aNewCardAndSeedInTheirForms() = runComposeUiTest {
         val gui = started()
         setContent { MainContent(gui) }
@@ -604,6 +646,13 @@ class GuiTest {
         gui.command(tpm2.app.CommandId.SETTINGS)
         waitFor("the settings") { gui.settingsWindow.value != null }
         picture("settings")
+        gui.computerSettingsAction(tpm2.app.ComputerSettingsModel.Action.CANCEL)
+        waitFor("it closed") { gui.settingsWindow.value == null }
+        gui.command(tpm2.app.CommandId.SYNC_PLACES)
+        waitFor("sync places") { gui.settingsWindow.value != null }
+        val places = gui.settingsWindow.value as tpm2.app.SyncPlacesModel
+        runBlocking { gui.run { places.addFolder(dir.toAbsolutePath().toString()) }.join() }
+        picture("sync")
         gui.close()
 
         // The passphrase, as the Trezor asks for it on opening the vault.

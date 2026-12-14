@@ -1,5 +1,9 @@
 package tpm2.gui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.input.key.key
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -165,3 +169,118 @@ fun GeneratorWindow(gui: Gui, model: GeneratorSettingsModel) {
     }
 }
 
+
+/** Tools › Sync places: the places and how each is (signed in, the folder there); ↑ ↓ or a click chooses one. */
+@Composable
+fun SyncPlacesWindow(gui: Gui, model: tpm2.app.SyncPlacesModel) {
+    val s by model.state.collectAsState()
+    val p = palette()
+    val colors = MaterialTheme.colorScheme
+    val keys = model.keys // they follow the place chosen
+    LookDialog(
+        "Sync places",
+        onDismiss = { gui.syncPlacesAction(tpm2.app.SyncPlacesModel.Action.CANCEL) },
+        keys = keys.map { k -> DialogKey("F${k.fKey}", k.label, danger = k.danger, positive = k.fKey == 2) { gui.syncPlacesAction(k.action) } },
+        maxWidth = 900.dp,
+        minWidth = 760.dp,
+        onKey = { event ->
+            when (event.key) {
+                androidx.compose.ui.input.key.Key.DirectionDown -> model.select(s.selected + 1)
+                androidx.compose.ui.input.key.Key.DirectionUp -> model.select(s.selected - 1)
+                else -> return@LookDialog formKey(event, keys, gui::syncPlacesAction) { gui.syncPlacesAction(tpm2.app.SyncPlacesModel.Action.CANCEL) }
+            }
+            true
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row {
+                Text("Where vaults are synced", fontWeight = FontWeight.Bold)
+                Text("  (this computer)", color = colors.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.padding(horizontal = 8.dp)) {
+                Text("Place", Modifier.weight(0.65f), fontWeight = FontWeight.Bold)
+                Text("Status", Modifier.weight(0.35f), fontWeight = FontWeight.Bold)
+            }
+            androidx.compose.material3.HorizontalDivider()
+            if (s.rows.isEmpty()) {
+                Text("Nothing yet: F5 adds Google Drive, F6 a folder.", Modifier.padding(8.dp), color = colors.onSurfaceVariant)
+            }
+            s.rows.forEachIndexed { i, row ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(if (i == s.selected) colors.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent, Look.corner)
+                        .clickable { model.select(i) }
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                ) {
+                    Text(row.place.title, Modifier.weight(0.65f))
+                    Text(
+                        row.status.text, Modifier.weight(0.35f),
+                        color = when (row.status) {
+                            tpm2.app.SyncPlaces.Status.SIGNED_IN, tpm2.app.SyncPlaces.Status.OK -> p.available
+                            tpm2.app.SyncPlaces.Status.UNKNOWN -> colors.error
+                            else -> p.username
+                        },
+                    )
+                }
+            }
+            model.hint.takeIf { it.isNotEmpty() }?.let { Text(it, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+            ErrorText(s.error)
+        }
+    }
+}
+
+/**
+ * Signing in to Google: the browser opens Google's page; the address is shown (and copied) to open
+ * elsewhere; if the browser runs on another computer, the address its last page has is pasted here.
+ */
+@Composable
+fun SignInWindow(gui: Gui, signIn: GoogleSignIn) {
+    val status by signIn.status.collectAsState()
+    val error by signIn.error.collectAsState()
+    val colors = MaterialTheme.colorScheme
+    val pasted = androidx.compose.foundation.text.input.rememberTextFieldState()
+    val go = { signIn.paste(pasted.text.toString()) }
+    val copy = { gui.copyText(signIn.url, "Address copied.") }
+    LookDialog(
+        "Sign in to Google",
+        onDismiss = gui::cancelSignIn,
+        keys = listOf(
+            DialogKey("F2", "Continue", positive = true, onClick = go),
+            DialogKey("F3", "Copy address", onClick = copy),
+            DialogKey("F10", "Cancel", onClick = gui::cancelSignIn),
+        ),
+        maxWidth = 760.dp,
+        minWidth = 640.dp,
+        onKey = { event ->
+            when (event.key) {
+                androidx.compose.ui.input.key.Key.F2 -> go()
+                androidx.compose.ui.input.key.Key.F3 -> copy()
+                androidx.compose.ui.input.key.Key.F10, androidx.compose.ui.input.key.Key.Escape -> gui.cancelSignIn()
+                else -> return@LookDialog false
+            }
+            true
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Sign in in the browser and allow tpm2 to use its own files in your Google Drive (it can't see anything else there).")
+            Spacer(Modifier.height(4.dp))
+            Text("If no browser opened, open this address (F3 copies it):", color = colors.onSurfaceVariant)
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(signIn.url, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = palette().url, style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text("If the browser runs on another computer, its last page won't load: paste that page's address here, then F2:", color = colors.onSurfaceVariant)
+            androidx.compose.foundation.text.BasicTextField(
+                pasted,
+                lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.primary),
+                decorator = lookDecorator(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(status, color = colors.onSurfaceVariant)
+            ErrorText(error)
+        }
+    }
+}

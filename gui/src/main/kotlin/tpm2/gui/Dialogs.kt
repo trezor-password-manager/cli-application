@@ -59,9 +59,13 @@ fun Dialogs(gui: Gui) {
                 is tpm2.app.VaultSettingsModel -> VaultSettingsWindow(gui, shown)
                 is tpm2.app.ComputerSettingsModel -> ComputerSettingsWindow(gui, shown)
                 is tpm2.app.GeneratorSettingsModel -> GeneratorWindow(gui, shown)
+                is tpm2.app.SyncPlacesModel -> SyncPlacesWindow(gui, shown)
             }
         }
     }
+    // Signing in to Google: over Sync places.
+    val signIn by gui.signIn.collectAsState()
+    signIn?.let { key(it) { SignInWindow(gui, it) } }
     val newVault by gui.newVault.collectAsState()
     newVault?.let { key(it) { NewVaultWindow(gui, it) } }
     val importPlan by gui.importPlan.collectAsState()

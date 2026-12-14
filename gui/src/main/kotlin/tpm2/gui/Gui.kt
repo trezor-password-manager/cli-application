@@ -24,6 +24,13 @@ import tpm2.app.PinKind
 import tpm2.app.Progress
 import tpm2.app.Questions
 import tpm2.app.RevealModel
+import tpm2.app.SyncPlacesModel
+import tpm2.app.DesktopSyncPlaces
+import tpm2.app.openBrowser
+import tpm2.sync.GoogleAuth
+import tpm2.sync.GoogleDriveProvider
+import tpm2.sync.SyncCancelledException
+import tpm2.sync.SyncTargets
 import tpm2.app.NewVaultModel
 import tpm2.app.ImportPreview
 import tpm2.app.SettingsPage
@@ -160,7 +167,14 @@ class Gui(
     /** Something is shown over the window (a prompt, the busy window, an error, a text, a window): it takes the keys. */
     fun dialogShown() = askFlow.value != null || busyFlow.value != null || problemFlow.value != null || textFlow.value != null ||
         revealFlow.value != null || chooseFlow.value != null || formFlow.value != null || fileFlow.value != null ||
-        settingsWindowFlow.value != null || newVaultFlow.value != null || importFlow.value != null
+        settingsWindowFlow.value != null || newVaultFlow.value != null || importFlow.value != null || signInFlow.value != null
+
+    /** Signing in to Google (in the browser); `null`: not now. */
+    private val signInFlow = MutableStateFlow<GoogleSignIn?>(null)
+    val signIn: StateFlow<GoogleSignIn?> = signInFlow.asStateFlow()
+
+    /** The sync places as this computer reaches them. */
+    internal var syncPlaces: tpm2.app.SyncPlaces = DesktopSyncPlaces()
 
     /** A new vault's form, and the folder it goes in; `null`: none. */
     private val newVaultFlow = MutableStateFlow<NewVaultModel?>(null)
@@ -499,9 +513,7 @@ class Gui(
             CommandId.SETTINGS -> showSettings(SettingsPage.COMPUTER)
             CommandId.GENERATOR_SETTINGS -> showSettings(SettingsPage.GENERATOR)
             CommandId.IMPORT -> import()
-            // Not in the GUI yet: the TUI does them.
-            CommandId.SYNC_PLACES,
-            -> say("${Commands.get(id).label(commandState()).removeSuffix("…")}: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
+            CommandId.SYNC_PLACES -> showSettings(SettingsPage.SYNC)
         }
     }
 
@@ -837,7 +849,7 @@ class Gui(
             }
             SettingsPage.COMPUTER -> ComputerSettingsModel(config)
             SettingsPage.GENERATOR -> GeneratorSettingsModel(config)
-            SettingsPage.SYNC -> return@run
+            SettingsPage.SYNC -> SyncPlacesModel(config, syncPlaces, canBrowse = false)
         }
         settingsBase = settingsState(model)
         settingsWindowFlow.value = model
@@ -848,6 +860,7 @@ class Gui(
         is VaultSettingsModel -> model.state.value.copy(error = null, done = false, next = null)
         is ComputerSettingsModel -> model.state.value.copy(error = null, done = false)
         is GeneratorSettingsModel -> model.state.value.copy(error = null, done = false)
+        is SyncPlacesModel -> model.changed
         else -> null
     }
 
@@ -888,13 +901,93 @@ class Gui(
         if (settingsWindowFlow.value !== model) return
         if (settingsState(model) != settingsBase && !questions.confirm("Discard changes?", "Close without saving what you changed?")) return
         settingsWindowFlow.value = null
+        if (model is SyncPlacesModel) model.cancel() // what was signed in to here is signed out of
+    }
+
+    /** A key or button in Sync places. */
+    fun syncPlacesAction(action: SyncPlacesModel.Action) {
+        val model = settingsWindowFlow.value as? SyncPlacesModel ?: return
+        when (action) {
+            SyncPlacesModel.Action.HELP -> textFlow.value = "Help: Sync places" to SYNC_HELP
+            SyncPlacesModel.Action.SAVE -> run { if (model.save()) settingsSaved(model) }
+            SyncPlacesModel.Action.BROWSE -> {} // next: getting a vault from a place
+            SyncPlacesModel.Action.ADD_GOOGLE -> run {
+                val fresh = model.newGoogle() ?: return@run
+                val auth = try { SyncTargets.googleAuth(fresh) } catch (e: Exception) { return@run notices.problem(e) }
+                startSignIn(auth, null) { ok, account -> if (ok) model.googleSignedIn(fresh, account) }
+            }
+            SyncPlacesModel.Action.ADD_FOLDER -> {
+                val dir = chooseFolder("Folder to sync to", folder.path.toAbsolutePath().toFile()) ?: return
+                run { model.addFolder(Path.of(dir).toAbsolutePath().normalize().toString()) }
+            }
+            SyncPlacesModel.Action.SIGN_IN -> run {
+                val (place, scratch) = model.signInAgain() ?: return@run
+                val auth = try { SyncTargets.googleAuth(scratch) } catch (e: Exception) { return@run notices.problem(e) }
+                startSignIn(auth, place.account) { ok, account -> model.signedInAgain(place, scratch, ok, account) }
+            }
+            SyncPlacesModel.Action.REMOVE -> run {
+                val place = model.state.value.place ?: return@run
+                if (questions.confirm("Remove", "Stop syncing with ${place.title}?\nWhat's there is kept.")) model.remove()
+            }
+            SyncPlacesModel.Action.CANCEL -> run { cancelSettings(model) }
+        }
+    }
+
+    /**
+     * Signs in to Google with [auth]: the browser opens Google's page (the address shown too, to open
+     * elsewhere, or the page it ends on pasted back); [finished] hears, on the app thread, whether it
+     * did and as which account.
+     */
+    private fun startSignIn(auth: GoogleAuth, loginHint: String?, finished: suspend AppSession.(Boolean, String?) -> Unit) {
+        val session = try { auth.startSignIn(loginHint) } catch (e: Exception) { return notices.problem(e) }
+        val shown = GoogleSignIn(session)
+        signInFlow.value = shown
+        Thread({
+            val copied = clipboard.copy(session.url) == "Copied."
+            val opened = openBrowser(session.url)
+            shown.status.value = when {
+                opened && copied -> "Waiting for Google… (the address is in the clipboard too)"
+                opened -> "Waiting for Google…"
+                copied -> "No browser here: the address is in the clipboard. Waiting for Google…"
+                else -> "No browser here: open the address above elsewhere. Waiting for Google…"
+            }
+        }, "tpm2-browser").apply { isDaemon = true }.start()
+        Thread({
+            val outcome = runCatching {
+                session.await(java.time.Duration.ofMinutes(15))
+                GoogleDriveProvider(auth).account()
+            }
+            session.close()
+            run {
+                if (signInFlow.value === shown) signInFlow.value = null
+                outcome.fold(
+                    { finished(true, it) },
+                    { e ->
+                        if (e !is SyncCancelledException) notices.problem(e)
+                        finished(false, null)
+                    },
+                )
+            }
+        }, "tpm2-sign-in").apply { isDaemon = true }.start()
+    }
+
+    /** Copies [text] (not a secret: not cleared later) and says so. */
+    fun copyText(text: String, said: String) {
+        val result = clipboard.copy(text)
+        say(if (result == "Copied.") said else result, error = false)
+    }
+
+    /** The sign-in window's Cancel: stops waiting for Google. */
+    fun cancelSignIn() {
+        signInFlow.value?.cancel()
     }
 
     /** Saved: the window closes; this computer's settings apply; the vault's next step (Change vault). */
     private fun AppSession.settingsSaved(model: Any) {
         if (settingsWindowFlow.value !== model) return
         settingsWindowFlow.value = null
-        if (model !is VaultSettingsModel) {
+        if (model is SyncPlacesModel) restartSync() // where the open vault is synced now
+        else if (model !is VaultSettingsModel) {
             settingsFlow.value = workspace.settings
             applySettings()
         }
@@ -950,6 +1043,8 @@ class Gui(
             settingsWindowFlow.value = null
             newVaultFlow.value = null
             importFlow.value = null
+            signInFlow.value?.cancel()
+            signInFlow.value = null
             runCatching {
                 executor.submit {
                     runCatching { revealed?.close() }
@@ -1060,6 +1155,18 @@ class Gui(
             Avoid look-alikes: leaves out ${tpm2.vault.GeneratorSettings.AMBIGUOUS.toList().joinToString(" ")}.
         """.trimIndent()
 
+        val SYNC_HELP = """
+            Where vaults are copied, kept on this computer. Every vault whose sync is on (Vault ›
+            Vault settings) goes to every place, right after a change is saved and every minute;
+            copies merge without conflicts.
+
+            F5 Google: add a Google Drive account (signing in in the browser); tpm2 sees only its own
+            files there.
+            F6 Folder: a folder another app syncs (Dropbox, Proton Drive, a USB stick).
+            F7 Sign in: sign in to Google again (the same account).
+            F8 Remove: stop syncing there; what's there is kept.
+        """.trimIndent()
+
         val ABOUT = """
             Trezor Password Manager
 
@@ -1120,3 +1227,27 @@ private fun itemHelp(model: ItemFormModel) = buildString {
 
 /** The keys an open menu takes. */
 enum class MenuKey { UP, DOWN, LEFT, RIGHT, ENTER, ESCAPE }
+
+/** Signing in to Google, as its window shows it: the address, how it goes, what's wrong with an address pasted. */
+class GoogleSignIn internal constructor(private val session: GoogleAuth.SignIn) {
+    val url: String = session.url
+    val status = MutableStateFlow("Opening the browser…")
+    val error = MutableStateFlow<String?>(null)
+
+    /** The address the browser ended on, pasted (the browser on another computer): signs in with it. */
+    fun paste(text: String) {
+        if (text.isBlank()) {
+            error.value = "Paste the address the browser ended on, or finish signing in in the browser."
+            return
+        }
+        try {
+            session.complete(text.trim())
+            error.value = null
+            status.value = "Signing in…"
+        } catch (e: tpm2.sync.SyncException) {
+            error.value = e.message ?: "Not the right address"
+        }
+    }
+
+    fun cancel() = session.cancel()
+}
