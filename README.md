@@ -618,8 +618,9 @@ device.
   changes the vault.
 - Tools › *This computer* (F9):
   - *Privacy mode* (on by default): passwords are masked, typed twice in the entry form while
-    hidden (once after a reveal shows them) and shown only after pressing Show. Turn it off to type
-    a password once in plain sight and see it as soon as it's revealed.
+    hidden (once after a reveal shows them) and shown only after pressing Show; so is a secret note
+    (a second note, not secret, stays shown). Turn it off to type a password once in plain sight and
+    see it as soon as it's revealed.
   - *Show the time in the list*: the Modified column to the minute.
   - *Show details under the list*: the selected item's details, under a line naming its type
     (Password, Card, Seed, File); off, the list takes their room.

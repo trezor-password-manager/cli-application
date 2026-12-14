@@ -84,6 +84,22 @@ class RevealModelTest {
     }
 
     @Test
+    fun aSecretNoteIsHiddenUntilShownASecondNoteIsnt() = runBlocking {
+        val id = session.add(NewItem(ItemKind.LOGIN, "Bank", Secret("pw", note = "PIN 1234")))!!
+        session.reveal(id)!!.use { revealed ->
+            val model = RevealModel(session, session.list.value.selected!!, revealed, privacy = true)
+            assertEquals("Hidden: F2 shows the note.", model.rows.single { it.name == "Secret note" }.value)
+            model.toggleHidden()
+            assertEquals("PIN 1234", model.rows.single { it.name == "Secret note" }.value)
+        }
+        val open = session.add(NewItem(ItemKind.LOGIN, "Forum", Secret("pw", note = "hint"), protect = false))!!
+        session.reveal(open)!!.use { revealed ->
+            val model = RevealModel(session, session.list.value.selected!!, revealed, privacy = true)
+            assertEquals("hint", model.rows.single { it.name == "Second note" }.value, "not secret: shown")
+        }
+    }
+
+    @Test
     fun aCardShowsItsLastDigitsUntilShownAndASeedIsntCopied() = runBlocking {
         session.add(NewItem(ItemKind.CARD, "Visa", Secret("", fields = mapOf(ItemFields.NUMBER to "4111111111111111", ItemFields.CVV to "123")), fields = mapOf(ItemFields.LAST4 to "1111", ItemFields.BRAND to "VISA")))
         val card = session.list.value.selected!!

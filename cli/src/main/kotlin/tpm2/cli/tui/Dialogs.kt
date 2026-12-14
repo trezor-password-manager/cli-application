@@ -314,6 +314,8 @@ internal class EntryDialog(
         val mask = if (s.masked) '*' else null
         fields.getValue(EntryFormModel.Field.PASSWORD).setMask(mask)
         fields.getValue(EntryFormModel.Field.TOTP).setMask(mask)
+        // The secret note too, once it's the saved one shown (revealed): F4 shows it, as the password.
+        fields.getValue(EntryFormModel.Field.NOTE).setMask(if (s.masked && s.revealed && s.protect) '*' else null)
         fields.getValue(EntryFormModel.Field.REPEAT).setMask('*')
         if (protect.isChecked != s.protect) protect.setChecked(s.protect)
         noteName.text = s.noteLabel

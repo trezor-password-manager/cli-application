@@ -70,6 +70,11 @@ internal open class EditField(
             return Interactable.Result.HANDLED // other Ctrl+letters type nothing
         }
         if (key.isShiftDown && key.keyType in MOVES) return select(key)
+        // Read-only, all of it in sight (fewer lines than rows): ↓ goes on to what's next. (Lanterna
+        // waits for the view's bottom to be the last line exactly, which it never is then.)
+        if (isReadOnly && key.keyType == KeyType.ArrowDown && renderer.viewTopLeft.row + size.rows >= lineCount) {
+            return Interactable.Result.MOVE_FOCUS_DOWN
+        }
         val selected = selection()
         if (selected != null && !isReadOnly) {
             when (key.keyType) {
