@@ -1,0 +1,11 @@
+# Only what the image's build needs: the sources (deploy/Dockerfile).
+**/build/
+.gradle/
+.kotlin/
+.idea/
+.claude/
+.git/
+prompts/
+testdata/
+*.iml
+local.properties
