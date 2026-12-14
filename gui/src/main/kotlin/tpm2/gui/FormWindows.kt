@@ -187,6 +187,7 @@ fun ItemWindow(gui: Gui, model: ItemFormModel) {
     val titleFocus = remember { FocusRequester() }
     val save = { gui.itemAction(ItemFormModel.Action.SAVE) }
     fun field(name: String) = s.value(name)
+    val reveal = { gui.itemAction(ItemFormModel.Action.REVEAL) }
     FormDialog(gui.formTitle(model), s.keys, gui::itemAction, cancel = { gui.itemAction(ItemFormModel.Action.CANCEL) }) {
         FormRow("Title", colors.onSurface) {
             FormField(field(ItemFormModel.TITLE), { model.set(ItemFormModel.TITLE, it) }, Modifier.weight(1f).focusRequester(titleFocus), onEnter = save)
@@ -195,10 +196,14 @@ fun ItemWindow(gui: Gui, model: ItemFormModel) {
         when (model) {
             is CardFormModel -> {
                 FormRow("Number", p.secret) {
-                    FormField(field(ItemFields.NUMBER), { model.set(ItemFields.NUMBER, cardNumber(it)) }, Modifier.width(260.dp), masked = s.masked, onEnter = save)
-                    val check = model.numberCheck()
-                    Spacer(Modifier.width(10.dp))
-                    Text(check.text, Modifier.padding(top = 6.dp), color = if (check.ok) p.available else p.username)
+                    if (!s.revealed) {
+                        Closed(model.hiddenText(ItemFields.NUMBER), "Reveal", reveal)
+                    } else {
+                        FormField(field(ItemFields.NUMBER), { model.set(ItemFields.NUMBER, cardNumber(it)) }, Modifier.width(260.dp), masked = s.masked, onEnter = save)
+                        val check = model.numberCheck()
+                        Spacer(Modifier.width(10.dp))
+                        Text(check.text, Modifier.padding(top = 6.dp), color = if (check.ok) p.available else p.username)
+                    }
                 }
                 FormRow("Expires", p.username) {
                     FormField(field(ItemFields.EXPIRY), { model.set(ItemFields.EXPIRY, expiry(it)) }, Modifier.width(90.dp), onEnter = save)
@@ -208,32 +213,41 @@ fun ItemWindow(gui: Gui, model: ItemFormModel) {
                 FormRow("Holder", p.username) {
                     FormField(field(ItemFields.HOLDER), { model.set(ItemFields.HOLDER, it) }, Modifier.weight(1f), onEnter = save)
                 }
-                FormRow("CVC", p.secret) {
-                    FormField(field(ItemFields.CVV), { model.set(ItemFields.CVV, it) }, Modifier.width(90.dp), masked = s.masked, onEnter = save)
-                }
-                FormRow("PIN", p.secret) {
-                    FormField(field(ItemFields.PIN), { model.set(ItemFields.PIN, it) }, Modifier.width(90.dp), masked = s.masked, onEnter = save)
+                if (s.revealed) {
+                    FormRow("CVC", p.secret) {
+                        FormField(field(ItemFields.CVV), { model.set(ItemFields.CVV, it) }, Modifier.width(90.dp), masked = s.masked, onEnter = save)
+                    }
+                    FormRow("PIN", p.secret) {
+                        FormField(field(ItemFields.PIN), { model.set(ItemFields.PIN, it) }, Modifier.width(90.dp), masked = s.masked, onEnter = save)
+                    }
+                } else {
+                    FormRow("CVC, PIN", p.secret) { HiddenText() }
                 }
             }
             is SeedFormModel -> {
                 FormRow("Wallet", p.username) {
                     FormField(field(ItemFields.WALLET), { model.set(ItemFields.WALLET, it) }, Modifier.weight(1f), onEnter = save)
                 }
-                val words = rememberField(field(ItemFields.MNEMONIC)) { model.set(ItemFields.MNEMONIC, it) }
-                FormRow("Words", p.secret) { SeedWordsField(words) }
-                // While a word is typed: how to pick one (or that none fits); otherwise whether the seed checks out.
-                val suggestion = wordSuggestion(words)
-                val check = model.seedCheck()
-                Hint(
-                    suggestion ?: check.text,
-                    when {
-                        suggestion == null && check.valid -> p.available
-                        suggestion == null && !check.empty -> p.username // saved all the same, marked not valid
-                        else -> colors.onSurfaceVariant
-                    },
-                )
-                FormRow("Passphrase", p.secret) {
-                    FormField(field(ItemFields.PASSPHRASE), { model.set(ItemFields.PASSPHRASE, it) }, Modifier.weight(1f), masked = s.masked, onEnter = save)
+                if (s.revealed) {
+                    val words = rememberField(field(ItemFields.MNEMONIC)) { model.set(ItemFields.MNEMONIC, it) }
+                    FormRow("Words", p.secret) { SeedWordsField(words) }
+                    // While a word is typed: how to pick one (or that none fits); otherwise whether the seed checks out.
+                    val suggestion = wordSuggestion(words)
+                    val check = model.seedCheck()
+                    Hint(
+                        suggestion ?: check.text,
+                        when {
+                            suggestion == null && check.valid -> p.available
+                            suggestion == null && !check.empty -> p.username // saved all the same, marked not valid
+                            else -> colors.onSurfaceVariant
+                        },
+                    )
+                    FormRow("Passphrase", p.secret) {
+                        FormField(field(ItemFields.PASSPHRASE), { model.set(ItemFields.PASSPHRASE, it) }, Modifier.weight(1f), masked = s.masked, onEnter = save)
+                    }
+                } else {
+                    FormRow("Words", p.secret) { Closed(model.hiddenText(ItemFields.MNEMONIC), "Reveal", reveal) }
+                    FormRow("Passphrase", p.secret) { HiddenText() }
                 }
             }
         }
@@ -242,7 +256,8 @@ fun ItemWindow(gui: Gui, model: ItemFormModel) {
             FormField(field(ItemFormModel.PUBLIC_NOTE), { model.set(ItemFormModel.PUBLIC_NOTE, it) }, Modifier.weight(1f), lines = 2)
         }
         FormRow(s.noteLabel, p.secret) {
-            FormField(field(ItemFormModel.NOTE), { model.set(ItemFormModel.NOTE, it) }, Modifier.weight(1f), lines = 2)
+            if (s.revealed) FormField(field(ItemFormModel.NOTE), { model.set(ItemFormModel.NOTE, it) }, Modifier.weight(1f), lines = 2)
+            else HiddenText()
         }
         s.error?.let { Text(it, color = colors.error) }
         if (model is SeedFormModel) {
@@ -309,6 +324,10 @@ private fun ProtectRow(protect: Boolean, set: (Boolean) -> Unit) {
         Checkbox(protect, set, Modifier.size(Look.controlHeight))
     }
 }
+
+/** A secret hidden (until Reveal). */
+@Composable
+private fun HiddenText() = Text("hidden", Modifier.padding(top = 5.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 /** A row closed: "saved" or "none", and the button that opens it. */
 @Composable

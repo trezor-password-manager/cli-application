@@ -2,6 +2,7 @@ package tpm2.gui
 
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -300,6 +301,19 @@ class GuiTest {
         onNodeWithText("Save").performClick()
         waitUntil(timeoutMillis = 5_000) { gui.form.value == null }
         assertEquals(2, gui.session.list.value.items.count { it.kind == ItemKind.CARD })
+        // Editing: the public fields at once, the secrets hidden until Reveal.
+        gui.command(tpm2.app.CommandId.EDIT)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value is tpm2.app.CardFormModel }
+        waitForIdle()
+        onNodeWithText("Edit card").assertExists()
+        // The number's row (its brand and last digits, Reveal) and F4 Reveal (and the main window's F2 Reveal).
+        assertEquals(3, onAllNodesWithText("Reveal").fetchSemanticsNodes().size)
+        gui.itemAction(tpm2.app.ItemFormModel.Action.REVEAL)
+        waitUntil(timeoutMillis = 5_000) { (gui.form.value as tpm2.app.CardFormModel).state.value.revealed }
+        waitForIdle()
+        assertEquals(1, onAllNodesWithText("Reveal").fetchSemanticsNodes().size)
+        gui.itemAction(tpm2.app.ItemFormModel.Action.CANCEL) // revealed, not changed: no question
+        waitUntil(timeoutMillis = 5_000) { gui.form.value == null }
 
         gui.command(tpm2.app.CommandId.NEW_SEED)
         waitUntil(timeoutMillis = 5_000) { gui.form.value is tpm2.app.SeedFormModel }

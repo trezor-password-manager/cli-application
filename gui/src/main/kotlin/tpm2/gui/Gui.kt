@@ -574,6 +574,12 @@ class Gui(
         when (action) {
             ItemFormModel.Action.HELP -> textFlow.value = "Help: ${formTitle(model)}" to itemHelp(model)
             ItemFormModel.Action.SAVE -> run { model.save() }
+            ItemFormModel.Action.REVEAL -> run {
+                if (!model.reveal()) return@run
+                // Revealed, not changed: the secrets as they are now are the ones to compare with.
+                val base = formBase as ItemFormModel.State
+                formBase = base.copy(values = base.values + (model.secretFields + ItemFormModel.NOTE).associateWith { model.state.value.value(it) })
+            }
             ItemFormModel.Action.SHOW, ItemFormModel.Action.HIDE -> model.toggleMask()
             ItemFormModel.Action.DELETE -> run {
                 val entry = model.entry ?: return@run
@@ -757,9 +763,11 @@ private fun itemHelp(model: ItemFormModel) = buildString {
         appendLine("Wallet: which Trezor it's of; Passphrase: if the wallet uses one. Both optional.")
         appendLine("Seeds start protected: showing them asks the Trezor.")
     }
+    appendLine("Editing, the public fields change right away; the secrets stay hidden until F4 Reveal.")
     appendLine()
-    appendLine("F2  save")
-    if (privacy) appendLine(if (model is CardFormModel) "F4  show or hide the number, CVC and PIN" else "F4  show or hide the passphrase")
+    appendLine("F2  save (hidden secrets are kept as they are)")
+    if (model.entry != null) appendLine("F4  reveal the secrets to change them (confirm, if protected); then show, hide")
+    else if (privacy) appendLine(if (model is CardFormModel) "F4  show or hide the number, CVC and PIN" else "F4  show or hide the passphrase")
     if (model.entry != null) appendLine("F8  delete it (asks first)")
     append("F10, Esc  cancel")
 }
