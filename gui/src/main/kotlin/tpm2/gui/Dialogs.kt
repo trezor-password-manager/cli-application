@@ -52,6 +52,16 @@ fun Dialogs(gui: Gui) {
     // (saved, closed), which would close the next one at once.
     reveal?.let { key(it) { RevealWindow(gui, it) } }
     choose?.let { key(it) { VaultWindow(gui, it) } }
+    val settingsWindow by gui.settingsWindow.collectAsState()
+    settingsWindow?.let { shown ->
+        key(shown) {
+            when (shown) {
+                is tpm2.app.VaultSettingsModel -> VaultSettingsWindow(gui, shown)
+                is tpm2.app.ComputerSettingsModel -> ComputerSettingsWindow(gui, shown)
+                is tpm2.app.GeneratorSettingsModel -> GeneratorWindow(gui, shown)
+            }
+        }
+    }
     val file by gui.file.collectAsState()
     file?.let { key(it) { FileWindow(gui, it) } }
     form?.let { shown ->

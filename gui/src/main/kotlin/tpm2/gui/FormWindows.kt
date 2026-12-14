@@ -285,7 +285,7 @@ private fun <A> FormDialog(title: String, keys: List<FormKey<A>>, press: (A) -> 
     }
 }
 
-private fun <A> formKey(event: KeyEvent, keys: List<FormKey<A>>, press: (A) -> Unit, cancel: () -> Unit): Boolean {
+internal fun <A> formKey(event: KeyEvent, keys: List<FormKey<A>>, press: (A) -> Unit, cancel: () -> Unit): Boolean {
     if (event.key == ComposeKey.Escape) {
         cancel()
         return true
@@ -298,19 +298,19 @@ private fun <A> formKey(event: KeyEvent, keys: List<FormKey<A>>, press: (A) -> U
 
 /** A row: its name (in its color, as the TUI's) and what's in it. */
 @Composable
-private fun FormRow(name: String, color: Color, content: @Composable RowScope.() -> Unit) {
+internal fun FormRow(name: String, color: Color, nameWidth: androidx.compose.ui.unit.Dp = NAME_WIDTH, content: @Composable RowScope.() -> Unit) {
     Row(verticalAlignment = Alignment.Top) {
-        Text(name, Modifier.width(NAME_WIDTH).padding(top = 5.dp), color = color)
+        Text(name, Modifier.width(nameWidth).padding(top = 5.dp), color = color)
         content()
     }
 }
 
 /** A hint under a row, in line with the fields. */
 @Composable
-private fun Hint(text: String?, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+internal fun Hint(text: String?, color: Color = MaterialTheme.colorScheme.onSurfaceVariant, nameWidth: androidx.compose.ui.unit.Dp = NAME_WIDTH) {
     if (text.isNullOrEmpty()) return
     Row {
-        Spacer(Modifier.width(NAME_WIDTH))
+        Spacer(Modifier.width(nameWidth))
         Text(text, color = color, style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -342,7 +342,7 @@ private fun Closed(text: String, button: String, open: () -> Unit) {
 private fun SecretRow(name: String, open: Boolean, saved: Boolean, hint: String?, onOpen: () -> Unit, field: @Composable RowScope.() -> Unit) {
     val color = palette().secret
     if (open) {
-        FormRow(name, color, field)
+        FormRow(name, color, content = field)
         Hint(hint)
     } else {
         FormRow(name, color) { if (saved) Closed("saved", "Change", onOpen) else Closed("none", "Add", onOpen) }
@@ -362,7 +362,7 @@ private fun rememberField(value: String, onChange: (String) -> Unit): TextFieldS
 }
 
 @Composable
-private fun FormField(
+internal fun FormField(
     value: String,
     onChange: (String) -> Unit,
     modifier: Modifier = Modifier,

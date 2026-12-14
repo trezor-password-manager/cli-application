@@ -150,7 +150,11 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   a file decrypts a copy to a place chosen; an attached file's button (in the password's form and
   reveal window) opens its window, which tells that window what changed. Editing a card or seed:
   its public fields without revealing (a core change, on `main`).
-  Next: importing, the settings windows, Get from sync, New vault.
+- **GUI, step 5** (done): the settings windows Vault settings (`VaultSettingsModel`; F6 Change
+  vault), This computer (`ComputerSettingsModel`, applied once saved) and Password generator
+  (`GeneratorSettingsModel`); Cancel asks if something changed.
+  Next: Sync places (its Google sign-in is the CLI's yet: to the core first), Get from sync,
+  New vault, importing.
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
   their own).

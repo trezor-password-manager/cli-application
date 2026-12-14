@@ -339,6 +339,52 @@ class GuiTest {
     }
 
     @Test
+    fun theSettingsWindowsSaveAndApply() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        // Vault › Vault settings: the name, saved in the vault (the title follows).
+        gui.command(tpm2.app.CommandId.VAULT_SETTINGS)
+        waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value is tpm2.app.VaultSettingsModel }
+        waitForIdle()
+        onNodeWithText("Protect new entries").assertExists()
+        onNodeWithText("armed").assertExists() // the Trezor, connected and unlocked
+        val vault = gui.settingsWindow.value as tpm2.app.VaultSettingsModel
+        vault.setLabel("Home")
+        onNodeWithText("Save").performClick()
+        waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value == null }
+        assertEquals("Home", gui.session.opened.value.label)
+
+        // Tools › This computer (F9): privacy mode off, applied at once.
+        assertTrue(gui.settings.value.privacyMode)
+        gui.command(tpm2.app.CommandId.SETTINGS)
+        waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value is tpm2.app.ComputerSettingsModel }
+        val computer = gui.settingsWindow.value as tpm2.app.ComputerSettingsModel
+        computer.set(tpm2.app.ComputerSettingsModel.Switch.PRIVACY, false)
+        computer.setClipboardSeconds("2")
+        gui.computerSettingsAction(tpm2.app.ComputerSettingsModel.Action.SAVE)
+        waitUntil(timeoutMillis = 5_000) { computer.state.value.error != null }
+        assertEquals(computer, gui.settingsWindow.value, "a wrong value: it stays, saying why")
+        computer.setClipboardSeconds("30")
+        gui.computerSettingsAction(tpm2.app.ComputerSettingsModel.Action.SAVE)
+        waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value == null }
+        assertEquals(false, gui.settings.value.privacyMode)
+
+        // Tools › Password generator: changed, then Cancel asks first.
+        gui.command(tpm2.app.CommandId.GENERATOR_SETTINGS)
+        waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value is tpm2.app.GeneratorSettingsModel }
+        val generator = gui.settingsWindow.value as tpm2.app.GeneratorSettingsModel
+        generator.setLength("32")
+        gui.generatorAction(tpm2.app.GeneratorSettingsModel.Action.CANCEL)
+        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.Confirm }
+        (gui.ask.value as Ask.Confirm).answer.complete(false)
+        waitForIdle()
+        gui.generatorAction(tpm2.app.GeneratorSettingsModel.Action.SAVE)
+        waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value == null }
+        assertEquals(32, gui.settings.value.generator.length)
+        gui.close()
+    }
+
+    @Test
     fun aNewCardAndSeedInTheirForms() = runComposeUiTest {
         val gui = started()
         setContent { MainContent(gui) }
@@ -474,6 +520,11 @@ class GuiTest {
         gui.command(tpm2.app.CommandId.EDIT)
         waitFor("the file window") { gui.file.value != null }
         picture("file")
+        gui.fileAction(tpm2.app.FileFormModel.Action.CANCEL)
+        waitFor("it closed") { gui.file.value == null }
+        gui.command(tpm2.app.CommandId.SETTINGS)
+        waitFor("the settings") { gui.settingsWindow.value != null }
+        picture("settings")
         gui.close()
 
         // The passphrase, as the Trezor asks for it on opening the vault.

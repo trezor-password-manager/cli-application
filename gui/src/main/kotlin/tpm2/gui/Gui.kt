@@ -24,6 +24,11 @@ import tpm2.app.PinKind
 import tpm2.app.Progress
 import tpm2.app.Questions
 import tpm2.app.RevealModel
+import tpm2.app.SettingsPage
+import tpm2.app.VaultSettingsModel
+import tpm2.app.ComputerSettingsModel
+import tpm2.app.GeneratorSettingsModel
+import tpm2.app.asComputerConfig
 import tpm2.app.FileFormModel
 import tpm2.vault.FileEntry
 import tpm2.app.EntryFormModel
@@ -152,7 +157,18 @@ class Gui(
 
     /** Something is shown over the window (a prompt, the busy window, an error, a text, a window): it takes the keys. */
     fun dialogShown() = askFlow.value != null || busyFlow.value != null || problemFlow.value != null || textFlow.value != null ||
-        revealFlow.value != null || chooseFlow.value != null || formFlow.value != null || fileFlow.value != null
+        revealFlow.value != null || chooseFlow.value != null || formFlow.value != null || fileFlow.value != null ||
+        settingsWindowFlow.value != null
+
+    /** A settings window shown (a VaultSettingsModel, ComputerSettingsModel or GeneratorSettingsModel); `null`: none. */
+    private val settingsWindowFlow = MutableStateFlow<Any?>(null)
+    val settingsWindow: StateFlow<Any?> = settingsWindowFlow.asStateFlow()
+
+    /** The settings window's state when shown: Cancel asks if it changed since. */
+    @Volatile private var settingsBase: Any? = null
+
+    /** This computer's settings and places, as the core's settings windows reach them. */
+    private val config = workspace.asComputerConfig { vaultFolder }
 
     /** An encrypted file's window; `null`: none. */
     private val fileFlow = MutableStateFlow<FileFormModel?>(null)
@@ -414,9 +430,11 @@ class Gui(
             CommandId.EDIT -> run { list.value.selected?.let { edit(it, null) } }
             CommandId.DELETE -> run { list.value.selected?.let { deleteAsked(it) } }
             CommandId.NEW_FILE -> add(ItemKind.FILE)
+            CommandId.VAULT_SETTINGS -> showSettings(SettingsPage.VAULT)
+            CommandId.SETTINGS -> showSettings(SettingsPage.COMPUTER)
+            CommandId.GENERATOR_SETTINGS -> showSettings(SettingsPage.GENERATOR)
             // Not in the GUI yet: the TUI does them.
-            CommandId.IMPORT, CommandId.VAULT_SETTINGS,
-            CommandId.SETTINGS, CommandId.GENERATOR_SETTINGS, CommandId.SYNC_PLACES,
+            CommandId.IMPORT, CommandId.SYNC_PLACES,
             -> say("${Commands.get(id).label(commandState()).removeSuffix("…")}: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
         }
     }
@@ -744,6 +762,81 @@ class Gui(
         return chooseSaveFile("Export “${file.name}”", name)
     }
 
+    /** A settings window: the vault's (Vault › Vault settings) or this computer's (Tools; F9 is This computer). */
+    private fun showSettings(page: SettingsPage) = run {
+        val model: Any = when (page) {
+            SettingsPage.VAULT -> {
+                val connected = if (vault != null) runCatching { device.connectedTrezors() }.getOrDefault(emptyList()) else emptyList()
+                VaultSettingsModel(this, config, connected, canChangeVault = true)
+            }
+            SettingsPage.COMPUTER -> ComputerSettingsModel(config)
+            SettingsPage.GENERATOR -> GeneratorSettingsModel(config)
+            SettingsPage.SYNC -> return@run
+        }
+        settingsBase = settingsState(model)
+        settingsWindowFlow.value = model
+    }
+
+    /** A settings window's state, what was set only (to tell a change). */
+    private fun settingsState(model: Any): Any? = when (model) {
+        is VaultSettingsModel -> model.state.value.copy(error = null, done = false, next = null)
+        is ComputerSettingsModel -> model.state.value.copy(error = null, done = false)
+        is GeneratorSettingsModel -> model.state.value.copy(error = null, done = false)
+        else -> null
+    }
+
+    fun vaultSettingsAction(action: VaultSettingsModel.Action) {
+        val model = settingsWindowFlow.value as? VaultSettingsModel ?: return
+        when (action) {
+            VaultSettingsModel.Action.HELP -> textFlow.value = "Help: Vault settings" to VAULT_SETTINGS_HELP
+            VaultSettingsModel.Action.SAVE -> run { if (model.save()) settingsSaved(model) }
+            VaultSettingsModel.Action.IMPORT -> run { if (model.save(VaultSettingsModel.Next.IMPORT)) settingsSaved(model) }
+            VaultSettingsModel.Action.CHANGE_VAULT -> run { if (model.save(VaultSettingsModel.Next.CHANGE_VAULT)) settingsSaved(model) }
+            VaultSettingsModel.Action.CANCEL -> run { cancelSettings(model) }
+        }
+    }
+
+    fun computerSettingsAction(action: ComputerSettingsModel.Action) {
+        val model = settingsWindowFlow.value as? ComputerSettingsModel ?: return
+        when (action) {
+            ComputerSettingsModel.Action.HELP -> textFlow.value = "Help: This computer" to COMPUTER_HELP
+            ComputerSettingsModel.Action.SAVE -> run { if (model.save()) settingsSaved(model) }
+            ComputerSettingsModel.Action.CANCEL -> run { cancelSettings(model) }
+        }
+    }
+
+    fun generatorAction(action: GeneratorSettingsModel.Action) {
+        val model = settingsWindowFlow.value as? GeneratorSettingsModel ?: return
+        when (action) {
+            GeneratorSettingsModel.Action.HELP -> textFlow.value = "Help: Password generator" to GENERATOR_HELP
+            GeneratorSettingsModel.Action.SAVE -> run { if (model.save()) settingsSaved(model) }
+            GeneratorSettingsModel.Action.CANCEL -> run { cancelSettings(model) }
+        }
+    }
+
+    private fun cancelSettings(model: Any) {
+        if (settingsWindowFlow.value !== model) return
+        if (settingsState(model) != settingsBase && !questions.confirm("Discard changes?", "Close without saving what you changed?")) return
+        settingsWindowFlow.value = null
+    }
+
+    /** Saved: the window closes; this computer's settings apply; the vault's next step (Change vault). */
+    private fun AppSession.settingsSaved(model: Any) {
+        if (settingsWindowFlow.value !== model) return
+        settingsWindowFlow.value = null
+        if (model !is VaultSettingsModel) {
+            settingsFlow.value = workspace.settings
+            applySettings()
+        }
+        say("Settings saved", error = false)
+        if (model is VaultSettingsModel && model.state.value.next == VaultSettingsModel.Next.CHANGE_VAULT) chooseVault()
+    }
+
+    /** Where things are kept, shown in the settings: this computer's settings file, the log, the vaults' folder. */
+    val configPath: Path get() = workspace.configPath
+    val logPath: Path get() = AppLog.file
+    val vaultsPath: Path get() = folder.path.toAbsolutePath().normalize()
+
     /** Set when the window should close (Quit). */
     private val quitFlow = MutableStateFlow(false)
     val quitting: StateFlow<Boolean> = quitFlow.asStateFlow()
@@ -784,6 +877,7 @@ class Gui(
             val form = formFlow.value
             formFlow.value = null
             fileFlow.value = null
+            settingsWindowFlow.value = null
             runCatching {
                 executor.submit {
                     runCatching { revealed?.close() }
@@ -824,8 +918,8 @@ class Gui(
             Files: New › File encrypts one; Enter decrypts a copy to a place chosen; F4 opens its
             window (title, note, export, import again, restore, delete).
 
-            The GUI is new: importing and the settings come next. Until then, tpm2 (the full-screen
-            interface) does them.
+            The GUI is new: importing and the sync places come next. Until then, tpm2 (the
+            full-screen interface) does them.
         """.trimIndent()
 
         val VAULT_HELP = """
@@ -857,6 +951,40 @@ class Gui(
             F6  update: import the changed file there again
             F8  delete it from the vault (asks first)
             F10, Esc  close
+        """.trimIndent()
+
+        val VAULT_SETTINGS_HELP = """
+            Kept in the vault, the same on every computer (Sync: this computer only).
+
+            Name: shown in the vault list and the title; not secret.
+            Protect new entries: on, new entries' secrets are sealed to their own key and revealing
+            one asks the Trezor; off, for passwords that matter less: shown without asking. Each
+            entry can be changed in its form (Protect).
+            Sync: this computer syncs it to every place in Tools › Sync places; off, it stays here.
+            Folder: where the vault is on this computer.
+            Trezors: the ones that opened it (any with the same seed and passphrase does). Armed:
+            connected and unlocked; locked: connected, PIN not entered; missing: not connected.
+
+            F6 Change vault: another vault, folder or Trezor; saves the settings first.
+        """.trimIndent()
+
+        val COMPUTER_HELP = """
+            These settings stay on this computer.
+
+            Privacy mode: on, passwords are masked, typed twice and shown on request; off, typed
+            once and shown when revealed.
+            Show the time: the list's Modified column to the minute.
+            Show details: the selected item under the list; off, the list takes the room.
+            Clear copied passwords: seconds a copied password stays in the clipboard (${Settings.MIN_CLIPBOARD_SECONDS}–${Settings.MAX_CLIPBOARD_SECONDS}).
+            Debug detail: more in the log, to find a problem; never secrets.
+        """.trimIndent()
+
+        val GENERATOR_HELP = """
+            Password generator: F3 in a password's form. Kept on this computer.
+
+            Length: ${tpm2.vault.GeneratorSettings.MIN_LENGTH}–${tpm2.vault.GeneratorSettings.MAX_LENGTH} characters.
+            Kinds: at least one of each kind chosen is used.
+            Avoid look-alikes: leaves out ${tpm2.vault.GeneratorSettings.AMBIGUOUS.toList().joinToString(" ")}.
         """.trimIndent()
 
         val ABOUT = """
