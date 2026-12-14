@@ -120,9 +120,10 @@ object Commands {
             listOf(Shortcut(Key.F(10)), Shortcut(Key.Ctrl('q'))), keyBar = { "Quit" },
         ),
 
+        // Not on the key bar: it isn't about the selected item (the bar's keys are); the New menu has it.
         Command(
             CommandId.NEW, null, 0, { "New…" }, listOf(Shortcut(Key.F(7)), Shortcut(Key.Insert, listOnly = true)),
-            keyBar = { "New" }, enabled = { it.vaultOpen },
+            enabled = { it.vaultOpen },
         ),
         Command(CommandId.NEW_PASSWORD, MenuId.NEW, 0, { "Password…" }, enabled = { it.vaultOpen }),
         Command(CommandId.NEW_CARD, MenuId.NEW, 0, { "Card…" }, enabled = { it.vaultOpen }),
