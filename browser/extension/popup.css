@@ -2,7 +2,6 @@
 body { font: 13px system-ui, sans-serif; margin: 0; width: 320px; }
 header { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid #8884; }
 #where { flex: 1; }
-#close { padding: 1px 7px; }
 #where { color: var(--hint); }
 main { padding: 8px 12px 12px; }
 p { margin: 6px 0; }
