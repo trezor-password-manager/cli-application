@@ -107,9 +107,10 @@ fun EntryWindow(gui: Gui, model: EntryFormModel) {
         FormRow("Username", p.username) {
             FormField(s.value(EntryFormModel.Field.USERNAME), { model.set(EntryFormModel.Field.USERNAME, it) }, Modifier.weight(1f), onEnter = save)
         }
-        FormRow("URL", p.url) {
-            FormField(s.value(EntryFormModel.Field.URL), { model.set(EntryFormModel.Field.URL, it) }, Modifier.weight(1f), onEnter = save)
+        FormRow("URLs", p.url) {
+            FormField(s.value(EntryFormModel.Field.URL), { model.set(EntryFormModel.Field.URL, it) }, Modifier.weight(1f), lines = 2)
         }
+        Hint("One per line: the same login on several sites.")
         FormRow("Public note", p.note) {
             FormField(s.value(EntryFormModel.Field.PUBLIC_NOTE), { model.set(EntryFormModel.Field.PUBLIC_NOTE, it) }, Modifier.weight(1f), lines = 2)
         }
