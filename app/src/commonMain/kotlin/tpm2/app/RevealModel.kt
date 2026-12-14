@@ -158,7 +158,13 @@ class RevealModel(
         }
         if (versions.any { it.secret.note.isNotEmpty() }) {
             val lines = versions.maxOf { it.secret.note.lines().size }.coerceIn(2, 8)
-            rows += Row(if (v.protected) "Secret note" else "Second note", v.secret.note, Look.SECRET_NOTE, lines)
+            // A secret note hidden as the password is (F2 shows it); a second note isn't secret.
+            val note = when {
+                v.secret.note.isEmpty() -> v.secret.note
+                hidden && v.protected -> "Hidden: F2 shows the note."
+                else -> v.secret.note
+            }
+            rows += Row(if (v.protected) "Secret note" else "Second note", note, Look.SECRET_NOTE, lines)
         }
         return rows
     }

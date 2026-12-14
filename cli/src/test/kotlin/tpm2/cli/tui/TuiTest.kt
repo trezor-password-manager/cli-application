@@ -900,7 +900,7 @@ class TuiTest {
         waitFor(terminal) { "Prod API" in it && "Black belt" in it }
         terminal.addInput(KeyStroke(KeyType.Enter))
         waitFor(terminal) { revealed(it) && it.lines().any { l -> "Attached files" in l && "server.key" in l } }
-        // Down (past the secret note) to the first file, right to the second.
+        // Down (past the secret note, hidden: one line in its rows) to the first file, right to the second.
         val focused = { s: String, name: String -> cellAt(terminal, s, " $name ", last = true, offset = 1).backgroundColor == Colors.focusedBackground }
         repeat(5) {
             if (!focused(screenText(terminal), "cert.pem")) terminal.addInput(KeyStroke(KeyType.ArrowDown))

@@ -104,6 +104,9 @@ internal abstract class ItemDialog(
     /** The secrets masked in privacy mode (until F4 shows them). */
     protected abstract val maskable: List<EditField>
 
+    /** The secret note: masked with them while it's secret (protected); a second note isn't. */
+    protected open val note: EditField? get() = null
+
     /**
      * Binds [box] to the model's [field]: it starts with its value, and what's typed goes to the model.
      * [formatted]: the box formats itself as it's typed (see [formatDigits]); [listen] gets the change then.
@@ -127,6 +130,7 @@ internal abstract class ItemDialog(
         for ((field, box) in boxes) if (box.text != s.value(field)) box.text = s.value(field)
         val mask = if (s.masked) '*' else null
         maskable.forEach { it.setMask(mask) }
+        note?.setMask(if (s.protect) mask else null)
         if (protect.isChecked != s.protect) protect.setChecked(s.protect)
         noteName.text = s.noteLabel
         if (model.entry != null) showsSecrets = s.revealed
@@ -204,6 +208,7 @@ internal class CardDialog(private val card: CardFormModel, act: (suspend () -> U
     private val holder = bind(ItemFields.HOLDER, field())
     private val publicNote = bind(ItemFormModel.PUBLIC_NOTE, field(rows = 2))
     private val secretNote = bind(ItemFormModel.NOTE, field(rows = 3).apply { secret = true })
+    override val note get() = secretNote
 
     private fun short(vararg parts: Component) = Panel(LinearLayout(Direction.HORIZONTAL)).apply { parts.forEach(::addComponent) }
     private val numberRow = short(number, check)
@@ -307,6 +312,7 @@ internal class SeedDialog(private val seed: SeedFormModel, act: (suspend () -> U
     private val wallet = bind(ItemFields.WALLET, field())
     private val publicNote = bind(ItemFormModel.PUBLIC_NOTE, field())
     private val secretNote = bind(ItemFormModel.NOTE, field(rows = 2).apply { secret = true })
+    override val note get() = secretNote
 
     override fun Form.rows(revealed: Boolean) {
         row("Title", Colors.title, title)
