@@ -357,22 +357,19 @@ private class TuiApp(
         return false
     }
 
+    /** Getting vaults from sync places: listing one, checking out, removing. */
+    private val placeVaults by lazy { tpm2.app.PlaceVaults(workspace, TuiTasks(worker), TuiPrompts(worker), notices) }
+
     /** Offers the vaults in newly added places that this computer doesn't have yet. */
     private fun fetchVaults(places: List<SyncTarget>) {
         for (place in places) {
-            val remote = attempt { worker.run("Looking for vaults in ${place.title}…") { remoteVaults(SyncTargets.provider(place), place.id) } } ?: continue
-            val missing = remote.filter { localCopy(it.id) == null }
+            val listing = act { placeVaults.list(place) } ?: continue
+            val missing = placeVaults.notHere(listing, folder.path)
             if (missing.isEmpty()) continue
             val text = "${place.title} has ${missing.size} vault${if (missing.size == 1) "" else "s"} this computer doesn't have.\n\nSee them, to check one out?"
-            if (confirm(gui, "Vaults found", text)) browse(gui, place, remote)?.let { openChosen(it) }
+            if (confirm(gui, "Vaults found", text)) browse(gui, place, listing)?.let { openChosen(it) }
         }
     }
-
-    /** Where vault [id] is on this computer: in the current folder or a recent one; `null` if nowhere. */
-    private fun localCopy(id: String): java.nio.file.Path? =
-        (listOf(folder.path) + workspace.recentFolders).distinct().firstOrNull { dir ->
-            runCatching { AppFolder(dir).vaults().any { it.id == id } }.getOrDefault(false)
-        }
 
     /**
      * Gets a vault from a sync place: chooses the place (if there are several), then lists its
@@ -398,64 +395,21 @@ private class TuiApp(
      * The vaults in [place] ([known] if already listed), to check out: F2 asks where to keep one on
      * this computer and copies it there. Returns the vault chosen to open.
      */
-    private fun browse(gui: WindowBasedTextGUI, place: SyncTarget, known: List<RemoteVault>? = null): VaultChoice.Open? {
-        val provider = attempt { SyncTargets.provider(place) } ?: return null
-        val remote = known ?: attempt { worker.run("Looking for vaults in ${place.title}…") { remoteVaults(provider, place.id) } } ?: return null
-        appLog.info { "browsing ${place.id}: ${remote.size} vaults" }
-        val byId = remote.associateBy { it.id }
+    private fun browse(gui: WindowBasedTextGUI, place: SyncTarget, known: tpm2.app.PlaceVaults.Listing? = null): VaultChoice.Open? {
+        val listing = known ?: act { placeVaults.list(place) } ?: return null
         val model = BrowseModel(
-            place.title, remote.map { VaultEntry(it.id, it.label, it.info?.devices.orEmpty(), it.size) },
-            localCopy = { id -> localCopy(id)?.toString() }, openVault = vault?.id,
+            place.title, listing.entries,
+            localCopy = { id -> placeVaults.localCopy(id, folder.path)?.toString() }, openVault = vault?.id,
         )
         return BrowseDialog(
             model,
-            checkout = { v -> checkout(gui, place, provider, byId.getValue(v.id)) },
-            remove = { v ->
-                val removed = attempt { worker.run("Removing “${v.label.ifEmpty { v.id.take(8) }}” from ${place.title}…") { provider.remove(v.id) } } != null
-                if (removed) appLog.info { "vault ${v.id.take(8)} removed from ${place.id}" }
-                removed
+            checkout = { v ->
+                val name = v.label.ifEmpty { v.id.take(8) }
+                files.folder("Where to keep “$name” on this computer", folder.path.toString())?.let(::Path)
+                    ?.takeIf { dir -> act { placeVaults.checkOut(listing, v.id, dir) } }
             },
+            remove = { v -> act { placeVaults.remove(listing, v.id) } },
         ).showDialog(gui)
-    }
-
-    /**
-     * Copies vault [v] from [place] into a folder the user chooses, showing how far it is; F10
-     * stops it (what was copied so far is removed again). The folder, or `null` if not copied.
-     */
-    private fun checkout(gui: WindowBasedTextGUI, place: SyncTarget, provider: tpm2.sync.SyncProvider, v: RemoteVault): java.nio.file.Path? {
-        val name = v.label.ifEmpty { v.id.take(8) }
-        val destination = files.folder("Where to keep “$name” on this computer", folder.path.toString())?.let(::Path) ?: return null
-        val target = AppFolder(destination)
-        val vaultDir = target.vault(v.id).path
-        val existed = java.nio.file.Files.exists(vaultDir)
-        return try {
-            worker.run("Checking out “$name” from ${place.title}…") {
-                worker.status("Starting…", cancellable = true)
-                cloneVault(
-                    target, place.id, provider, v.id,
-                    progress = { p ->
-                        worker.status(
-                            "${p.files} of ${p.totalFiles} files, ${formatSize(p.bytes)} of ${formatSize(p.totalBytes)}",
-                            cancellable = true,
-                        )
-                    },
-                    cancelled = { worker.isCancelled },
-                )
-            }
-            appLog.info { "vault ${v.id.take(8)} checked out from ${place.id} into $destination" }
-            workspace.setSync(v.id, true) // got from a place: kept in sync with it
-            destination
-        } catch (e: tpm2.sync.SyncCancelledException) {
-            // Half a vault would look like one: away with it (unless it was there before).
-            if (!existed) runCatching { vaultDir.toFile().deleteRecursively() }
-            appLog.info { "checking out vault ${v.id.take(8)} from ${place.id} cancelled" }
-            message("Check-out cancelled")
-            null
-        } catch (e: Exception) {
-            if (!existed) runCatching { vaultDir.toFile().deleteRecursively() }
-            showError(gui, e)
-            null
-        }
     }
 
     /**
