@@ -11,6 +11,7 @@ import tpm2.vault.PaymentCard
 import tpm2.vault.Revealed
 import tpm2.vault.Totp
 import tpm2.vault.Version
+import tpm2.vault.Urls
 
 /**
  * A revealed item's window (a password, card or seed), the core's model of it: the latest version
@@ -127,7 +128,9 @@ class RevealModel(
             }
             else -> {
                 rows += Row("Username", v.username, Look.USERNAME)
-                rows += Row("URL", v.url, Look.URL)
+                // Every URL, one per line (as many lines as the version with the most has).
+                val lines = versions.maxOf { Urls.of(it.url).size }.coerceIn(1, 6)
+                rows += Row(if (lines > 1) "URLs" else "URL", Urls.of(v.url).joinToString("\n"), Look.URL, lines)
             }
         }
         if (versions.any { it.publicNote.isNotEmpty() }) rows += Row("Public note", v.publicNote.lines().joinToString(" "), Look.NOTE)

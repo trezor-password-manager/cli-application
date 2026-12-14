@@ -13,6 +13,7 @@ import tpm2.vault.BrowserLink
 import tpm2.vault.ItemKind
 import tpm2.vault.SecureChannel
 import tpm2.vault.Totp
+import tpm2.vault.Urls
 import kotlin.io.encoding.Base64
 
 /**
@@ -260,11 +261,16 @@ object BrowserMatch {
         return hostOf(text.substringAfter("://"))
     }
 
-    /** Whether a login whose URL is [entryUrl] (with or without the scheme) is for the page at [pageUrl]. */
+    /**
+     * Whether a login whose URLs are [entryUrl] (one per line, each with or without the scheme) is
+     * for the page at [pageUrl]: one of them is.
+     */
     fun matches(entryUrl: String, pageUrl: String): Boolean {
         val page = host(pageUrl) ?: return false
-        val entry = entryUrl.trim().let { if ("://" in it) host(it) else hostOf(it) } ?: return false
-        return page == entry || page.endsWith(".$entry")
+        return Urls.of(entryUrl).any { url ->
+            val entry = (if ("://" in url) host(url) else hostOf(url)) ?: return@any false
+            page == entry || page.endsWith(".$entry")
+        }
     }
 
     private fun hostOf(rest: String): String? {

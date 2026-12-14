@@ -268,7 +268,7 @@ private class ShowCommand : VaultCommand("show") {
                         ItemKind.SEED -> v.fields[ItemFields.WALLET]?.let { echo("Wallet:    $it") }
                         else -> {
                             echo("Username:  ${v.username}")
-                            echo("URL:       ${v.url}")
+                            tpm2.vault.Urls.of(v.url).forEach { echo("URL:       $it") }
                         }
                     }
                     if (v.publicNote.isNotEmpty()) echo("Info:      ${v.publicNote}")
@@ -307,7 +307,7 @@ private class ShowCommand : VaultCommand("show") {
 private class AddCommand : VaultCommand("add") {
     private val title by option("--title", "-t", help = "Title, e.g. the site name").required()
     private val username by option("--username", "-u").default("")
-    private val url by option("--url").default("")
+    private val urls by option("--url", help = "Its site's address; again for more sites").multiple()
     private val publicNote by option("--public-note", "-N", help = "Note that isn't secret; searchable").default("")
     private val generate by option("--generate", "-g", help = "Generate the password instead of asking for it").flag()
     private val totp by option("--totp", help = "Ask for a 2FA key (TOTP: the otpauth:// address or the secret a site shows)").flag()
@@ -322,7 +322,7 @@ private class AddCommand : VaultCommand("add") {
         val note = Console.readLine("Secret note (optional): ")
         val key = if (totp) readTotp("2FA key: ") else ""
         target.withVault { vault ->
-            val entry = vault.add(title, username, url, tpm2.vault.Secret(password, note, key), publicNote, protect ?: vault.protectNew)
+            val entry = vault.add(title, username, urls.joinToString("\n"), tpm2.vault.Secret(password, note, key), publicNote, protect ?: vault.protectNew)
             echo("Added ${entry.title} (${entry.id.take(ID_LENGTH)})")
         }
     }
@@ -332,7 +332,8 @@ private class EditCommand : VaultCommand("edit") {
     private val query by argument("entry", help = "ID prefix or title")
     private val title by option("--title", "-t")
     private val username by option("--username", "-u")
-    private val url by option("--url")
+    private val urlList by option("--url", help = "Its site's address; again for more sites (replaces them all)").multiple()
+    private val url get() = urlList.takeIf { it.isNotEmpty() }?.joinToString("\n")
     private val password by option("--password", "-p", help = "Ask for a new password").flag()
     private val generate by option("--generate", "-g", help = "Generate a new password").flag()
     private val note by option("--note", "-n", help = "Ask for a new secret note").flag()
@@ -413,7 +414,7 @@ private class ImportCommand : VaultCommand("import") {
         }
         if (dryRun) {
             for (e in result.entries) {
-                echo(listOf(e.title, e.username, e.url, e.publicNote).filter { it.isNotEmpty() }.joinToString("  "))
+                echo(listOf(e.title, e.username, tpm2.vault.Urls.of(e.url).joinToString(" "), e.publicNote).filter { it.isNotEmpty() }.joinToString("  "))
             }
             echo("Would import ${result.entries.size} entries.")
             return
@@ -481,7 +482,7 @@ private fun CliktCommand.printEntry(entry: Entry) {
         }
         else -> {
             echo("Username:  ${entry.username}")
-            echo("URL:       ${entry.url}")
+            entry.urls.forEach { echo("URL:       $it") }
         }
     }
     if (entry.publicNote.isNotEmpty()) echo("Info:      ${entry.publicNote}")

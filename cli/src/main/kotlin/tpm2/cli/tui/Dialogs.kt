@@ -274,6 +274,7 @@ internal class EntryDialog(
     private val fields = EntryFormModel.Field.entries.associateWith { field ->
         when (field) {
             EntryFormModel.Field.PUBLIC_NOTE -> field(rows = 3)
+            EntryFormModel.Field.URL -> field(rows = 2)
             EntryFormModel.Field.NOTE -> field(rows = 4).apply { secret = true }
             EntryFormModel.Field.PASSWORD, EntryFormModel.Field.REPEAT, EntryFormModel.Field.TOTP -> field().apply { secret = true }
             else -> field()
@@ -356,8 +357,8 @@ internal class EntryDialog(
         row("Title", Colors.title, fields.getValue(EntryFormModel.Field.TITLE))
         row("Protect", null, protect)
         row("Username", Colors.username, fields.getValue(EntryFormModel.Field.USERNAME))
-        row("URL", Colors.url, fields.getValue(EntryFormModel.Field.URL))
-        note(EmptySpace())
+        row("URLs", Colors.url, fields.getValue(EntryFormModel.Field.URL))
+        note(hint("One per line: the same login on several sites."))
         row("Public note", Colors.note, fields.getValue(EntryFormModel.Field.PUBLIC_NOTE))
         note(EmptySpace())
         if (EntryFormModel.Row.PASSWORD in s.open) {
@@ -524,6 +525,7 @@ internal class RevealDialog(
                 val value: Component = when (r.look) {
                     RevealModel.Look.CODE -> totpCode
                     RevealModel.Look.WORDS, RevealModel.Look.SECRET_NOTE -> field(rows = r.lines).apply { secret = true }.setReadOnly(true)
+                    RevealModel.Look.URL if r.lines > 1 -> field(rows = r.lines).setReadOnly(true)
                     else -> Label("").setForegroundColor(color(r.look)).also { if (r.look == RevealModel.Look.SECRET_MAIN) it.addStyle(SGR.BOLD) }
                 }
                 names += name

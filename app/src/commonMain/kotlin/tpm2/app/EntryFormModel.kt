@@ -11,6 +11,7 @@ import tpm2.vault.PasswordGenerator
 import tpm2.vault.Revealed
 import tpm2.vault.Secret
 import tpm2.vault.Totp
+import tpm2.vault.Urls
 
 /** A key of a dialog: its F-key, what it says, whether it deletes (drawn in red). */
 data class FormKey<A>(val action: A, val fKey: Int, val label: String, val danger: Boolean = false)
@@ -246,7 +247,7 @@ class EntryFormModel(
         val saved = if (entry == null) {
             val id = session.add(NewItem(
                 ItemKind.LOGIN, title, Secret(password, v.value(Field.NOTE), v.value(Field.TOTP).trim()),
-                v.value(Field.USERNAME).trim(), v.value(Field.URL).trim(), v.value(Field.PUBLIC_NOTE).trim(), v.protect,
+                v.value(Field.USERNAME).trim(), Urls.joined(v.value(Field.URL)), v.value(Field.PUBLIC_NOTE).trim(), v.protect,
             ))
             // Now it's there: its files. One that fails is said (by the session); the entry stays saved.
             if (id != null) for (source in v.pending) session.addFile(source, id)
@@ -262,7 +263,7 @@ class EntryFormModel(
             session.edit(
                 entry.id,
                 ItemChanges(
-                    title, v.value(Field.USERNAME).trim(), v.value(Field.URL).trim(), v.value(Field.PUBLIC_NOTE).trim(),
+                    title, v.value(Field.USERNAME).trim(), Urls.joined(v.value(Field.URL)), v.value(Field.PUBLIC_NOTE).trim(),
                     password.ifEmpty { null }, secret(Row.NOTE, Field.NOTE), secret(Row.TOTP, Field.TOTP), v.protect,
                 ),
                 already ?: revealed,

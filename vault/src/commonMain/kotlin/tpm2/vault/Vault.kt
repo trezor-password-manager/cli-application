@@ -533,7 +533,7 @@ class Vault private constructor(
                 id = newVersionId(),
                 title = new.title,
                 username = new.username,
-                url = new.url,
+                url = Urls.joined(new.url),
                 publicNote = new.publicNote,
                 modified = now,
                 passwordFingerprint = "",
@@ -574,7 +574,7 @@ class Vault private constructor(
         val version = current.copy(
             title = newTitle,
             username = username ?: current.username,
-            url = url ?: current.url,
+            url = url?.let(Urls::joined) ?: current.url,
             publicNote = publicNote ?: current.publicNote,
             fields = fields ?: current.fields,
         )

@@ -5,6 +5,7 @@ import tpm2.vault.Entry
 import tpm2.vault.ItemFields
 import tpm2.vault.ItemKind
 import tpm2.vault.PaymentCard
+import tpm2.vault.Urls
 import tpm2.vault.seed.SeedScheme
 
 /** Today, as (year, month): to tell an expired card. */
@@ -31,12 +32,18 @@ object ItemText {
         ItemKind.FILE -> ""
     }
 
-    /** What: a login's URL, "Visa •••• 4242 · 08/29", "BIP39 · 24 words", a file's size. */
+    /** What: a login's URL ("github.com +2" with more), "Visa •••• 4242 · 08/29", "BIP39 · 24 words", a file's size. */
     fun detail(e: Entry) = when (e.kind) {
-        ItemKind.LOGIN -> e.url
+        ItemKind.LOGIN -> urls(e.url)
         ItemKind.CARD -> card(e.fields)
         ItemKind.SEED -> seed(e.fields)
         ItemKind.FILE -> e.fields[SIZE].orEmpty()
+    }
+
+    /** URLs (one per line) on one line: the first, "+2" for the others. */
+    fun urls(text: String): String {
+        val all = Urls.of(text)
+        return if (all.size <= 1) all.firstOrNull().orEmpty() else "${all.first()} +${all.size - 1}"
     }
 
     fun card(fields: Map<String, String>): String = listOfNotNull(

@@ -37,7 +37,7 @@ class EntryQuery private constructor(private val terms: List<Term>) {
         fun of(entry: Entry): List<String> = when (this) {
             TITLE -> listOf(entry.title)
             USERNAME -> listOf(entry.username)
-            URL -> listOf(entry.url)
+            URL -> entry.urls
             NOTE -> listOf(entry.publicNote, entry.openNote)
         }
     }

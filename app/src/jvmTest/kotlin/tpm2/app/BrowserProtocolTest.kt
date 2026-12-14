@@ -242,6 +242,8 @@ class BrowserProtocolTest {
     @Test
     fun aLoginIsForItsHostAndTheOnesUnderIt() {
         assertTrue(BrowserMatch.matches("https://github.com", "https://github.com/x"))
+        assertTrue(BrowserMatch.matches("https://accounts.google.com\nyoutube.com", "https://www.youtube.com/"), "any of its URLs")
+        assertFalse(BrowserMatch.matches("https://accounts.google.com\nyoutube.com", "https://google.com/"))
         assertTrue(BrowserMatch.matches("github.com", "https://login.github.com/"))
         assertTrue(BrowserMatch.matches("https://www.github.com/login", "https://github.com"))
         assertFalse(BrowserMatch.matches("https://github.com", "https://github.com.evil.net/"))
