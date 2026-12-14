@@ -44,8 +44,9 @@ class BrowserProtocolTest {
         override fun info(text: String) {}
         override fun error(text: String) {}
         override fun problem(error: Throwable) {}
-        override fun copy(text: String) = "Copied."
-        override fun copySecret(text: String, what: String) = "Copied."
+        val copied = mutableListOf<String>()
+        override fun copy(text: String) = "Copied.".also { copied += text }
+        override fun copySecret(text: String, what: String) = "Copied.".also { copied += text }
         override fun paste(): String? = null
         override fun status(text: String, cancellable: Boolean, onCancel: (() -> Unit)?) {}
         override val isCancelled = false
@@ -227,6 +228,13 @@ class BrowserProtocolTest {
         assertTrue("example.org" in ports.asked.last())
         assertEquals(listOf("https://github.com", "https://example.org"), session.vault!!.entry(gh).urls)
         assertEquals("gh-pw", c.ask("secret") { put("id", gh); put("url", "https://example.org/login") }.str("password"))
+        // Copied by tpm2 itself, for any login: nothing comes back.
+        val evil = search("evil").single().str("id")
+        val copied = c.ask("copy") { put("id", evil); put("what", "password") }
+        assertTrue(copied.ok() && "password" !in copied)
+        assertTrue(c.ask("copy") { put("id", evil); put("what", "username") }.ok())
+        assertEquals(listOf("evil-pw", "x"), ports.copied)
+        assertEquals("bad-request", c.ask("copy") { put("id", evil); put("what", "note") }.str("code"))
         val asked = ports.asked.size
         assertTrue(c.ask("link") { put("id", gh); put("url", "https://www.example.org/") }.ok())
         assertEquals(asked, ports.asked.size, "already for it: not asked again")

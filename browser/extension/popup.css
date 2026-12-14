@@ -1,6 +1,8 @@
 :root { color-scheme: light dark; --accent: #7c6cd8; --hint: #8a8a96; --danger: #d04848; --ok: #3e9a52; }
 body { font: 13px system-ui, sans-serif; margin: 0; width: 320px; }
-header { padding: 8px 12px; border-bottom: 1px solid #8884; }
+header { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid #8884; }
+#where { flex: 1; }
+#close { padding: 1px 7px; }
 #where { color: var(--hint); }
 main { padding: 8px 12px 12px; }
 p { margin: 6px 0; }
@@ -21,3 +23,9 @@ code { font-size: 16px; letter-spacing: 2px; }
 #count { color: var(--hint); min-width: 1.5em; text-align: right; }
 main { max-height: 420px; overflow-y: auto; }
 button.login span.site { display: block; font-size: 12px; color: var(--accent); }
+#note { padding: 0 12px; }
+#note:empty { display: none; }
+.row { display: flex; gap: 4px; align-items: stretch; margin: 4px 0; }
+.row button.login { flex: 1; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row button.copy { padding: 4px 6px; font-size: 12px; }
+button:disabled { opacity: .4; cursor: default; }

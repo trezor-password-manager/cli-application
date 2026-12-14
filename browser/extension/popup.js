@@ -8,6 +8,14 @@ const where = document.getElementById("where");
 const searchBox = document.getElementById("searchbox");
 const search = document.getElementById("search");
 const count = document.getElementById("count");
+const note = document.getElementById("note");
+
+document.getElementById("close").addEventListener("click", () => window.close());
+
+/** A line above the list: what the last action did (the list stays). */
+function say(content, cls = "hint", ...more) {
+  note.replaceChildren(...(content ? [text(content, cls)] : []), ...more);
+}
 
 const ask = (message) => api.runtime.sendMessage(message);
 
@@ -85,7 +93,10 @@ async function start() {
     show(
       ...(query ? [] : [text(`Logins for ${host}:`, "hint")]),
       ...shown.map((login) => {
+        const row = document.createElement("div");
+        row.className = "row";
         const b = button("", () => fill(tab.id, login, found.url), "login");
+        b.title = "Fill in";
         const title = document.createElement("b");
         title.textContent = login.title;
         const user = document.createElement("span");
@@ -98,7 +109,13 @@ async function start() {
           site.textContent = login.url || "no URL";
           b.append(site);
         }
-        return b;
+        const user = button("User", () => copy(login, "username"), "copy");
+        user.title = "Copy the username";
+        user.disabled = !login.username;
+        const pass = button("Pass", () => copy(login, "password"), "copy");
+        pass.title = "Copy the password (tpm2 copies it; a protected one asks the Trezor)";
+        row.append(b, user, pass);
+        return row;
       }),
     );
   };
@@ -118,25 +135,31 @@ async function start() {
   await list();
 }
 
+/** tpm2 copies [login]'s username or password itself (the password never comes to the browser). */
+async function copy(login, what) {
+  say(what === "password" ? `Copying the password of “${login.title}”… (a protected one asks the Trezor)` : "");
+  const copied = await ask({ action: "copy", id: login.id, what });
+  if (!copied.ok) return say(explain(copied), "error");
+  say(what === "password" ? `Password of “${login.title}” copied (tpm2 clears it after a while).` : `Username “${login.username}” copied.`, "ok");
+}
+
 async function fill(tabId, login, url) {
-  if (!url) return show(text(explain({ code: "not-a-page" }), "hint"));
-  searchBox.hidden = true;
+  if (!url) return say(explain({ code: "not-a-page" }));
   const host = new URL(url).host;
-  show(text(login.forPage === false
+  say(login.forPage === false
     ? `“${login.title}” is for ${login.url || "another site"}: tpm2 asks to add ${host} to its URLs…`
-    : `Filling in “${login.title}”… (a protected one asks the Trezor)`, "hint"));
+    : `Filling in “${login.title}”… (a protected one asks the Trezor)`);
   const filled = await ask({ action: "fill", tabId, id: login.id, url, username: login.username, forPage: login.forPage !== false });
-  if (!filled.ok) return show(text(explain(filled), "error"));
-  const done = filled.usernameOnly ? "Username filled in. On the password page, click tpm2 again." : "Filled in.";
-  const shown = [text(filled.filled ? done : "No login form found on the page.", filled.filled ? "ok" : "error")];
+  if (!filled.ok) return say(explain(filled), "error");
+  if (!filled.filled) return say("No login form found on the page.", "error");
+  const done = filled.usernameOnly ? "Username filled in. On the password page, fill it again." : `“${login.title}” filled in.`;
   // The 2FA code, to copy for the next step (unless it went into the page already).
   if (filled.code && !filled.codeFilled) {
     const code = document.createElement("code");
     code.textContent = filled.code;
-    shown.push(text("2FA code:", "hint"), code, button("Copy", () => navigator.clipboard.writeText(filled.code)));
+    return say(done, "ok", text("2FA code:", "hint"), code, button("Copy", () => navigator.clipboard.writeText(filled.code)));
   }
-  show(...shown);
-  if (filled.filled && !filled.code) setTimeout(() => window.close(), filled.usernameOnly ? 1500 : 700);
+  say(done, "ok");
 }
 
 start().catch((e) => show(text(e.message, "error")));

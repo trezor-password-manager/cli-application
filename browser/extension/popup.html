@@ -5,12 +5,13 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <header><b>tpm2</b> <span id="where"></span></header>
+  <header><b>tpm2</b> <span id="where"></span><button id="close" title="Close">✕</button></header>
   <div id="searchbox" hidden>
     <label for="search">Search</label>
     <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="title, user:pavel, url:google">
     <span id="count"></span>
   </div>
+  <div id="note"></div>
   <main id="main"><p class="hint">Asking tpm2…</p></main>
   <script type="module" src="popup.js"></script>
 </body>
