@@ -35,6 +35,11 @@ import tpm2.app.AppSession
 import tpm2.app.AppPorts
 import tpm2.app.EntryFormModel
 import tpm2.app.FileFormModel
+import tpm2.app.FolderLocations
+import tpm2.app.VaultChoiceModel
+import tpm2.app.BrowseModel
+import tpm2.app.NewVaultModel
+import tpm2.app.VaultEntry
 import tpm2.app.ComputerConfig
 import tpm2.app.ComputerSettingsModel
 import tpm2.app.GeneratorSettingsModel
@@ -399,15 +404,19 @@ private class TuiApp(
         val provider = attempt { SyncTargets.provider(place) } ?: return null
         val remote = known ?: attempt { worker.run("Looking for vaults in ${place.title}…") { remoteVaults(provider, place.id) } } ?: return null
         appLog.info { "browsing ${place.id}: ${remote.size} vaults" }
+        val byId = remote.associateBy { it.id }
+        val model = BrowseModel(
+            place.title, remote.map { VaultEntry(it.id, it.label, it.info?.devices.orEmpty(), it.size) },
+            localCopy = { id -> localCopy(id)?.toString() }, openVault = vault?.id,
+        )
         return BrowseDialog(
-            place.title, remote, ::localCopy,
-            checkout = { v -> checkout(gui, place, provider, v) },
+            model,
+            checkout = { v -> checkout(gui, place, provider, byId.getValue(v.id)) },
             remove = { v ->
                 val removed = attempt { worker.run("Removing “${v.label.ifEmpty { v.id.take(8) }}” from ${place.title}…") { provider.remove(v.id) } } != null
                 if (removed) appLog.info { "vault ${v.id.take(8)} removed from ${place.id}" }
                 removed
             },
-            openVault = vault?.id,
         ).showDialog(gui)
     }
 
@@ -459,12 +468,12 @@ private class TuiApp(
         while (true) {
             val open = vaultFolder?.id
             val openIn = folder.path.toAbsolutePath().normalize()
-            val choice = VaultDialog(
-                folder, workspace.recentFolders,
-                highlight = { f -> if (f.path.toAbsolutePath().normalize() == openIn && open != null) open else workspace.lastVault(f) },
+            val choice = VaultDialog(VaultChoiceModel(
+                FolderLocations(), openIn.toString(), workspace.recentFolders.map { it.toAbsolutePath().normalize().toString() },
+                highlight = { f -> if (Path(f) == openIn && open != null) open else workspace.lastVault(AppFolder(Path(f))) },
                 trezors = { device.connectedTrezors() },
                 cancelLabel = if (startup && vault == null) "Quit" else "Cancel",
-            ).showDialog(gui)
+            )).showDialog(gui)
             if (choice == null) {
                 if (startup && vault == null) window.close()
                 return
@@ -522,9 +531,11 @@ private class TuiApp(
     /** Asks for a name and the Trezor to use, and creates a vault in the current folder. Returns whether it did. */
     private fun createVault(): Boolean {
         val trezors = attempt { worker.run("Looking for Trezors…") { device.connectedDevices() } } ?: return false
-        val form = NewVaultDialog(folder.path, trezors).showDialog(gui) ?: return false
+        val form = NewVaultModel(trezors)
+        NewVaultDialog(form, folder.path).showDialog(gui)
+        if (!form.state.value.done) return false
         val target = folder
-        if (!act { create(form.label, form.trezor, FolderVault.maker(target) { workspace.syncTargets(it) }) }) return false
+        if (!act { create(form.label, form.trezorId, FolderVault.maker(target) { workspace.syncTargets(it) }) }) return false
         opened(target.vault(vault!!.id))
         return true
     }

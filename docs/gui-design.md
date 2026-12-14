@@ -88,7 +88,7 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   folder, a fake Trezor and fake ports.
   Still in the TUI, to move with their dialogs (step 4): browsing a sync place and checking a vault
   out, saving the settings, and this computer's settings file (`Workspace`).
-- **Step 4, dialogs as models** (in progress). The template, from the first one,
+- **Step 4, dialogs as models** (done). The template, from the first one,
   `EntryFormModel` (a password's form): the model holds the form's whole state as one immutable
   `State` in a `StateFlow` (the values, the rows open, masking, hints, the error, its keys as
   `FormKey`s: F-key, label, danger) and takes what's typed (`set(field, text)`) and pressed
@@ -104,8 +104,13 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   where it came from compares, the keys that follow from it, the item it belongs to). The reveal
   window (`RevealModel`; `ItemText` moved to the core). The settings windows
   (`VaultSettingsModel`, `ComputerSettingsModel`, `GeneratorSettingsModel`, `SyncPlacesModel`;
-  ports `ComputerConfig`, `SyncPlaces`). Next: choosing a vault (`VaultDialog`; a port listing a
-  folder's vaults), browsing a sync place (`BrowseDialog`), the new-vault form.
+  ports `ComputerConfig`, `SyncPlaces`). Choosing a vault (`VaultChoiceModel`, port
+  `VaultLocations`: `FolderLocations` on the desktop), browsing a sync place (`BrowseModel`), the
+  new-vault form (`NewVaultModel`).
+  Left to each front end, by design: the Trezor's PIN and passphrase prompts (the
+  `DevicePrompts` port), yes/no questions (`Questions`), choosing files and folders
+  (`FilePicker`), signing in to Google in the browser, the busy window (`Tasks`, `Progress`), help
+  and About texts, and typing aids (grouping a card number, completing seed words).
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
   their own).

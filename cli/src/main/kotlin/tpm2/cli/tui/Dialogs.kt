@@ -25,6 +25,7 @@ import tpm2.vault.FileEntry
 import tpm2.app.PinKind
 import tpm2.app.EntryFormModel
 import tpm2.app.FileFormModel
+import tpm2.app.NewVaultModel
 import tpm2.app.RevealModel
 import tpm2.app.Clipboard
 import tpm2.app.ConnectedTrezor
@@ -838,23 +839,20 @@ internal class SyncSetup(
     fun signedIn(target: SyncTarget): Boolean = runCatching { auth(target).signedIn }.getOrDefault(false)
 }
 
-/** What [NewVaultDialog] returns: the name and the ID of the Trezor to use (`null`: the only or current one). */
-internal data class NewVaultForm(val label: String, val trezor: String?)
-
-internal class NewVaultDialog(folder: java.nio.file.Path, trezors: List<DeviceHint>) : ResultDialog<NewVaultForm>("New vault") {
+/** A new vault's form (see [NewVaultModel]): its name, and the Trezor to make it with; in [folder]. */
+internal class NewVaultDialog(private val model: NewVaultModel, folder: java.nio.file.Path) : ResultDialog<Unit>("New vault") {
     override val confirmDiscard = true
+    private val error = ErrorLabel()
 
     init {
-        val label = field()
+        val label = field().apply { setTextChangeListener { _, _ -> model.setLabel(text); error.text = "" } }
+        val trezors = model.trezors
         val choice = RadioBoxList<String>().apply {
-            trezors.forEach { addItem(Vault.describe(it) + if (it.label.isNotEmpty()) "  ${it.id}" else "") }
+            model.trezorNames.forEach { addItem(it) }
             if (trezors.isNotEmpty()) setCheckedItemIndex(0)
+            addListener { checked, _ -> model.setTrezor(checked) }
         }
-        val error = ErrorLabel()
-        val create = {
-            if (label.text.isBlank()) error.text = "Give the vault a name." else
-                finish(NewVaultForm(label.text.trim(), trezors.getOrNull(choice.checkedItemIndex)?.id))
-        }
+        val create = { press(NewVaultModel.Action.CREATE) }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 addComponent(Form().apply {
@@ -872,10 +870,16 @@ internal class NewVaultDialog(folder: java.nio.file.Path, trezors: List<DeviceHi
                 }, FILL)
                 addComponent(error)
             },
-            Key(KeyType.F2, "Create", create),
-            cancelKey(),
+            *keysOf(model.keys, ::press),
         )
         defaultAction = create
+    }
+
+    private fun press(action: NewVaultModel.Action) {
+        when (action) {
+            NewVaultModel.Action.CREATE -> if (model.create()) finish(Unit) else error.text = model.state.value.error.orEmpty()
+            NewVaultModel.Action.CANCEL -> cancel()
+        }
     }
 }
 
