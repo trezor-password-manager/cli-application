@@ -60,7 +60,7 @@ fun RevealWindow(gui: Gui, model: RevealModel) {
         Text(model.header(::formatTime), color = MaterialTheme.colorScheme.onSurfaceVariant)
         model.changes.takeIf { it.isNotEmpty() }?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Spacer(Modifier.height(10.dp))
-        Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        ScrollingColumn(460.dp, 4.dp) {
             // [state] is read above, so the rows are drawn again as it changes (paging, Show/Hide).
             for (row in model.rows) RevealRow(row)
             if (state.files.isNotEmpty()) {

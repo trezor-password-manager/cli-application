@@ -301,7 +301,7 @@ fun BrowseWindow(gui: Gui, shown: Browsing) {
                 Text("Here", Modifier.weight(0.4f), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
             }
             androidx.compose.material3.HorizontalDivider()
-            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+            ScrollingColumn(360.dp) {
                 s.rows.forEachIndexed { i, row ->
                     Row(
                         Modifier.fillMaxWidth()

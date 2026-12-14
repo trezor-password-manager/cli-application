@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.ui.input.key.KeyEvent
@@ -219,6 +222,25 @@ fun lookDecorator(label: String? = null, multiLine: Boolean = false): TextFieldD
         ) {
             if (label != null) Text("$label ", color = colors.onSurfaceVariant)
             Box(Modifier.weight(1f)) { inner() }
+        }
+    }
+}
+
+/** A column that scrolls when taller than [maxHeight], with a scroll bar at the right then. */
+@Composable
+fun ScrollingColumn(maxHeight: Dp, spacing: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit) {
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    Box(Modifier.heightIn(max = maxHeight)) {
+        Column(
+            Modifier.heightIn(max = maxHeight).verticalScroll(scroll).padding(end = if (scroll.maxValue > 0) 14.dp else 0.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing),
+            content = content,
+        )
+        if (scroll.maxValue > 0) {
+            androidx.compose.foundation.VerticalScrollbar(
+                androidx.compose.foundation.rememberScrollbarAdapter(scroll),
+                Modifier.align(Alignment.CenterEnd).matchParentSize().wrapContentWidth(Alignment.End).width(8.dp),
+            )
         }
     }
 }

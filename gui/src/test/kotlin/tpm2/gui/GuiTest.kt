@@ -430,6 +430,8 @@ class GuiTest {
         waitForIdle()
         // The Item menu: what acts on the row (not New, Lock, Quit), with the keys.
         onNodeWithText("Edit…").assertExists()
+        onNodeWithText("Copy username").assertExists()
+        onNodeWithText("Ctrl+B").assertExists() // its key
         onNodeWithText("Lock").assertDoesNotExist() // the Vault menu's
         onNodeWithText("Edit…").performClick()
         waitUntil(timeoutMillis = 5_000) { gui.form.value is tpm2.app.EntryFormModel }
@@ -549,6 +551,55 @@ class GuiTest {
         onNodeWithText("✕").performClick()
         waitUntil(timeoutMillis = 5_000) { gui.session.list.value.orSearch == null }
         assertEquals(listOf("GitHub"), gui.session.list.value.items.map { it.title })
+        gui.close()
+    }
+
+    @Test
+    fun aClickOnAHeadingSortsTheList() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        onNodeWithText("Modified ▼").assertExists() // newest first, as at the start
+        // The heading (the details below have a "Title" too, not clickable).
+        onNode(androidx.compose.ui.test.hasText("Title") and androidx.compose.ui.test.hasClickAction()).performClick()
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.sort.column == 2 }
+        assertEquals(listOf("GitHub", "Visa"), gui.session.list.value.items.map { it.title }, "A to Z")
+        waitForIdle()
+        onNodeWithText("Title ▲").performClick()
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.sort.descending }
+        assertEquals(listOf("Visa", "GitHub"), gui.session.list.value.items.map { it.title }, "Z to A")
+        onNodeWithText("Title ▼").assertExists()
+        gui.close()
+    }
+
+    @Test
+    fun aSecretNoteIsHiddenUntilShown() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        val id = runBlocking {
+            var added: String? = null
+            gui.run { added = add(tpm2.app.NewItem(ItemKind.LOGIN, "Bank", Secret("pw", note = "PIN 1234"))) }.join()
+            added!!
+        }
+        runBlocking { gui.run { select(id) }.join() }
+        gui.command(tpm2.app.CommandId.REVEAL)
+        waitUntil(timeoutMillis = 5_000) { gui.reveal.value != null }
+        waitForIdle()
+        onNodeWithText("Hidden: F2 shows the note.").assertExists()
+        onNodeWithText("PIN 1234").assertDoesNotExist()
+        gui.revealAction(tpm2.app.RevealModel.Action.SHOW)
+        waitForIdle()
+        onNodeWithText("PIN 1234").assertExists()
+        gui.close()
+    }
+
+    @Test
+    fun aLongListHasAScrollBar() {
+        val gui = started()
+        runBlocking { gui.run { repeat(40) { i -> add(tpm2.app.NewItem(ItemKind.LOGIN, "Site $i", Secret("pw"), username = "user$i")) } }.join() }
+        val scene = ImageComposeScene(1100, 700) { MainContent(gui) }
+        repeat(3) { scene.render(it * 16_000_000L) }
+        Path.of("screenshots").createDirectories().resolve("long.png").writeBytes(scene.render(1_000_000_000L).encodeToData()!!.bytes)
+        scene.close()
         gui.close()
     }
 
@@ -713,6 +764,23 @@ class GuiTest {
         gui.syncPlacesAction(tpm2.app.SyncPlacesModel.Action.BROWSE)
         waitFor("the place's vaults") { gui.browsing.value != null }
         picture("browse")
+        gui.browseAction(tpm2.app.BrowseModel.Action.CLOSE)
+        waitFor("it closed") { gui.browsing.value == null }
+        gui.syncPlacesAction(tpm2.app.SyncPlacesModel.Action.CANCEL)
+        waitFor("the question") { gui.ask.value is Ask.Confirm }
+        (gui.ask.value as Ask.Confirm).answer.complete(true)
+        waitFor("it closed") { gui.settingsWindow.value == null }
+        // Editing from the reveal window (revealed): the secret note masked as the password.
+        runBlocking { gui.run { select(list.value.items.single { it.title == "GitHub" }.id) }.join() }
+        gui.command(tpm2.app.CommandId.REVEAL)
+        waitFor("the reveal window") { gui.reveal.value != null }
+        val revealing = gui.reveal.value!!
+        gui.revealAction(tpm2.app.RevealModel.Action.EDIT)
+        gui.revealClosed(revealing) // what its window does once it closed itself
+        waitFor("the form") { gui.form.value != null }
+        (gui.form.value as tpm2.app.EntryFormModel).set(tpm2.app.EntryFormModel.Field.NOTE, "recovery codes\n1234 5678")
+        (gui.form.value as tpm2.app.EntryFormModel).toggleMask() // F4 Hide
+        picture("edit-note")
         gui.close()
 
         // The passphrase, as the Trezor asks for it on opening the vault.

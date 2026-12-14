@@ -583,6 +583,7 @@ class Gui(
             CommandId.LOCK -> run { lock(); vaultFolder = null }
             CommandId.SYNC_NOW -> run { syncNow() }
             CommandId.COPY_PASSWORD -> run { list.value.selectedId?.let { copySecret(it) } }
+            CommandId.COPY_USERNAME -> run { list.value.selectedId?.let { copyUsername(it) } }
             CommandId.SHOW_ALL -> run { showType(null) }
             CommandId.SHOW_PASSWORDS -> run { showType(ItemKind.LOGIN) }
             CommandId.SHOW_CARDS -> run { showType(ItemKind.CARD) }

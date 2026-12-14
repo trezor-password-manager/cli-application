@@ -177,6 +177,15 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   Quit; F1 and F9 still work); Help sits beside the other menus; the GUI's search has "or": a
   second field whose matches are added (`ListState.orSearch`, `AppSession.searchOr`; core, on
   `main`), ✕ drops it.
+- **Sorting** (done): a click on a column's heading sorts by it, another the other way round (▲ ▼
+  on the heading); empty cells last. `ListSort` in the core (on `main`); the TUI too.
+- **Secret note in privacy mode** (done): hidden as the password is, until Show: the reveal window
+  says so (core, on `main`), the forms mask it (each character a dot, its lines kept); a second
+  note isn't secret and stays shown.
+- **Scroll bars** (done): the list has one at the right, and so do the dialogs that scroll (forms,
+  reveal, browse), in the theme's colors.
+- **Copy username** (done): in the Item menu and a row's right-click menu, Ctrl+B (core command, on
+  `main`; the TUI has it too).
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
   their own).

@@ -1,6 +1,10 @@
 package tpm2.gui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.BasicTextField
@@ -124,7 +128,15 @@ fun MainContent(gui: Gui, listFocused: (Boolean) -> Unit = {}) {
     darkSystem = { dark } // the file choosers follow it
     MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
         // Text fields' right-click menu in the menus' look.
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.LocalContextMenuRepresentation provides LookContextMenu) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.foundation.LocalContextMenuRepresentation provides LookContextMenu,
+            // Scroll bars in the theme's colors, rounded as the rest.
+            androidx.compose.foundation.LocalScrollbarStyle provides androidx.compose.foundation.ScrollbarStyle(
+                minimalHeight = 24.dp, thickness = 8.dp, shape = Look.corner, hoverDurationMillis = 300,
+                unhoverColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                hoverColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+            ),
+        ) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 MenuBar(gui, state)
@@ -284,11 +296,12 @@ private fun widths(showTime: Boolean): List<Width> {
     )
     return remember(showTime, style, density) {
         listOf(
-            fit("Modified", if (showTime) "2026-12-31 23:59" else "2026-12-31"),
-            fit("Type", *ItemKind.entries.map { ItemText.type(it) }.toTypedArray()),
+            // Room for the heading with its sort arrow, too.
+            fit("Modified ▼", if (showTime) "2026-12-31 23:59" else "2026-12-31"),
+            fit("Type ▼", *ItemKind.entries.map { ItemText.type(it) }.toTypedArray()),
             Width.Share(2f),
-            fit("Ver", "999"),
-            fit("P", "✓"),
+            fit("Ver ▼", "999"),
+            fit("P ▼", "✓"),
             Width.Share(1.4f), Width.Share(2f), Width.Share(1.6f),
         )
     }
@@ -304,12 +317,12 @@ private fun columnColors(): List<Color> {
 }
 
 @Composable
-private fun RowScope.Cell(text: String, width: Width, color: Color, bold: Boolean = false, end: Boolean = false) = Text(
+private fun RowScope.Cell(text: String, width: Width, color: Color, bold: Boolean = false, end: Boolean = false, modifier: Modifier = Modifier) = Text(
     text,
     when (width) {
         is Width.Fixed -> Modifier.width(width.dp)
         is Width.Share -> Modifier.weight(width.weight)
-    }.padding(horizontal = CELL_PADDING),
+    }.then(modifier).padding(horizontal = CELL_PADDING),
     color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
     fontWeight = if (bold) FontWeight.Bold else null,
     textAlign = if (end) TextAlign.End else null,
@@ -365,13 +378,20 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
                 true
             },
     ) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).padding(end = SCROLLBAR_WIDTH)) {
+            // A click on a heading sorts by that column; another, the other way round (▲ ▼ say which).
             ListColumns.names.forEachIndexed { i, name ->
-                Cell(name, widths[i], MaterialTheme.colorScheme.onSurface, bold = true, end = i == ListColumns.VERSIONS)
+                val arrow = if (i != list.sort.column) "" else if (list.sort.descending) " ▼" else " ▲"
+                Cell(
+                    name + arrow, widths[i], MaterialTheme.colorScheme.onSurface, bold = true, end = i == ListColumns.VERSIONS,
+                    modifier = Modifier.clickable(enabled = list.vaultOpen) { gui.run { sortBy(i) } },
+                )
             }
         }
         HorizontalDivider()
-        LazyColumn(state = scroll, modifier = Modifier.fillMaxSize()) {
+        // The rows, and a scroll bar at the right (shown when they don't all fit).
+        Box(Modifier.fillMaxSize()) {
+        LazyColumn(state = scroll, modifier = Modifier.fillMaxSize().padding(end = SCROLLBAR_WIDTH)) {
             itemsIndexed(items, key = { _, e -> e.id }) { i, e ->
                 val isSelected = i == selected
                 Box {
@@ -412,12 +432,19 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
                 }
             }
         }
+        VerticalScrollbar(
+            rememberScrollbarAdapter(scroll),
+            Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(SCROLLBAR_WIDTH),
+        )
+        }
     }
     // The list has the focus at the start, as in the TUI.
     LaunchedEffect(list.vaultOpen) { if (list.vaultOpen) runCatching { focus.requestFocus() } }
 }
 
 private const val TITLE_COLUMN = 2
+
+private val SCROLLBAR_WIDTH = 10.dp
 
 /** The selected item's details, under the list: names and values in the list's colors. */
 @Composable

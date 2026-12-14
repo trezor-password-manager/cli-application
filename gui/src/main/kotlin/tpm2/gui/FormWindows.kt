@@ -142,9 +142,11 @@ fun EntryWindow(gui: Gui, model: EntryFormModel) {
             }
         }
         SecretRow(s.noteLabel, EntryFormModel.Row.NOTE in s.open, s.hasNote, s.hints[EntryFormModel.Row.NOTE], { open(EntryFormModel.Row.NOTE) }) {
+            // Masked as the password, once it's the saved one shown (F4 shows it); a second note isn't secret.
             FormField(
                 s.value(EntryFormModel.Field.NOTE), { model.set(EntryFormModel.Field.NOTE, it) },
                 Modifier.weight(1f).focusRequester(rowFocus.getValue(EntryFormModel.Row.NOTE)), lines = 3,
+                masked = s.masked && s.revealed && s.protect,
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -254,7 +256,7 @@ fun ItemWindow(gui: Gui, model: ItemFormModel) {
             FormField(field(ItemFormModel.PUBLIC_NOTE), { model.set(ItemFormModel.PUBLIC_NOTE, it) }, Modifier.weight(1f), lines = 2)
         }
         FormRow(s.noteLabel, p.secret) {
-            if (s.revealed) FormField(field(ItemFormModel.NOTE), { model.set(ItemFormModel.NOTE, it) }, Modifier.weight(1f), lines = 2)
+            if (s.revealed) FormField(field(ItemFormModel.NOTE), { model.set(ItemFormModel.NOTE, it) }, Modifier.weight(1f), lines = 2, masked = s.masked && s.protect)
             else HiddenText()
         }
         s.error?.let { Text(it, color = colors.error) }
@@ -282,7 +284,7 @@ private fun <A> FormDialog(title: String, keys: List<FormKey<A>>, press: (A) -> 
         minWidth = 940.dp,
         onKey = { event -> formKey(event, keys, press, cancel) },
     ) {
-        Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+        ScrollingColumn(560.dp, 6.dp, content)
     }
 }
 
@@ -418,6 +420,8 @@ private fun FormField(
     } else {
         BasicTextField(
             state,
+            // A secret note, hidden: each character a dot (its lines kept).
+            outputTransformation = if (masked) DOTS else null,
             lineLimits = if (lines == 1) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(lines, lines + 6),
             textStyle = style,
             cursorBrush = SolidColor(colors.primary),
@@ -425,6 +429,11 @@ private fun FormField(
             modifier = keys,
         )
     }
+}
+
+/** Every character a dot, line breaks kept (a hidden note's lines stay where they are). */
+private val DOTS = androidx.compose.foundation.text.input.OutputTransformation {
+    for (i in 0 until length) if (asCharSequence()[i] != '\n') replace(i, i + 1, "•")
 }
 
 /** A card number as it's typed: its digits grouped by four (anything else typed is left as it is). */
