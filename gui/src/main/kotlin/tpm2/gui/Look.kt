@@ -10,11 +10,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.foundation.focusable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.input.key.Key as ComposeKey
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
@@ -123,15 +132,28 @@ class DialogKey(
  * The window's one kind of dialog: its corner and border, a bold title, the content, the buttons at
  * the bottom right like the F-key bar's. Enter does the primary button; Esc [onDismiss]es.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LookDialog(title: String, onDismiss: () -> Unit, keys: List<DialogKey>, content: @Composable ColumnScope.() -> Unit) {
+fun LookDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    keys: List<DialogKey>,
+    maxWidth: Dp = 600.dp,
+    minWidth: Dp = 360.dp,
+    /** The dialog's own keys (F-keys, paging), before Enter's. */
+    onKey: (KeyEvent) -> Boolean = { false },
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
-    Dialog(onDismissRequest = onDismiss) {
+    val focus = remember { FocusRequester() }
+    // Its own width (up to [maxWidth]), not the platform's narrow default.
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             shape = Look.corner,
             color = colors.surfaceContainer,
             border = BorderStroke(1.dp, colors.outlineVariant),
-            modifier = Modifier.widthIn(min = 360.dp, max = 600.dp).onPreviewKeyEvent { event ->
+            modifier = Modifier.widthIn(min = minWidth, max = maxWidth).focusRequester(focus).focusable().onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && onKey(event)) return@onPreviewKeyEvent true
                 val primary = keys.firstOrNull { it.primary && it.enabled }
                 if (event.type == KeyEventType.KeyDown && event.key == ComposeKey.Enter && primary != null) {
                     primary.onClick()
@@ -142,12 +164,19 @@ fun LookDialog(title: String, onDismiss: () -> Unit, keys: List<DialogKey>, cont
             },
         ) {
             Column(Modifier.padding(16.dp)) {
+                // The keys come here (onPreviewKeyEvent above), unless a field in it takes the focus.
+                LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(12.dp))
                 content()
                 if (keys.isNotEmpty()) {
                     Spacer(Modifier.height(16.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+                    // Wrapping onto a second line if they don't fit.
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         for (k in keys) {
                             LookButton(
                                 k.label, k.onClick, key = k.key, selected = k.primary, enabled = k.enabled,

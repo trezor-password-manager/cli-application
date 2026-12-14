@@ -172,7 +172,7 @@ private fun keyOf(event: KeyEvent): Key? {
     }
 }
 
-private val F_KEYS = listOf(
+internal val F_KEYS = listOf(
     ComposeKey.F1, ComposeKey.F2, ComposeKey.F3, ComposeKey.F4, ComposeKey.F5, ComposeKey.F6,
     ComposeKey.F7, ComposeKey.F8, ComposeKey.F9, ComposeKey.F10, ComposeKey.F11, ComposeKey.F12,
 )
@@ -223,7 +223,7 @@ private fun TypeRow(gui: Gui, list: ListState) {
 
 /** The colors by meaning: dark or light, as the window is. */
 @Composable
-private fun palette() = if (isSystemInDarkTheme()) Look.dark else Look.light
+internal fun palette() = if (isSystemInDarkTheme()) Look.dark else Look.light
 
 /**
  * The list's columns (see [ListColumns]): the date, the type, the versions and P fixed, as wide as

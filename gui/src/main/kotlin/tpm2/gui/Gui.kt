@@ -23,13 +23,20 @@ import tpm2.app.PassphraseAnswer
 import tpm2.app.PinKind
 import tpm2.app.Progress
 import tpm2.app.Questions
+import tpm2.app.RevealModel
 import tpm2.app.SystemClipboard
 import tpm2.app.Tasks
 import tpm2.app.UiThread
 import tpm2.app.SessionDevice
 import tpm2.app.UsbDevice
+import tpm2.app.VaultChoiceModel
+import tpm2.app.FolderLocations
+import tpm2.vault.AppFolder
+import java.nio.file.Path
 import tpm2.app.Workspace
+import tpm2.vault.Entry
 import tpm2.vault.ItemKind
+import tpm2.vault.Revealed
 import tpm2.vault.Settings
 import tpm2.vault.VaultFolder
 import java.util.concurrent.CompletableFuture
@@ -137,8 +144,21 @@ class Gui(
         highlightFlow.value = usable[if (now < 0) (if (step > 0) 0 else usable.lastIndex) else (now + step).mod(usable.size)]
     }
 
-    /** Something is shown over the window (a prompt, the busy window, an error, a text): it takes the keys. */
-    fun dialogShown() = askFlow.value != null || busyFlow.value != null || problemFlow.value != null || textFlow.value != null
+    /** Something is shown over the window (a prompt, the busy window, an error, a text, a window): it takes the keys. */
+    fun dialogShown() = askFlow.value != null || busyFlow.value != null || problemFlow.value != null || textFlow.value != null ||
+        revealFlow.value != null || chooseFlow.value != null
+
+    /** Choosing the vault to open; `null`: not now. */
+    private val chooseFlow = MutableStateFlow<VaultChoiceModel?>(null)
+    val choose: StateFlow<VaultChoiceModel?> = chooseFlow.asStateFlow()
+
+    /** The data folder the vault is in (or will be, once one is chosen). */
+    @Volatile private var folder: AppFolder = workspace.folder(null)
+
+    /** The revealed item's window; `null`: none. Its secrets are [revealed]'s, wiped when it closes. */
+    private val revealFlow = MutableStateFlow<RevealModel?>(null)
+    val reveal: StateFlow<RevealModel?> = revealFlow.asStateFlow()
+    @Volatile private var revealed: Revealed? = null
 
     /** The open vault's folder. */
     @Volatile private var vaultFolder: VaultFolder? = null
@@ -198,9 +218,7 @@ class Gui(
     val session = AppSession(AppPorts(tasks, notices, clipboard, device, prompts, questions, uiThread, DesktopFiles()))
 
     /** Runs [action] on the app thread (after what runs there now). */
-    fun run(action: suspend AppSession.() -> Unit) {
-        scope.launch { session.action() }
-    }
+    fun run(action: suspend AppSession.() -> Unit) = scope.launch { session.action() }
 
     /** Asks the window and waits for the answer: on the app thread only. */
     private fun <T> waitFor(make: (CompletableFuture<T>) -> Ask): T {
@@ -237,21 +255,72 @@ class Gui(
         onCancel?.invoke()
     }
 
-    /** Starts: this computer's settings, then the vault opened last (choosing one comes later). */
+    /** Starts: this computer's settings, then the vault window. */
     fun start() = scope.launch {
         workspace.error?.let { problemFlow.value = "$it\n\nUsing the default settings; changes aren't saved until the file is fixed." }
         applySettings()
         clipboard.onCleared = { say("Clipboard cleared", error = false) }
-        val folder = workspace.folder(null)
-        val id = workspace.lastVault(folder)
-        if (id == null) {
-            say("No vault opened on this computer yet: open one with tpm2 (the full-screen interface) for now.", error = false)
-            return@launch
+        // The vault window, as the TUI starts: the vault opened last highlighted, Enter opens it.
+        session.chooseVault()
+    }
+
+    /** Opens vault [id] in [inFolder] (one confirmation on the Trezor), with [trezor] if given; whether it opened. */
+    private suspend fun AppSession.unlockIn(inFolder: AppFolder, id: String, trezor: String? = null): Boolean {
+        val target = inFolder.vault(id)
+        if (!unlock(FolderVault(target, inFolder) { workspace.syncTargets(target) }, trezor)) return false
+        folder = inFolder
+        vaultFolder = target
+        runCatching { workspace.opened(inFolder, id) }
+        return true
+    }
+
+    /** Shows the vault window: the connected Trezors, the folder, its vaults. */
+    private fun AppSession.chooseVault() {
+        val openIn = folder.path.toAbsolutePath().normalize()
+        val open = vaultFolder?.id
+        chooseFlow.value = VaultChoiceModel(
+            FolderLocations(), openIn.toString(), workspace.recentFolders.map { it.toAbsolutePath().normalize().toString() },
+            highlight = { f -> if (Path.of(f) == openIn && open != null) open else runCatching { workspace.lastVault(AppFolder(Path.of(f))) }.getOrNull() },
+            trezors = { device.connectedTrezors() },
+            cancelLabel = if (vault == null) "Quit" else "Cancel",
+        )
+    }
+
+    /** A key or button in the vault window. */
+    fun chooseAction(action: VaultChoiceModel.Action) {
+        val model = chooseFlow.value ?: return
+        when (action) {
+            VaultChoiceModel.Action.HELP -> textFlow.value = "Which Trezor opens which vault" to VAULT_HELP
+            VaultChoiceModel.Action.OPEN -> model.open()
+            VaultChoiceModel.Action.RESCAN -> run { model.scan() }
+            VaultChoiceModel.Action.GET -> say("Get from sync: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
+            VaultChoiceModel.Action.CREATE -> say("New vault: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
+            VaultChoiceModel.Action.CANCEL -> run {
+                if (chooseFlow.value !== model) return@run
+                chooseFlow.value = null
+                if (vault == null) quit() // nothing open, nothing chosen: as the TUI, Quit
+            }
         }
-        val target = folder.vault(id)
-        if (session.unlock(FolderVault(target, folder) { workspace.syncTargets(target) })) {
-            vaultFolder = target
-            runCatching { workspace.opened(folder, id) }
+    }
+
+    /** Shows the vaults in [path] (a folder) in the vault window. */
+    fun chooseFolder(path: String) {
+        val model = chooseFlow.value ?: return
+        run { model.changeFolder(Path.of(path).toAbsolutePath().normalize().toString()) }
+    }
+
+    /** The vault window chose ([VaultChoiceModel.State.choice]): opens that vault; asks again if it doesn't. */
+    fun vaultChosen(model: VaultChoiceModel) = run {
+        if (chooseFlow.value !== model) return@run
+        chooseFlow.value = null
+        when (val choice = model.state.value.choice) {
+            is VaultChoiceModel.Choice.Open -> {
+                val chosen = AppFolder(Path.of(choice.folder))
+                // The open vault itself: nothing to do.
+                if (choice.vaultId == vaultFolder?.id && Path.of(choice.folder) == folder.path.toAbsolutePath().normalize()) return@run
+                if (!unlockIn(chosen, choice.vaultId)) chooseVault()
+            }
+            else -> {}
         }
     }
 
@@ -298,12 +367,60 @@ class Gui(
             CommandId.PRIVACY -> changeSettings { it.copy(privacyMode = !it.privacyMode) }
             CommandId.HELP -> textFlow.value = "Keys and search" to HELP
             CommandId.ABOUT -> textFlow.value = "About" to ABOUT
+            CommandId.OPEN_VAULT -> { run { chooseVault() } }
+            CommandId.REVEAL -> { run { list.value.selected?.let { showRevealed(it, all = false) } } }
             // Not in the GUI yet: the TUI does them.
-            CommandId.OPEN_VAULT, CommandId.IMPORT, CommandId.VAULT_SETTINGS,
+            CommandId.IMPORT, CommandId.VAULT_SETTINGS,
             CommandId.NEW, CommandId.NEW_PASSWORD, CommandId.NEW_CARD, CommandId.NEW_SEED, CommandId.NEW_FILE,
-            CommandId.REVEAL, CommandId.EDIT, CommandId.DELETE,
+            CommandId.EDIT, CommandId.DELETE,
             CommandId.SETTINGS, CommandId.GENERATOR_SETTINGS, CommandId.SYNC_PLACES,
             -> say("${Commands.get(id).label(commandState()).removeSuffix("…")}: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
+        }
+    }
+
+    /** Reveals [entry] and shows it (an unprotected one without the Trezor; [all]: its older, protected versions too). */
+    private suspend fun AppSession.showRevealed(entry: Entry, all: Boolean) {
+        if (entry.kind == ItemKind.FILE) {
+            say("A file's window: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
+            return
+        }
+        val shown = reveal(entry.id, all) ?: return
+        revealed = shown
+        revealFlow.value = RevealModel(this, entry, shown, settingsFlow.value.privacyMode, vault?.attachedFiles(entry.id).orEmpty())
+    }
+
+    /** A key or button in the revealed item's window. */
+    fun revealAction(action: RevealModel.Action) {
+        val model = revealFlow.value ?: return
+        when (action) {
+            RevealModel.Action.SHOW, RevealModel.Action.HIDE -> model.toggleHidden()
+            RevealModel.Action.COPY_SECRET -> run { model.copySecret() }
+            RevealModel.Action.COPY_SECOND -> run { model.copySecond() }
+            RevealModel.Action.COPY_USER -> run { model.copyUser() }
+            RevealModel.Action.EDIT -> model.then(RevealModel.Next.EDIT)
+            RevealModel.Action.ALL_VERSIONS -> model.then(RevealModel.Next.ALL)
+            RevealModel.Action.DELETE -> run {
+                val entry = model.entry
+                val who = if (entry.username.isEmpty()) "" else " (${entry.username})"
+                if (questions.confirm("Delete", "Delete “${entry.title}”$who?\nThis cannot be undone.")) model.delete()
+            }
+            RevealModel.Action.CLOSE -> run { closeRevealed(model) }
+        }
+    }
+
+    /** The revealed item's window closed itself ([RevealModel.State.closed]): what's next. */
+    fun revealClosed(model: RevealModel) = run { closeRevealed(model) }
+
+
+    private suspend fun AppSession.closeRevealed(model: RevealModel) {
+        if (revealFlow.value !== model) return
+        revealFlow.value = null
+        revealed?.close() // the secrets, wiped
+        revealed = null
+        when (model.state.value.next) {
+            RevealModel.Next.ALL -> showRevealed(model.entry, all = true)
+            RevealModel.Next.EDIT -> say("Edit: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
+            RevealModel.Next.DELETED, null -> {}
         }
     }
 
@@ -342,8 +459,11 @@ class Gui(
         val shutdown = Thread({
             runCatching { cancel() }
             askFlow.value?.let(::giveUp)
+            revealFlow.value = null
+            chooseFlow.value = null
             runCatching {
                 executor.submit {
+                    runCatching { revealed?.close() }
                     runCatching { session.lock() }
                     runCatching { device.close() }
                     clipboard.close()
@@ -373,8 +493,25 @@ class Gui(
             Search: words match the title, username, URL and notes; type:card shows one type,
             unused:12 what hasn't been read in 12 months.
 
-            The GUI is new: revealing, editing, adding, the settings and choosing a vault come
-            next. Until then, tpm2 (the full-screen interface) does them.
+            Enter (F2) or a double click reveals an item: PgUp/PgDn page through its versions.
+            Alt+V, O chooses another vault.
+
+            The GUI is new: editing, adding and the settings come next. Until then, tpm2 (the
+            full-screen interface) does them.
+        """.trimIndent()
+
+        val VAULT_HELP = """
+            A vault opens with every Trezor that has the same seed (the recovery words) and the
+            same passphrase as the one that created it: a backup Trezor, or a new one restored
+            from the words. Nothing else is needed.
+
+            A vault in green: a connected Trezor is known to open it (it has before). Others: none
+            of the connected Trezors has opened it yet. One with the same seed and passphrase still
+            does, and is remembered from then on; another one is told apart before you confirm
+            anything.
+
+            A Trezor in green is unlocked (its PIN entered); in gray, locked: it asks for the PIN
+            when the vault opens. F3 looks for Trezors again, after plugging one in.
         """.trimIndent()
 
         val ABOUT = """

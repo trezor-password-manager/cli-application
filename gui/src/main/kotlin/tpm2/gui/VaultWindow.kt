@@ -1,0 +1,171 @@
+package tpm2.gui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import tpm2.app.VaultChoiceModel
+import javax.swing.JFileChooser
+import androidx.compose.ui.input.key.Key as ComposeKey
+
+/**
+ * Choosing the vault to open (see [VaultChoiceModel]), as the TUI's: the connected Trezors (green:
+ * unlocked), the folder, its vaults (green: a connected Trezor is known to open it). Enter or a
+ * double click opens the one highlighted.
+ */
+@Composable
+fun VaultWindow(gui: Gui, model: VaultChoiceModel) {
+    val state by model.state.collectAsState()
+    if (state.choice != null) LaunchedEffect(model) { gui.vaultChosen(model) }
+    val colors = MaterialTheme.colorScheme
+    val p = palette()
+    LookDialog(
+        "Open a vault",
+        onDismiss = { gui.chooseAction(VaultChoiceModel.Action.CANCEL) },
+        keys = model.keys.map { k ->
+            DialogKey("F${k.fKey}", k.label, enabled = k.action != VaultChoiceModel.Action.OPEN || state.row != null,
+                primary = k.action == VaultChoiceModel.Action.OPEN) { gui.chooseAction(k.action) }
+        },
+        maxWidth = 860.dp,
+        minWidth = 800.dp, // the keys in one line
+        onKey = { event -> vaultKey(gui, model, event) },
+    ) {
+        Text("Trezors", fontWeight = FontWeight.Bold)
+        for (line in state.trezors) {
+            Text(
+                line.text.trim(),
+                color = when (line.look) {
+                    VaultChoiceModel.TrezorLook.UNLOCKED -> p.available
+                    VaultChoiceModel.TrezorLook.LOCKED, VaultChoiceModel.TrezorLook.UNREADABLE, VaultChoiceModel.TrezorLook.NONE -> colors.onSurfaceVariant
+                    VaultChoiceModel.TrezorLook.UNKNOWN -> colors.onSurface
+                },
+                fontWeight = if (line.look == VaultChoiceModel.TrezorLook.UNLOCKED || line.look == VaultChoiceModel.TrezorLook.UNKNOWN) FontWeight.Bold else null,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Row {
+            Text("Folder", Modifier.width(70.dp).padding(top = 6.dp), fontWeight = FontWeight.Bold)
+            FolderChooser(gui, model, state.folder)
+        }
+        Spacer(Modifier.height(12.dp))
+        VaultTable(gui, model, state)
+        if (state.hint.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(state.hint, color = colors.onSurfaceVariant)
+        }
+    }
+}
+
+/** The window's keys: its F-keys, ↑ ↓ choose a vault, Esc cancels (or quits, at the start). */
+private fun vaultKey(gui: Gui, model: VaultChoiceModel, event: KeyEvent): Boolean {
+    val state = model.state.value
+    when (event.key) {
+        ComposeKey.DirectionUp -> model.select(state.selected - 1)
+        ComposeKey.DirectionDown -> model.select(state.selected + 1)
+        ComposeKey.Escape -> gui.chooseAction(VaultChoiceModel.Action.CANCEL)
+        else -> {
+            val f = F_KEYS.indexOf(event.key) + 1
+            val key = model.keys.firstOrNull { it.fKey == f } ?: return false
+            gui.chooseAction(key.action)
+        }
+    }
+    return true
+}
+
+/** The folder shown, as a button: it lists this one, the recent ones, and another one to choose. */
+@Composable
+private fun FolderChooser(gui: Gui, model: VaultChoiceModel, folder: String) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        LookButton(shortPath(folder), { open = true })
+        DropdownMenu(open, onDismissRequest = { open = false }, shape = Look.corner) {
+            for (path in model.folders) {
+                DropdownMenuItem(text = { Text(shortPath(path)) }, onClick = { open = false; gui.chooseFolder(path) }, modifier = Modifier.height(32.dp))
+            }
+            DropdownMenuItem(
+                text = { Text("Another folder…", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                onClick = {
+                    open = false
+                    val chooser = JFileChooser(folder).apply {
+                        dialogTitle = "Open a folder with vaults"
+                        fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                    }
+                    if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) gui.chooseFolder(chooser.selectedFile.path)
+                },
+                modifier = Modifier.height(32.dp),
+            )
+        }
+    }
+}
+
+/** ~ for the home folder. */
+private fun shortPath(path: String): String {
+    val home = System.getProperty("user.home")
+    return if (path == home || path.startsWith("$home/")) "~" + path.removePrefix(home) else path
+}
+
+/** The folder's vaults: the name (green: a connected Trezor opens it), the Trezors it's known to open with. */
+@Composable
+private fun VaultTable(gui: Gui, model: VaultChoiceModel, state: VaultChoiceModel.State) {
+    val colors = MaterialTheme.colorScheme
+    val p = palette()
+    val listState = rememberLazyListState()
+    LaunchedEffect(state.selected) { if (state.rows.isNotEmpty()) listState.animateScrollToItem(state.selected) }
+    Column(Modifier.fillMaxWidth().border(1.dp, colors.outlineVariant, Look.corner).padding(4.dp)) {
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
+            Text("Vault", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+            Text("ID", Modifier.width(90.dp), fontWeight = FontWeight.Bold)
+            Text("Trezors", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+        }
+        LazyColumn(Modifier.fillMaxWidth().heightIn(min = 60.dp, max = 240.dp), state = listState) {
+            itemsIndexed(state.rows) { i, row ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(if (i == state.selected) colors.secondaryContainer else Color.Transparent, Look.corner)
+                        .pointerInput(row) {
+                            detectTapGestures(
+                                onPress = { model.select(i) },
+                                onDoubleTap = { model.select(i); gui.chooseAction(VaultChoiceModel.Action.OPEN) },
+                            )
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                ) {
+                    Text(row.name, Modifier.weight(1f), color = if (row.available) p.available else colors.onSurface,
+                        fontWeight = if (row.available) FontWeight.Bold else null, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(row.vault.id.take(8), Modifier.width(90.dp), color = p.date)
+                    Text(row.trezors, Modifier.weight(1f), color = p.username, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}

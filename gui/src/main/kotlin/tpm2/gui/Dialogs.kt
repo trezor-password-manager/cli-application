@@ -43,6 +43,11 @@ fun Dialogs(gui: Gui) {
     val busy by gui.busy.collectAsState()
     val problem by gui.problem.collectAsState()
     val text by gui.text.collectAsState()
+    val reveal by gui.reveal.collectAsState()
+    // A window first: a question it asks (Delete?) shows over it.
+    val choose by gui.choose.collectAsState()
+    reveal?.let { RevealWindow(gui, it) }
+    choose?.let { VaultWindow(gui, it) }
     // A prompt first (the busy window waits behind it, as the Trezor does), then the busy window.
     when (val shown = ask) {
         is Ask.Pin -> PinDialog(shown)

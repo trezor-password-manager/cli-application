@@ -130,7 +130,13 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   own (`Fonts.kt`, ~/.cache/tpm2): Skia's bundled fontconfig hung on a user's own font cache
   (~/.cache/fontconfig, stale files), so the window never opened. The vault is opened once the
   window shows, so the Trezor never asks with no window to answer in.
-  Next: choosing a vault, revealing, then the forms, one window at a time.
+- **GUI, step 2** (done): the vault window (`VaultChoiceModel`: the Trezors, the folder with the
+  recent ones and another chosen, its vaults; it shows at the start, as the TUI's, the vault used
+  last highlighted) and the reveal window (`RevealModel`: paging through versions, Show/Hide, the
+  copy keys, the live 2FA code, Delete asking first, All versions). Dialogs take the keys
+  themselves (focused at the start), with their own width. Get from sync, New vault, Edit and the
+  file window still say they're not in the GUI yet.
+  Next: the forms (password, card, seed), then the file window, one window at a time.
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
   their own).

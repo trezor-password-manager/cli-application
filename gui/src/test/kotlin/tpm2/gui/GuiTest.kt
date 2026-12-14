@@ -59,11 +59,116 @@ class GuiTest {
         config.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
         val gui = Gui(Workspace(config)) { _, _ -> trezor }
         runBlocking { gui.start().join() }
+        openChosen(gui)
         return gui
     }
 
+    /** The vault window shows (at the start): opens the vault highlighted, as Enter does. */
+    private fun openChosen(gui: Gui) = runBlocking {
+        val model = gui.choose.value ?: error("the vault window isn't shown")
+        gui.chooseAction(tpm2.app.VaultChoiceModel.Action.OPEN)
+        gui.vaultChosen(model).join()
+    }
+
+    private fun waitFor(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!condition()) {
+            check(System.currentTimeMillis() < deadline) { "waited for $what" }
+            Thread.sleep(20)
+        }
+    }
+
     @Test
-    fun opensTheVaultUsedLastAndShowsItsItems() = runComposeUiTest {
+    fun theVaultWindowShowsAtTheStartWithTheVaultUsedLast() = runComposeUiTest {
+        val folder = AppFolder(dir.resolve("data"))
+        val id = folder.createVault(trezor, "Personal").use { it.id }
+        folder.createVault(trezor, "Work").close()
+        val config = AppConfigFile(dir.resolve("config.json"))
+        config.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
+        val gui = Gui(Workspace(config)) { _, _ -> trezor }
+        runBlocking { gui.start().join() }
+        val model = gui.choose.value!!
+        assertEquals(listOf("Personal", "Work"), model.state.value.rows.map { it.name })
+        assertEquals("Personal", model.state.value.row?.name, "the one used last, highlighted")
+        setContent { MainContent(gui) }
+        onNodeWithText("Open a vault").assertExists()
+        onNodeWithText("1: Black belt").assertExists() // the connected Trezor
+        onNodeWithText("Work").performClick()
+        waitForIdle()
+        assertEquals("Work", model.state.value.row?.name)
+        onNodeWithText("Open").performClick() // F2 Open
+        waitUntil(timeoutMillis = 5_000) { gui.session.opened.value.label == "Work" }
+        assertEquals(null, gui.choose.value, "closed")
+        // Alt+V, O: the window again; Cancel keeps the open vault.
+        gui.command(tpm2.app.CommandId.OPEN_VAULT)
+        waitUntil(timeoutMillis = 5_000) { gui.choose.value != null }
+        assertEquals("Work", gui.choose.value!!.state.value.row?.name, "the open one, highlighted")
+        gui.chooseAction(tpm2.app.VaultChoiceModel.Action.CANCEL)
+        waitUntil(timeoutMillis = 5_000) { gui.choose.value == null }
+        assertEquals("Work", gui.session.opened.value.label)
+        assertEquals(false, gui.quitting.value)
+        gui.close()
+    }
+
+    @Test
+    fun cancellingTheVaultWindowAtTheStartQuits() {
+        // An empty folder, used last (not the real data folder).
+        val empty = dir.resolve("empty").createDirectories().toAbsolutePath().normalize().toString()
+        val config = AppConfigFile(dir.resolve("config.json")).apply { save(AppConfig().opened(empty, null)) }
+        val gui = Gui(Workspace(config)) { _, _ -> trezor }
+        runBlocking { gui.start().join() }
+        val model = gui.choose.value!!
+        assertEquals(empty, model.state.value.folder)
+        assertEquals("Quit", model.keys.last().label)
+        assertEquals("No vault in this folder: F7 creates one, F5 gets one from a sync place.", model.state.value.hint)
+        runBlocking { gui.run {}.join() } // after what runs there
+        gui.chooseAction(tpm2.app.VaultChoiceModel.Action.CANCEL)
+        waitFor("quitting") { gui.quitting.value }
+        gui.close()
+    }
+
+    @Test
+    fun revealShowsTheItemAndItsKeysWork() = runComposeUiTest {
+        val gui = started()
+        val gitHub = gui.session.list.value.items.single { it.title == "GitHub" }
+        runBlocking { gui.run { select(gitHub.id) }.join() }
+        gui.command(tpm2.app.CommandId.REVEAL)
+        waitUntil(timeoutMillis = 5_000) { gui.reveal.value != null }
+        setContent { MainContent(gui) }
+        // Only Reveal reveals: commands not in the GUI yet (New, F7) say so instead.
+        gui.revealAction(tpm2.app.RevealModel.Action.CLOSE)
+        waitUntil(timeoutMillis = 5_000) { gui.reveal.value == null }
+        for (id in listOf(tpm2.app.CommandId.NEW, tpm2.app.CommandId.NEW_PASSWORD, tpm2.app.CommandId.IMPORT)) {
+            gui.command(id)
+            Thread.sleep(300)
+            assertEquals(null, gui.reveal.value, "$id")
+        }
+        gui.command(tpm2.app.CommandId.REVEAL)
+        waitUntil(timeoutMillis = 5_000) { gui.reveal.value != null }
+        waitForIdle()
+        onNodeWithText("1 of 1 (latest)", substring = true).assertExists()
+        onNodeWithText("pw").assertDoesNotExist() // privacy mode: hidden
+        onNodeWithText("Show").performClick() // F2 Show
+        waitForIdle()
+        onNodeWithText("pw").assertExists()
+        assertEquals("Hide", gui.reveal.value!!.keys.first().label)
+        // Close: the window goes, the secrets are wiped.
+        onNodeWithText("Close").performClick()
+        waitUntil(timeoutMillis = 5_000) { gui.reveal.value == null }
+        // Delete from the window: asks first.
+        gui.command(tpm2.app.CommandId.REVEAL)
+        waitUntil(timeoutMillis = 5_000) { gui.reveal.value != null }
+        gui.revealAction(tpm2.app.RevealModel.Action.DELETE)
+        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.Confirm }
+        assertEquals("Delete “GitHub” (pavel)?\nThis cannot be undone.", (gui.ask.value as Ask.Confirm).text)
+        (gui.ask.value as Ask.Confirm).answer.complete(true)
+        waitUntil(timeoutMillis = 5_000) { gui.reveal.value == null }
+        assertEquals(listOf("Visa"), gui.session.list.value.items.map { it.title })
+        gui.close()
+    }
+
+    @Test
+    fun showsTheVaultsItems() = runComposeUiTest {
         val gui = started()
         assertEquals("Personal", gui.session.opened.value.label)
         assertEquals(listOf("Visa", "GitHub"), gui.session.list.value.items.map { it.title }, "newest first")
@@ -122,6 +227,17 @@ class GuiTest {
         picture("main")
         gui.openMenu(tpm2.app.MenuId.ITEM)
         picture("menu")
+        gui.openMenu(null)
+        runBlocking { gui.run { select(list.value.items.single { it.title == "GitHub" }.id) }.join() }
+        gui.command(tpm2.app.CommandId.REVEAL)
+        waitFor("the reveal window") { gui.reveal.value != null }
+        gui.revealAction(tpm2.app.RevealModel.Action.SHOW)
+        picture("reveal")
+        gui.revealAction(tpm2.app.RevealModel.Action.CLOSE)
+        waitFor("it closed") { gui.reveal.value == null }
+        gui.command(tpm2.app.CommandId.OPEN_VAULT)
+        waitFor("the vault window") { gui.choose.value != null }
+        picture("vault")
         gui.close()
 
         // The passphrase, as the Trezor asks for it on opening the vault.
@@ -134,9 +250,11 @@ class GuiTest {
                 }
             }
         }
-        val opening = asking.start()
-        val deadline = System.currentTimeMillis() + 10_000
-        while (asking.ask.value !is Ask.Passphrase && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        runBlocking { asking.start().join() }
+        val chooser = asking.choose.value!!
+        asking.chooseAction(tpm2.app.VaultChoiceModel.Action.OPEN)
+        val opening = asking.vaultChosen(chooser)
+        waitFor("the passphrase") { asking.ask.value is Ask.Passphrase }
         val shown = asking.ask.value as Ask.Passphrase
         val scene = ImageComposeScene(1100, 700) { MainContent(asking) }
         repeat(3) { scene.render(it * 16_000_000L) }

@@ -744,9 +744,10 @@ java -jar cli/build/libs/tpm2.jar list
 ./gradlew check                            # unit tests (no device needed)
 ```
 
-**The desktop GUI** (new, in progress; Compose): it opens the vault used last and shows its items,
-the search, the types and the details; it copies passwords. Choosing a vault, revealing, editing
-and adding come next: until then `tpm2` does them. The JAR holds the native graphics library of the
+**The desktop GUI** (new, in progress; Compose): it starts with the vault window (the vault used
+last highlighted), shows the items, the search, the types and the details, reveals an item (Enter
+or a double click) and copies. Editing, adding and the settings come next: until then `tpm2` does
+them. The JAR holds the native graphics library of the
 system it's built on:
 
 ```sh
