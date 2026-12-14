@@ -744,7 +744,7 @@ private class TuiApp(
     /** The app, the vault, its Trezor and how syncing goes, in the frame's top line. */
     private fun frameTitle() = listOfNotNull(
         "Trezor Password Manager",
-        vault?.label?.ifEmpty { "Unnamed ${vault?.id?.take(8)}" },
+        session.opened.value.let { o -> if (!o.open) null else o.label.ifEmpty { "Unnamed ${o.id?.take(8)}" } },
         session.opened.value.trezor.ifEmpty { null },
         session.opened.value.sync.ifEmpty { null },
     ).joinToString(" · ")

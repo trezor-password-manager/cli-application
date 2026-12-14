@@ -111,6 +111,12 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   `DevicePrompts` port), yes/no questions (`Questions`), choosing files and folders
   (`FilePicker`), signing in to Google in the browser, the busy window (`Tasks`, `Progress`), help
   and About texts, and typing aids (grouping a card number, completing seed words).
+- **Step 5, tests** (done): the rules are tested in `:app` without a screen (about 40 tests, under
+  a second): the list, every dialog model, the session's flows (unlock, sync at unlock, copy,
+  reveal, unprotected entries, files, import, the vault's settings). The screen tests
+  (`TuiTest`, `SettingsDialogTest`, ~45 s) keep what only the TUI does: typing, focus, the arrow
+  keys, the mouse, colors, layout at 80×24, and the TUI's own wiring (its config, its sync
+  places). A screen test's wait that runs out fails (it used to pass by waiting 10 s).
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
   their own).

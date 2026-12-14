@@ -131,6 +131,13 @@ class EntryFormModelTest {
         assertTrue(form.save())
         form.close()
         session.reveal(id)!!.use { assertEquals("My bank" to "", it.latest.title to it.latest.secret.note) }
+
+        // F8: deleted, with its history; the form is done.
+        val again = EntryFormModel(session, session.list.value.selected, privacy = true, generator)
+        assertTrue(again.delete())
+        assertTrue(again.state.value.done)
+        assertTrue(session.vault!!.entries.isEmpty())
+        assertFalse(EntryFormModel(session, null, privacy = true, generator).delete(), "a new one: nothing to delete")
     }
 
     @Test

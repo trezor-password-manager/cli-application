@@ -13,6 +13,9 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.io.path.deleteExisting
 import tpm2.vault.FileStatus
+import tpm2.vault.Settings
+import tpm2.vault.SyncTarget
+import tpm2.sync.syncVault
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -240,5 +243,71 @@ class AppSessionTest {
         assertFalse(export.toFile().exists(), "deleted, as answered")
         assertNull(session.previewImport(dir.resolve("none.csv").toString()))
         assertEquals(1, ports.problems.size, "a file that isn't there: said")
+    }
+    @Test
+    fun anUnprotectedEntryIsReadWithoutTheTrezorAndTheReadIsRecorded() = runBlocking {
+        opened()
+        val id = session.add(NewItem(ItemKind.LOGIN, "Forum", Secret("pw2"), protect = false))!!
+        assertEquals(0L, session.list.value.items.single { it.id == id }.readAt, "not read yet")
+        val before = trezor.confirmations
+        assertTrue(session.copySecret(id))
+        session.reveal(id)!!.close()
+        assertEquals(before, trezor.confirmations, "nothing asked the Trezor")
+        assertEquals("pw2", ports.copied)
+        assertTrue(session.list.value.items.single { it.id == id }.readAt > 0, "the read time, recorded")
+        // Just added or read: none is unused.
+        session.search("unused:1")
+        assertEquals(emptyList(), session.list.value.items.map { it.title })
+    }
+
+    /** This computer's settings, in memory. */
+    private class FakeConfig : ComputerConfig {
+        val synced = mutableSetOf<String>()
+        override var settings = Settings()
+        override fun saveSettings(settings: Settings) { this.settings = settings }
+        override val places = listOf(SyncTarget("folder", SyncTarget.FOLDER, "Folder cloud", path = "/nowhere"))
+        override fun savePlaces(places: List<SyncTarget>) {}
+        override fun syncOn(vaultId: String) = vaultId in synced
+        override fun setSync(vaultId: String, on: Boolean) { if (on) synced += vaultId else synced -= vaultId }
+    }
+
+    @Test
+    fun theVaultSettingsSaveTheNameTheProtectionAndTheSync() = runBlocking {
+        val vault = opened()
+        val config = FakeConfig()
+        val here = listOf(ConnectedTrezor(DeviceHint("dev1"), unlocked = true))
+        val model = VaultSettingsModel(session, config, here, canImport = true, canChangeVault = true)
+        val start = model.state.value
+        assertEquals(Triple("One", true, false), Triple(start.label, start.protectNew, start.syncOn))
+        assertEquals(listOf(VaultSettingsModel.TrezorRow("Trezor “Black belt”", VaultSettingsModel.TrezorState.ARMED)), start.trezors)
+        assertEquals(listOf(1, 2, 5, 6, 10), model.keys.map { it.fKey })
+        assertEquals(VaultSettingsModel.TrezorState.MISSING, VaultSettingsModel(session, config, emptyList()).state.value.trezors.single().state)
+
+        model.setLabel("Two")
+        model.setProtectNew(false)
+        model.setSyncOn(true)
+        assertTrue(model.save(VaultSettingsModel.Next.IMPORT))
+        assertEquals(VaultSettingsModel.Next.IMPORT, model.state.value.next, "saved first, then the import")
+        assertEquals("Two", session.opened.value.label)
+        assertFalse(vault.protectNew)
+        assertEquals(setOf(vault.id), config.synced)
+    }
+
+    @Test
+    fun unlockingSyncsWhatChangedElsewhere() = runBlocking {
+        val vault = opened()
+        session.lock()
+        val cloud = SyncTarget("cloud", SyncTarget.FOLDER, "Cloud", path = dir.resolve("cloud").toString(), vaults = listOf(vault.id))
+        syncVault(data.vault(vault.id), listOf(cloud))
+        // A laptop copies the vault, adds an entry and syncs it back.
+        val laptop = AppFolder(dir.resolve("laptop"))
+        syncVault(laptop.vault(vault.id), listOf(cloud))
+        Vault.open(laptop.vault(vault.id).storage(), trezor).use { it.add("Bank", "", "", Secret("x")) }
+        syncVault(laptop.vault(vault.id), listOf(cloud))
+
+        assertTrue(session.unlock(FolderVault(data.vault(vault.id), data) { listOf(cloud) }))
+        val deadline = System.currentTimeMillis() + 10_000
+        while (session.list.value.items.none { it.title == "Bank" } && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        assertTrue(session.list.value.items.any { it.title == "Bank" }, "synced in, and shown")
     }
 }

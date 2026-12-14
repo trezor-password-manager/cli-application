@@ -285,8 +285,15 @@ class AppSession(private val ports: AppPorts) {
         if (list.value.selectedId != id) update(typeFilter = null, selectedId = id)
     }
 
-    /** The vault changed (an item added, edited, deleted, synced): the list again, the selection kept if it's still there. */
-    fun refresh() = update()
+    /**
+     * The vault changed (an item added, edited, deleted, synced, renamed): the list again, the
+     * selection kept if it's still there; and its name.
+     */
+    fun refresh() {
+        val label = vault?.label
+        if (label != null && vaultState.value.open && vaultState.value.label != label) vaultState.value = vaultState.value.copy(label = label)
+        update()
+    }
 
     /**
      * Copies the password (a card's number) of item [id]; revealing it asks the Trezor, unless it's

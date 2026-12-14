@@ -522,35 +522,13 @@ class TuiTest {
         val saved = waitFor(terminal) { "New entry" !in it && unprotectedRow.containsMatchIn(it) }
         assertTrue(unprotectedRow.containsMatchIn(saved), saved)
 
-        // Shown, copied and edited without a confirmation; the read time is recorded.
-        assertTrue(Regex("""Last read +not recorded""").containsMatchIn(saved), saved)
-        val before = trezor.confirmations
+        // Reading it without the Trezor, and the read time: AppSessionTest.
         terminal.addInput(KeyStroke(KeyType.Enter))
         val shown = waitFor(terminal) { "unprotected" in it && revealed(it) }
         assertTrue(shown.lines().any { revealed(it) && "unprotected" in it }, shown)
-        terminal.addInput(KeyStroke(KeyType.F4))
-        val editing = waitFor(terminal) { "Edit entry" in it }
-        assertTrue(editing.lines().any { "Protect" in it && "[ ]" in it }, editing)
-        assertTrue("Change" !in editing, "the secrets are open\n$editing")
-        terminal.addInput(KeyStroke(KeyType.Escape))
-        waitFor(terminal) { "Edit entry" !in it }
-        terminal.addInput(KeyStroke(KeyType.F3))
-        val copied = waitFor(terminal) { it.lines().takeLast(2).any { l -> "copied" in l } && Regex("""Last read +\d{4}-""").containsMatchIn(it) }
-        assertTrue(Regex("""Last read +\d{4}-""").containsMatchIn(copied), copied)
-        assertEquals(before, trezor.confirmations, "nothing asked the Trezor")
-        // Both just added or read: neither is unused.
-        "unused:1".forEach { terminal.addInput(KeyStroke(it, false, false)) }
-        assertTrue("0 of 2" in waitFor(terminal) { "0 of 2" in it })
         terminal.addInput(KeyStroke(KeyType.Escape))
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
-
-        val folder = AppFolder(dir.resolve("data"))
-        Vault.open(folder.vaults().single().storage(), FakeTrezor(1, DeviceHint("dev1", "Black belt"))).use { vault ->
-            assertTrue(!vault.protectNew)
-            assertTrue(!vault.entries.single { it.title == "Forum" }.protected)
-            assertTrue(vault.entries.single { it.title == "GitHub" }.protected)
-        }
     }
 
     @Test
@@ -718,12 +696,6 @@ class TuiTest {
         assertTrue("GitHub" !in cards.lines().filter { "│" in it }.joinToString() && "Visa •••• 1111" in cards, cards)
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
-        val folder = AppFolder(dir.resolve("data"))
-        Vault.open(folder.vaults().single().storage(), FakeTrezor(1, DeviceHint("dev1", "Black belt"))).use { vault ->
-            val card = vault.entries.single { it.kind == tpm2.vault.ItemKind.CARD }
-            assertEquals("08/29", card.fields["expiry"])
-            assertEquals("4111111111111111", vault.reveal(card.id).latest.secret.fields["number"])
-        }
     }
 
     @Test
@@ -763,8 +735,6 @@ class TuiTest {
         val saved = waitFor(terminal) { "New seed" !in it && "BIP39 · 12 words" in it }
         assertTrue(saved.lines().any { "Seed" in it && "Black belt" in it && "BIP39 · 12 words" in it }, saved)
         assertTrue("F3 Copy" !in saved.lines().last(), "nothing to copy: ${saved.lines().last()}")
-        terminal.addInput(KeyStroke('c', true, false))
-        assertTrue("aren't copied" in waitFor(terminal) { "aren't copied" in it })
 
         terminal.addInput(KeyStroke(KeyType.Enter))
         val hidden = waitFor(terminal) { "Words" in it && revealed(it) }
@@ -775,20 +745,6 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { !revealed(it) }
 
-        // One that doesn't check out is saved all the same, marked not valid.
-        terminal.addInput(KeyStroke(KeyType.F7))
-        waitFor(terminal) { "Seed…" in it && "File…" in it } // the New menu
-        repeat(2) { terminal.addInput(KeyStroke(KeyType.ArrowDown)) }
-        terminal.addInput(KeyStroke(KeyType.Enter))
-        waitFor(terminal) { "New seed" in it }
-        type(terminal, "Typo")
-        tab(terminal, 3) // Protect, wallet, words
-        type(terminal, "abandon abandon abandon ")
-        assertTrue("12, 18 or 24" in waitFor(terminal) { "12, 18 or 24" in it })
-        terminal.addInput(KeyStroke(KeyType.F2))
-        val kept = waitFor(terminal) { "New seed" !in it && "BIP39 · 3 words · not valid" in it }
-        assertTrue(kept.lines().any { "Typo" in it && "Seed" in it }, kept)
-        assertTrue(kept.lines().any { "Seed" in it && "BIP39 · 3 words · not valid" in it }, "the details say so\n$kept")
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
     }
@@ -966,12 +922,6 @@ class TuiTest {
         waitFor(terminal) { "Edit entry" !in it }
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
-        folder.vault(id).let { vf ->
-            tpm2.vault.Vault.open(vf.storage(), trezor).use { vault ->
-                assertEquals(listOf("cert.pem"), vault.files.map { it.name })
-                assertEquals(tpm2.vault.sha256Of(cert), vault.files.single { it.name == "cert.pem" }.sha256, "updated to what's there")
-            }
-        }
     }
 
     @Test
@@ -1227,8 +1177,6 @@ class TuiTest {
         assertTrue("0 of 0" in gone, gone)
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
-        val folder = AppFolder(dir.resolve("data"))
-        Vault.open(folder.vaults().single().storage(), FakeTrezor(1, DeviceHint("dev1", "Black belt"))).use { assertTrue(it.entries.isEmpty()) }
     }
 
     @Test
