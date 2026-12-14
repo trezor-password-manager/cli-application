@@ -11,6 +11,8 @@ kotlin {
         commonMain.dependencies {
             api(project(":vault"))
             api(libs.coroutines.core)
+            // The browser protocol's messages (JSON).
+            implementation(libs.serialization.json)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))

@@ -20,7 +20,15 @@ data class AppConfig(
      * synced if it was before (see [syncTargets]); a new one isn't.
      */
     val syncVaults: Map<String, Boolean> = emptyMap(),
+    /** Browser extensions paired with this computer (they may ask for logins). */
+    val browsers: List<BrowserLink> = emptyList(),
 ) {
+    /** [link] paired. */
+    fun withBrowser(link: BrowserLink): AppConfig = copy(browsers = browsers.filter { it.id != link.id } + link)
+
+    /** The browser [id] unpaired: it can't ask any more. */
+    fun withoutBrowser(id: String): AppConfig = copy(browsers = browsers.filter { it.id != id })
+
     /**
      * The sync targets [vault] is synced with: all of them if its sync is on, else none.
      * [syncedBefore]: whether it was synced before sync was chosen per vault (it stays on then).
@@ -72,6 +80,13 @@ data class AppConfig(
             }
     }
 }
+
+/**
+ * A browser extension paired with this computer: its [name] (as the user allowed it), and the
+ * SHA-256 of the token it proves itself with ([tokenHash], hex: the token itself isn't kept here).
+ */
+@Serializable
+data class BrowserLink(val id: String, val name: String, val tokenHash: String, val added: Long)
 
 /** A data folder (holding `vaults/`) and the vault last opened there. */
 @Serializable
