@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import tpm2.app.asBrowserLinks
 import tpm2.app.AppLog
 import tpm2.app.AppPorts
 import tpm2.app.AppSession
@@ -1193,6 +1195,43 @@ class Gui(
         val settings = settingsFlow.value
         clipboard.clearAfterSeconds = settings.clipboardSeconds.toLong()
         AppLog.debug(settings.debugLog)
+        serveBrowsers(settings.browser)
+    }
+
+    /** Where browser extensions connect, while Tools › This computer › Browser extensions is on. */
+    @Volatile private var browserSocket: tpm2.app.BrowserSocket? = null
+
+    /** Where the socket is (the tests give their own). */
+    internal var browserSocketPath: Path = tpm2.app.BrowserSocket.defaultPath()
+
+    private fun serveBrowsers(on: Boolean) {
+        if (!on || closing) {
+            browserSocket?.close()
+            browserSocket = null
+            return
+        }
+        if (browserSocket != null) return
+        val socket = tpm2.app.BrowserSocket(browserSocketPath) {
+            tpm2.app.BrowserSession(
+                workspace.asBrowserLinks(),
+                // On the app thread, as the rest of the session (a Trezor prompt shows from there).
+                onApp = { block -> scope.async { session.block() }.await() },
+                allow = { name ->
+                    questions.confirm(
+                        "Browser extension",
+                        "“$name” asks to connect to tpm2. Once paired, it can ask for the logins of the page shown and " +
+                            "fill one in when you choose (a protected one asks the Trezor).\n\nAllow it?",
+                    )
+                },
+                now = System::currentTimeMillis,
+            )
+        }
+        try {
+            if (socket.start()) browserSocket = socket
+            else say("Browser extensions: another tpm2 answers them already.", error = false)
+        } catch (e: Exception) {
+            notices.problem(e)
+        }
     }
 
     /** Locks the vault and lets the Trezor and the clipboard go (waiting a little for what runs). */
@@ -1221,6 +1260,7 @@ class Gui(
                 executor.submit {
                     runCatching { revealed?.close() }
                     runCatching { form?.let(::closeModel); formRevealed?.close() }
+                    runCatching { browserSocket?.close() }
                     runCatching { session.lock() }
                     runCatching { device.close() }
                     clipboard.close()
@@ -1320,6 +1360,9 @@ class Gui(
             Show details: the selected item under the list; off, the list takes the room.
             Clear copied passwords: seconds a copied password stays in the clipboard (${Settings.MIN_CLIPBOARD_SECONDS}–${Settings.MAX_CLIPBOARD_SECONDS}).
             Debug detail: more in the log, to find a problem; never secrets.
+            Browser extensions: an extension may pair (you allow it), then ask for the logins of the
+            page shown; a password goes only to its own site, through the Trezor if protected.
+            Run tpm2 browser install once. Paired browsers: Remove, and it can't ask any more.
         """.trimIndent()
 
         val GENERATOR_HELP = """

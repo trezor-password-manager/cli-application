@@ -192,6 +192,10 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   lists it ("Trash ✕" before F6), F5 restores, F8 deletes for good (asking first), Item › Delete all
   in the trash. A trash mark on entries and files in the vault (it syncs; the latest move wins),
   never emptied on its own; a password's attached files stay. Vault, core and TUI on `main`.
+- **Browser extensions** (done, the app's side): Tools › This computer › Browser extensions starts
+  the socket (`BrowserSocket`, protocol in docs/browser-protocol.md); pairing asks; paired browsers
+  listed there with Remove; `tpm2 browser-host` and `tpm2 browser install` in the CLI. The TUI
+  serves it too. Next: the extension itself.
 - **Copy username** (done): in the Item menu and a row's right-click menu, Ctrl+B (core command, on
   `main`; the TUI has it too).
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same

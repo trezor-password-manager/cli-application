@@ -139,6 +139,24 @@ fun ComputerSettingsWindow(gui: Gui, model: ComputerSettingsModel) {
             Text("  seconds", Modifier.padding(top = 5.dp), color = colors.onSurfaceVariant)
         }
         CheckRow("Debug detail in the log", s.on(ComputerSettingsModel.Switch.DEBUG_LOG)) { model.set(ComputerSettingsModel.Switch.DEBUG_LOG, it) }
+        CheckRow(
+            "Browser extensions", s.on(ComputerSettingsModel.Switch.BROWSER),
+            after = "may pair, then fill in logins (tpm2 browser install)",
+        ) { model.set(ComputerSettingsModel.Switch.BROWSER, it) }
+        // The paired browsers, each with Remove (at once: it can't ask any more).
+        val browsers by model.browsers.collectAsState()
+        if (browsers.isNotEmpty()) {
+            FormRow("Paired browsers", colors.onSurface, WIDE_NAME) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (b in browsers) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(b.name, Modifier.width(220.dp))
+                            LookButton("Remove", { model.unpair(b.id) }, labelColor = colors.error)
+                        }
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(6.dp))
         PathRow("Settings", gui.configPath)
         PathRow("Log", gui.logPath)

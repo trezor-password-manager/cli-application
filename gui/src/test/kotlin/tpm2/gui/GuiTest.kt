@@ -29,6 +29,9 @@ import kotlin.io.path.writeBytes
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
@@ -725,6 +728,49 @@ class GuiTest {
         gui.key(tpm2.app.Key.Ctrl('a'), inList = true)
         assertEquals(emptySet(), gui.session.list.value.marked)
         gui.close()
+    }
+
+    @Test
+    fun aBrowserExtensionPairsOnceAllowedAndIsListed() = runComposeUiTest {
+        val gui = started()
+        gui.browserSocketPath = dir.resolve("run").resolve("browser.sock")
+        setContent { MainContent(gui) }
+        // Tools › This computer › Browser extensions: on, saved: the socket's there.
+        gui.command(tpm2.app.CommandId.SETTINGS)
+        waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value is tpm2.app.ComputerSettingsModel }
+        val computer = gui.settingsWindow.value as tpm2.app.ComputerSettingsModel
+        computer.set(tpm2.app.ComputerSettingsModel.Switch.BROWSER, true)
+        gui.computerSettingsAction(tpm2.app.ComputerSettingsModel.Action.SAVE)
+        waitUntil(timeoutMillis = 5_000) { java.nio.file.Files.exists(gui.browserSocketPath) }
+        // An extension: hello, then asks to pair; tpm2 asks the user.
+        val channel = java.nio.channels.SocketChannel.open(java.net.UnixDomainSocketAddress.of(gui.browserSocketPath))
+        val keys = tpm2.vault.SecureChannel.keyPair()
+        tpm2.app.BrowserSocket.writeFrame(channel, """{"type":"hello","key":"${java.util.Base64.getEncoder().encodeToString(keys.publicKey)}"}""")
+        val hello = kotlinx.serialization.json.Json.parseToJsonElement(tpm2.app.BrowserSocket.readFrame(channel)!!).jsonObject
+        val theirs = java.util.Base64.getDecoder().decode(hello["key"]!!.jsonPrimitive.content)
+        val key = tpm2.vault.SecureChannel.sharedKey(keys, theirs, keys.publicKey + theirs, tpm2.app.BrowserProtocol.INFO)
+        val (iv, data) = tpm2.vault.SecureChannel.encrypt(key, """{"action":"associate","name":"Firefox on test"}""".encodeToByteArray(), "tpm2-browser/1 request 0".encodeToByteArray())
+        val enc = java.util.Base64.getEncoder()
+        val answer = java.util.concurrent.CompletableFuture.supplyAsync {
+            tpm2.app.BrowserSocket.writeFrame(channel, """{"type":"message","iv":"${enc.encodeToString(iv)}","data":"${enc.encodeToString(data)}"}""")
+            tpm2.app.BrowserSocket.readFrame(channel)!!
+        }
+        waitUntil(timeoutMillis = 5_000) { (gui.ask.value as? Ask.Confirm)?.title == "Browser extension" }
+        assertTrue("“Firefox on test”" in (gui.ask.value as Ask.Confirm).text)
+        (gui.ask.value as Ask.Confirm).answer.complete(true)
+        assertTrue("\"type\":\"message\"" in answer.get(5, java.util.concurrent.TimeUnit.SECONDS))
+        channel.close()
+        assertEquals(listOf("Firefox on test"), gui.workspace.browsers.map { it.name })
+        // Listed in This computer, with Remove.
+        gui.command(tpm2.app.CommandId.SETTINGS)
+        waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value is tpm2.app.ComputerSettingsModel }
+        waitForIdle()
+        onNodeWithText("Firefox on test").assertExists()
+        onNodeWithText("Remove").performClick()
+        waitUntil(timeoutMillis = 5_000) { gui.workspace.browsers.isEmpty() }
+        gui.computerSettingsAction(tpm2.app.ComputerSettingsModel.Action.CANCEL)
+        gui.close()
+        assertFalse(java.nio.file.Files.exists(gui.browserSocketPath), "closed with the app")
     }
 
     @Test
