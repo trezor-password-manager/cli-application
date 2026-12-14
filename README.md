@@ -472,7 +472,7 @@ yet, F7 in the dialog creates one.
 │Username  pavel                               Versions   2 (F2 shows them)    │
 │URL       https://github.com/login            Protected  yes                  │
 └──────────────────────────────────────────────────────────────── ⇅ Syncing… ──┘
-F1 Help F2 Reveal F3 Copy password F4 Edit F7 New F8 Delete F9 Settings    F10 Quit
+F1 Help F2 Reveal F3 Copy password F4 Edit F8 Delete F9 Settings           F10 Quit
 ```
 
 **Menus**, as in KeePassXC: *Vault* (open or change, import, sync now, lock, the vault's settings,
