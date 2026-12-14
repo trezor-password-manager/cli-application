@@ -53,6 +53,32 @@ class BrowserCommandsTest {
     }
 
     @Test
+    fun startedAsTheBrowserStartsItItsStdoutCarriesOnlyTheMessages() {
+        val runtime = dir.resolve("runtime")
+        val links = object : BrowserLinks {
+            override val links = emptyList<BrowserLink>()
+            override fun add(link: BrowserLink) {}
+            override fun remove(id: String) {}
+        }
+        BrowserSocket(runtime.resolve("tpm2").resolve("browser.sock")) { BrowserSession(links, { error("not asked") }, { false }, { 0L }) }.use { socket ->
+            assertTrue(socket.start())
+            val javaCommand = ProcessHandle.current().info().command().get()
+            // As Firefox starts it: the manifest's path and the extension's ID after it.
+            val process = ProcessBuilder(javaCommand, "-cp", System.getProperty("java.class.path"), "tpm2.cli.MainKt", "browser-host", "/home/x/.mozilla/native-messaging-hosts/tpm2.json", "browser@tpm2")
+                .apply { environment()["XDG_RUNTIME_DIR"] = runtime.toString(); environment()["XDG_CONFIG_HOME"] = dir.resolve("config").toString() }
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+            val key = java.util.Base64.getEncoder().encodeToString(tpm2.vault.SecureChannel.keyPair().publicKey)
+            process.outputStream.use { it.write(framed("""{"type":"hello","key":"$key"}""")) }
+            val out = process.inputStream.readAllBytes()
+            assertEquals(0, process.waitFor())
+            val answers = messages(out)
+            assertEquals(1, answers.size, "only the answer on stdout: ${String(out)}")
+            assertTrue("\"app\":\"tpm2\"" in answers.single(), answers.single())
+        }
+    }
+
+    @Test
     fun nobodyListeningIsSaidOnce() {
         val out = ByteArrayOutputStream()
         BrowserHostCommand.relay(ByteArrayInputStream(framed("{}")), out, dir.resolve("none.sock"))

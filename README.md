@@ -456,7 +456,7 @@ paired extension proves itself with a token whose hash only is kept here. It get
 usernames of the logins for the page's site, never their secrets; a password (and 2FA code) only
 for a login of that site, when it asks to fill one, through the Trezor if it's protected; tpm2
 says so each time. Details: [docs/browser-protocol.md](docs/browser-protocol.md). The extension
-itself comes next.
+(Firefox 130+, Chrome 133+) is in `browser/extension`; how to load it: its README.
 
 ### Recovery and caveats
 
