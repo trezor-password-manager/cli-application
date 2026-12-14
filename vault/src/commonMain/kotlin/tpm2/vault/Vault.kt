@@ -524,6 +524,9 @@ class Vault private constructor(
     }
 
     private fun newEntry(new: NewEntry, now: Long): StoredEntry {
+        // An import's own dates, if it has them: never later than now, nor created after changed.
+        val modified = new.modified?.coerceIn(1, now) ?: now
+        val created = new.created?.coerceIn(1, modified) ?: modified
         val id = secureRandomBytes(16).toHexString()
         val privateKey = secureRandomBytes(32)
         try {
@@ -535,7 +538,7 @@ class Vault private constructor(
                 username = new.username,
                 url = Urls.joined(new.url),
                 publicNote = new.publicNote,
-                modified = now,
+                modified = modified,
                 passwordFingerprint = "",
                 noteFingerprint = "",
                 author = author,
@@ -543,7 +546,7 @@ class Vault private constructor(
             ).withSecrets(id, publicKey, new.secret, new.protected ?: protectNew)
             return StoredEntry(
                 id = id,
-                created = now,
+                created = created,
                 key = wrap(privateKey, label),
                 keyAt = now,
                 publicKey = publicKey.toHexString(),

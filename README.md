@@ -731,7 +731,7 @@ tpm2 import bitwarden_export.json
 
 Supported: **Bitwarden** — the unencrypted `.json` export (all item types) and the `.csv` export
 (logins and secure notes only). The name becomes the title, the URIs the URLs, the folder the public
-note. Cards become cards (holder, number, expiry, CVC). Notes, TOTP seed, custom
+note; from the `.json`, the item's creation and last change dates come along (the list sorts by them). Cards become cards (holder, number, expiry, CVC). Notes, TOTP seed, custom
 fields and the details of identities and SSH keys go into the secret note. Delete the export file afterwards: it holds all passwords unencrypted.
 
 The commands follow the settings in the data folder: with privacy mode on, a password is typed

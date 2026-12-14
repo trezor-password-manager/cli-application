@@ -16,7 +16,8 @@ data class ImportResult(val entries: List<NewEntry>, val skipped: List<String> =
  * Reads Bitwarden exports ("File > Export vault"): the unencrypted `.json` (preferred, it contains
  * every item type) or the `.csv` (logins and secure notes only).
  *
- * Mapping: name → title, URIs → URLs (one per line), folder → public note (so it's searchable). Cards become
+ * Mapping: name → title, URIs → URLs (one per line), folder → public note (so it's searchable),
+ * the JSON's creation and revision dates → when the entry was created and changed (the CSV has none). Cards become
  * card items. Everything else that may be sensitive goes into the secret note: notes, TOTP seed,
  * custom fields, the details of identities, SSH keys and cards whose number isn't one.
  */
@@ -105,10 +106,17 @@ object BitwardenImport {
                 importId = item.string("id").ifEmpty { null }?.let { "bitwarden:$it" },
                 kind = kind,
                 fields = fields,
+                created = time(item.string("creationDate")),
+                modified = time(item.string("revisionDate")),
             )
         }
         return ImportResult(entries, skipped)
     }
+
+    /** An ISO-8601 time ("2021-05-12T10:22:33.123Z") in ms; `null` if there's none or it isn't one. */
+    @OptIn(kotlin.time.ExperimentalTime::class)
+    private fun time(text: String): Long? = text.takeIf { it.isNotBlank() }
+        ?.let { runCatching { kotlin.time.Instant.parse(it.trim()).toEpochMilliseconds() }.getOrNull() }
 
     /** A card's public and secret fields; `null` if its number isn't a card number (8 to 19 digits). */
     private fun card(card: JsonObject): Pair<Map<String, String>, Map<String, String>>? {

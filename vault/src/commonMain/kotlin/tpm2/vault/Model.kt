@@ -118,6 +118,9 @@ data class NewEntry(
     val kind: ItemKind = ItemKind.LOGIN,
     /** A card's or seed's public fields (see [ItemFields]); its secret ones are in [Secret.fields]. */
     val fields: Map<String, String> = emptyMap(),
+    /** When it was created and last changed where it came from (an import), in ms; `null`: now. */
+    val created: Long? = null,
+    val modified: Long? = null,
 )
 
 /** An entry's secret part. Each reveal must be confirmed on the device. */
