@@ -22,7 +22,7 @@ class CommandsTest {
     fun menusAreGroupedAndFollowTheState() {
         val item = Commands.menu(MenuId.ITEM, open)
         assertEquals(
-            listOf("Reveal", "Copy password", null, "Edit…", "Delete…"),
+            listOf("Reveal", "Copy password", "Copy username", null, "Edit…", "Delete…"),
             item.map { (it as? MenuLine.Item)?.label },
         )
         val copy = item.filterIsInstance<MenuLine.Item>().single { it.command.id == CommandId.COPY_PASSWORD }
