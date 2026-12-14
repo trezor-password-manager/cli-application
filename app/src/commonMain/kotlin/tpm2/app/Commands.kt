@@ -16,6 +16,8 @@ enum class CommandId {
 
     // Item: the selected one (also its context menu)
     REVEAL, COPY_PASSWORD, COPY_USERNAME, EDIT, DELETE,
+    // Several items at once: Ins (or Ctrl+click) toggles one, Ctrl+A all those shown
+    SELECT, SELECT_ALL,
 
     // View
     SHOW_ALL, SHOW_PASSWORDS, SHOW_CARDS, SHOW_SEEDS, SHOW_FILES, NEXT_TYPE,
@@ -63,6 +65,12 @@ data class CommandState(
     val showTime: Boolean = false,
     val showKeyBar: Boolean = true,
     val privacy: Boolean = true,
+    /** How many items are selected (marked) for doing at once; 0: none, the commands act on [selected]. */
+    val marked: Int = 0,
+    /** Whether the item at the cursor is marked. */
+    val selectedMarked: Boolean = false,
+    /** Whether every item shown is marked. */
+    val allMarked: Boolean = false,
 )
 
 class Command(
@@ -122,7 +130,7 @@ object Commands {
 
         // Not on the key bar: it isn't about the selected item (the bar's keys are); the New menu has it.
         Command(
-            CommandId.NEW, null, 0, { "New…" }, listOf(Shortcut(Key.F(7)), Shortcut(Key.Insert, listOnly = true)),
+            CommandId.NEW, null, 0, { "New…" }, listOf(Shortcut(Key.F(7))),
             enabled = { it.vaultOpen },
         ),
         Command(CommandId.NEW_PASSWORD, MenuId.NEW, 0, { "Password…" }, enabled = { it.vaultOpen }),
@@ -134,27 +142,36 @@ object Commands {
             CommandId.REVEAL, MenuId.ITEM, 0, { if (it.selected == ItemKind.FILE) "Export…" else "Reveal" },
             listOf(Shortcut(Key.F(2)), Shortcut(Key.Enter, listOnly = true)),
             keyBar = { if (it.selected == ItemKind.FILE) "Export" else "Reveal" },
-            enabled = { it.selected != null },
+            enabled = { it.selected != null && it.marked == 0 },
         ),
         Command(
             CommandId.COPY_PASSWORD, MenuId.ITEM, 0, { if (it.selected == ItemKind.CARD) "Copy number" else "Copy password" },
             listOf(Shortcut(Key.F(3)), Shortcut(Key.Ctrl('c'), listOnly = true)),
             keyBar = { if (it.selected == ItemKind.CARD) "Copy number" else "Copy password" },
-            enabled = { it.selected == ItemKind.LOGIN || it.selected == ItemKind.CARD },
+            enabled = { (it.selected == ItemKind.LOGIN || it.selected == ItemKind.CARD) && it.marked == 0 },
             refusal = { if (it.selected == ItemKind.SEED) "Seeds aren't copied: F2 shows the words to write down." else null },
         ),
         // A password's username (not secret: no Trezor), as KeePassXC's Ctrl+B.
         Command(
             CommandId.COPY_USERNAME, MenuId.ITEM, 0, { "Copy username" }, listOf(Shortcut(Key.Ctrl('b'), listOnly = true)),
-            enabled = { it.selected == ItemKind.LOGIN },
+            enabled = { it.selected == ItemKind.LOGIN && it.marked == 0 },
         ),
         Command(
             CommandId.EDIT, MenuId.ITEM, 1, { "Edit…" }, listOf(Shortcut(Key.F(4))), keyBar = { "Edit" },
+            enabled = { it.selected != null && it.marked == 0 },
+        ),
+        Command(
+            CommandId.DELETE, MenuId.ITEM, 1, { if (it.marked > 0) "Delete ${itemsText(it.marked)}…" else "Delete…" },
+            listOf(Shortcut(Key.F(8)), Shortcut(Key.Delete, listOnly = true)),
+            keyBar = { if (it.marked > 0) "Delete ${itemsText(it.marked)}" else "Delete" }, enabled = { it.selected != null || it.marked > 0 }, danger = true,
+        ),
+        Command(
+            CommandId.SELECT, MenuId.ITEM, 2, { if (it.selectedMarked) "Unselect" else "Select" }, listOf(Shortcut(Key.Insert, listOnly = true)),
             enabled = { it.selected != null },
         ),
         Command(
-            CommandId.DELETE, MenuId.ITEM, 1, { "Delete…" }, listOf(Shortcut(Key.F(8)), Shortcut(Key.Delete, listOnly = true)),
-            keyBar = { "Delete" }, enabled = { it.selected != null }, danger = true,
+            CommandId.SELECT_ALL, MenuId.ITEM, 2, { if (it.allMarked) "Select none" else "Select all shown" }, listOf(Shortcut(Key.Ctrl('a'), listOnly = true)),
+            enabled = { it.vaultOpen },
         ),
 
         kindChoice(CommandId.SHOW_ALL, null, "All items"),
@@ -182,7 +199,9 @@ object Commands {
     fun menu(menu: MenuId, state: CommandState): List<MenuLine> {
         val lines = mutableListOf<MenuLine>()
         var group: Int? = null
-        for (c in all.filter { it.menu == menu }) {
+        // Items marked: the item menu (a row's right-click menu too) is what's done to all of them.
+        val shown = all.filter { it.menu == menu && (menu != MenuId.ITEM || state.marked == 0 || it.id in FOR_MARKED) }
+        for (c in shown) {
             if (group != null && c.group != group) lines += MenuLine.Separator
             group = c.group
             lines += MenuLine.Item(c, c.label(state), c.shortcutText, c.enabled(state), c.checked?.invoke(state))
@@ -195,6 +214,12 @@ object Commands {
         .filter { it.enabled(state) }
         .mapNotNull { c -> c.keyBarLabel(state)?.let { label -> c.fKey?.let { BarKey(c.id, it, label, c.danger) } } }
         .sortedBy { it.key.n }
+
+    /** What the item menu offers while items are marked. */
+    private val FOR_MARKED = setOf(CommandId.DELETE, CommandId.SELECT_ALL)
+
+    /** "1 item", "3 items". */
+    fun itemsText(n: Int) = if (n == 1) "1 item" else "$n items"
 
     /** Why [key] does nothing now, if its command says (e.g. Ctrl+C on a seed); [inList] as for [forKey]. */
     fun refusal(key: Key, state: CommandState, inList: Boolean): String? =

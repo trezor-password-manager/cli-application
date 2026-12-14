@@ -574,6 +574,9 @@ private class TuiApp(
         showTime = settings.showTime,
         showKeyBar = settings.showKeyBar,
         privacy = settings.privacyMode,
+        marked = session.list.value.marked.size,
+        selectedMarked = selected()?.id in session.list.value.marked,
+        allMarked = session.list.value.let { it.items.isNotEmpty() && it.marked.size == it.items.size },
     )
 
     /** The F-key bar for the selected item: the enabled commands with an F-key. */
@@ -639,6 +642,18 @@ private class TuiApp(
             CommandId.COPY_USERNAME -> selected()?.let { session.copyUsername(it.id) }
             CommandId.EDIT -> edit()
             CommandId.DELETE -> delete()
+            CommandId.SELECT -> selected()?.let { e ->
+                session.toggleMark(e.id)
+                // On to the next row, as in Midnight Commander: Ins Ins Ins marks a run.
+                val next = (table.selectedRow + 1).coerceAtMost(table.tableModel.rowCount - 1)
+                drawList()
+                if (next >= 0) table.selectedRow = next
+                moved()
+            }
+            CommandId.SELECT_ALL -> {
+                session.markAll()
+                drawList()
+            }
             CommandId.NEW -> add()
             CommandId.NEW_PASSWORD -> add(ItemKind.LOGIN)
             CommandId.NEW_CARD -> add(ItemKind.CARD)
@@ -751,9 +766,12 @@ private class TuiApp(
             fit(if (i != sort.column) name else if (name.length + 1 <= widths[i]) name + arrow else name.take(widths[i] - 1) + arrow, widths[i])
         }.toTypedArray())
         for (e in shown) {
+            val marked = e.id in list.marked
             model.addRow(
                 ListColumns.cells(e, settings.showTime).mapIndexed { i, cell ->
-                    fit(if (i == ListColumns.VERSIONS) cell.padStart(VERSIONS_WIDTH) else cell, widths[i])
+                    // A marked row: ▶ before its title (Ins toggles it, Ctrl+A all).
+                    val text = if (i == TITLE_COLUMN && marked) "▶ $cell" else cell
+                    fit(if (i == ListColumns.VERSIONS) text.padStart(VERSIONS_WIDTH) else text, widths[i])
                 },
             )
         }
@@ -971,6 +989,15 @@ private class TuiApp(
     }
 
     private fun delete() {
+        val marked = session.list.value.marked
+        if (marked.isNotEmpty()) {
+            val n = tpm2.app.Commands.itemsText(marked.size)
+            if (!confirmDelete(gui, "Delete", "Delete $n (their histories, and the encrypted files)?\nThis cannot be undone.")) return
+            val done = session.deleteMarked()
+            message("Deleted ${tpm2.app.Commands.itemsText(done)}")
+            drawList()
+            return
+        }
         val entry = selected() ?: return
         if (entry.kind == ItemKind.FILE) return deleteFile()
         if (confirmDeleteEntry(gui, entry)) remove(entry)
