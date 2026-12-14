@@ -75,12 +75,68 @@ class ItemFormModelTest {
         assertEquals("Visa •••• 1111", card.title)
         assertEquals("08/25", card.fields[ItemFields.EXPIRY])
 
-        // Editing starts from its revealed secrets.
+        // Editing a protected card: its public fields at once, without the Trezor; the secrets hidden.
+        val before = trezor.confirmations
         val edit = CardFormModel(session, card, privacy = false, protectNew = true, year = 2026, month = 12)
         assertTrue(edit.start())
-        assertEquals("4111 1111 1111 1111" to "123", edit.state.value.value(ItemFields.NUMBER) to edit.state.value.value(ItemFields.CVV))
-        assertTrue("F8 Delete" in edit.state.value.keys.map { "F${it.fKey} ${it.label}" })
+        assertEquals(before, trezor.confirmations, "nothing revealed")
+        assertFalse(edit.state.value.revealed)
+        assertEquals("", edit.state.value.value(ItemFields.NUMBER))
+        assertEquals("Visa •••• 1111", edit.hiddenText(ItemFields.NUMBER))
+        assertEquals(listOf("F1 Help", "F2 Save", "F4 Reveal", "F8 Delete", "F10 Cancel"), edit.state.value.keys.map { "F${it.fKey} ${it.label}" })
+        edit.set(ItemFields.HOLDER, "PAVEL")
+        edit.set(ItemFields.EXPIRY, "09/31")
+        assertTrue(edit.save())
+        val saved = session.list.value.items.single { it.id == card.id }
+        assertEquals(mapOf(ItemFields.HOLDER to "PAVEL", ItemFields.EXPIRY to "09/31", ItemFields.LAST4 to "1111", ItemFields.BRAND to "VISA"), saved.fields)
         edit.close()
+
+        // Reveal: the secrets filled in, what was typed meanwhile kept.
+        val again = CardFormModel(session, saved, privacy = false, protectNew = true, year = 2026, month = 12)
+        assertTrue(again.start())
+        again.set(ItemFields.HOLDER, "P. N.")
+        assertTrue(again.reveal())
+        assertEquals("4111 1111 1111 1111" to "123", again.state.value.value(ItemFields.NUMBER) to again.state.value.value(ItemFields.CVV))
+        assertEquals("P. N.", again.state.value.value(ItemFields.HOLDER))
+        assertTrue(again.save())
+        again.close()
+        val revealed = session.reveal(card.id)!!
+        assertEquals("123", revealed.latest.secret.fields[ItemFields.CVV], "the secrets kept")
+        revealed.close()
+    }
+
+    @Test
+    fun aSeedsWalletIsChangedWithoutRevealingAndUnprotectingRevealsFirst() = runBlocking {
+        val form = SeedFormModel(session, null, privacy = false)
+        form.start()
+        form.set(ItemFields.MNEMONIC, "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about")
+        assertTrue(form.save())
+        val seed = session.list.value.selected!!
+        val before = trezor.confirmations
+        val edit = SeedFormModel(session, seed, privacy = false)
+        assertTrue(edit.start())
+        assertEquals("12 words, hidden", edit.hiddenText(ItemFields.MNEMONIC))
+        edit.set(ItemFields.WALLET, "Model T")
+        assertTrue(edit.save())
+        assertEquals(before, trezor.confirmations, "no confirmation")
+        val saved = session.list.value.items.single { it.id == seed.id }
+        assertEquals("Model T", saved.fields[ItemFields.WALLET])
+        assertEquals("12", saved.fields[ItemFields.WORDS], "the rest kept")
+        edit.close()
+        // Unprotecting needs the secrets: saving reveals them first.
+        val open = SeedFormModel(session, saved, privacy = false)
+        assertTrue(open.start())
+        open.setProtect(false)
+        assertTrue(open.save())
+        assertTrue(open.state.value.revealed)
+        assertFalse(session.list.value.items.single { it.id == seed.id }.protected)
+        open.close()
+        // Unprotected: it opens revealed.
+        val plain = SeedFormModel(session, session.list.value.items.single { it.id == seed.id }, privacy = false)
+        assertTrue(plain.start())
+        assertTrue(plain.state.value.revealed)
+        assertTrue(plain.state.value.value(ItemFields.MNEMONIC).startsWith("abandon"))
+        plain.close()
     }
 
     @Test

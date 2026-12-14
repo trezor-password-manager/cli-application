@@ -552,6 +552,12 @@ four digits. The brand, last four digits, expiry and holder are readable once th
 the list, searchable); the number, CVC and PIN are sealed like a password. F3 copies the number; in
 the revealed card F5 copies the CVC. Bitwarden imports bring cards along as cards.
 
+**Editing a card or a seed** (F4) changes its public fields right away, without the Trezor: the
+title, *Protect*, the public note, a card's expiry and holder, a seed's wallet. The secrets (a
+card's number, CVC, PIN, a seed's words and passphrase, the secret note) stay hidden until F4
+*Reveal* (one confirmation; none for an unprotected one, which opens revealed), as a password's
+do until Change or Reveal. Saving keeps hidden secrets as they are.
+
 **Seeds.** A Trezor's recovery seed: BIP39 (12, 18 or 24 words; Trezor Model One, Model T, Safe and
 others) or SLIP39 Shamir shares (20 or 33 words each, one after another, as many as you keep), with
 an optional passphrase and which wallet it's of. As you type a word, the words it may be show under

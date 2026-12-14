@@ -88,6 +88,19 @@ internal abstract class ItemDialog(
     protected val noteName = fieldName("", Colors.secret)
     protected val error = ErrorLabel()
 
+    /** The rows: laid out again when the secrets are revealed (hidden, a row says so, with Reveal). */
+    protected val form = Form()
+    private var builtRevealed: Boolean? = null
+
+    /** Lays out the rows: the secrets' fields if [revealed], else [hidden] in their place. */
+    protected abstract fun Form.rows(revealed: Boolean)
+
+    /** A hidden secret's row: what it says (e.g. a card's last digits), and Reveal. */
+    protected fun hidden(field: String): Component = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
+        addComponent(hint(model.hiddenText(field)))
+        addComponent(KeyButton("Reveal") { press(ItemFormModel.Action.REVEAL) })
+    }
+
     /** The secrets masked in privacy mode (until F4 shows them). */
     protected abstract val maskable: List<EditField>
 
@@ -116,7 +129,15 @@ internal abstract class ItemDialog(
         maskable.forEach { it.setMask(mask) }
         if (protect.isChecked != s.protect) protect.setChecked(s.protect)
         noteName.text = s.noteLabel
+        if (model.entry != null) showsSecrets = s.revealed
+        // The keys first: refitting makes room for them.
         setKeys(*s.keys.map { key -> Key(KeyType.entries[KeyType.F1.ordinal + key.fKey - 1], key.label) { press(key.action) }.apply { if (key.danger) danger() } }.toTypedArray())
+        if (s.revealed != builtRevealed) {
+            builtRevealed = s.revealed
+            form.removeAllComponents()
+            form.rows(s.revealed)
+            refit()
+        }
         typed()
     }
 
@@ -126,6 +147,12 @@ internal abstract class ItemDialog(
         when (action) {
             ItemFormModel.Action.HELP -> help()
             ItemFormModel.Action.SAVE -> act { model.save() }
+            ItemFormModel.Action.REVEAL -> {
+                act { model.reveal() }
+                draw()
+                // Revealed, not changed.
+                rebase(*(model.secretFields + ItemFormModel.NOTE).mapNotNull { boxes[it] }.toTypedArray())
+            }
             ItemFormModel.Action.SHOW, ItemFormModel.Action.HIDE -> model.toggleMask()
             ItemFormModel.Action.DELETE -> model.entry?.let { entry ->
                 if (confirmDeleteEntry(textGUI as WindowBasedTextGUI, entry)) model.delete()
@@ -173,38 +200,49 @@ internal class CardDialog(private val card: CardFormModel, act: (suspend () -> U
     private val pin = EditField(TerminalSize(13, 1)).apply { secret = true; setValidationPattern(Regex("[0-9]{0,12}").toPattern()) }
     override val maskable = listOf(number, cvv, pin)
 
+    private val title = bind(ItemFormModel.TITLE, field())
+    private val holder = bind(ItemFields.HOLDER, field())
+    private val publicNote = bind(ItemFormModel.PUBLIC_NOTE, field(rows = 2))
+    private val secretNote = bind(ItemFormModel.NOTE, field(rows = 3).apply { secret = true })
+
+    private fun short(vararg parts: Component) = Panel(LinearLayout(Direction.HORIZONTAL)).apply { parts.forEach(::addComponent) }
+    private val numberRow = short(number, check)
+    private val expiryRow = short(expiry, expiryHint)
+    private val cvvRow = short(cvv)
+    private val pinRow = short(pin)
+
+    override fun Form.rows(revealed: Boolean) {
+        row("Title", Colors.title, title)
+        row("Protect", null, protect)
+        note(EmptySpace())
+        row("Number", Colors.secret, if (revealed) numberRow else hidden(ItemFields.NUMBER))
+        row("Expires", Colors.username, expiryRow)
+        row("Holder", Colors.username, holder)
+        if (revealed) {
+            row("CVC", Colors.secret, cvvRow)
+            row("PIN", Colors.secret, pinRow)
+        } else {
+            row("CVC, PIN", Colors.secret, hint("hidden"))
+        }
+        note(EmptySpace())
+        row("Public note", Colors.note, publicNote)
+        row(noteName, if (revealed) secretNote else hint("hidden"))
+    }
+
     init {
-        if (card.entry != null) showsSecrets = true
-        val title = bind(ItemFormModel.TITLE, field())
         // As it's typed: the number in groups of four, the expiry as MM/YY.
         bind(ItemFields.NUMBER, number) { changed -> formatDigits(number, PaymentCard.MAX_DIGITS, PaymentCard::grouped, changed) }
         bind(ItemFields.EXPIRY, expiry) { changed -> formatDigits(expiry, 4, ::expiryText, changed) }
-        val holder = bind(ItemFields.HOLDER, field())
         bind(ItemFields.CVV, cvv)
         bind(ItemFields.PIN, pin)
-        val publicNote = bind(ItemFormModel.PUBLIC_NOTE, field(rows = 2))
-        val secretNote = bind(ItemFormModel.NOTE, field(rows = 3).apply { secret = true })
-        fun short(vararg parts: Component) = Panel(LinearLayout(Direction.HORIZONTAL)).apply { parts.forEach(::addComponent) }
-        val form = Form().apply {
-            row("Title", Colors.title, title)
-            row("Protect", null, protect)
-            note(EmptySpace())
-            row("Number", Colors.secret, short(number, check))
-            row("Expires", Colors.username, short(expiry, expiryHint))
-            row("Holder", Colors.username, holder)
-            row("CVC", Colors.secret, short(cvv))
-            row("PIN", Colors.secret, short(pin))
-            note(EmptySpace())
-            row("Public note", Colors.note, publicNote)
-            row(noteName, secretNote)
-        }
+        draw() // the rows first: the window focuses the first field when laid out
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 addComponent(form, FILL)
                 addComponent(error)
             },
         )
-        draw()
+        draw() // the keys (laying out cleared them)
     }
 
     /** The number's brand and what looks wrong; under the expiry, MM/YY or "expired". */
@@ -231,7 +269,11 @@ internal class CardDialog(private val card: CardFormModel, act: (suspend () -> U
         ),
         listOfNotNull(
             "F2" to "save",
-            if (model.state.value.privacy) "F4" to "show or hide the number, CVC and PIN" else null,
+            when {
+                model.entry != null -> "F4" to "reveal the number, CVC, PIN and note to change them\n(confirm, if protected); then show or hide them"
+                model.state.value.privacy -> "F4" to "show or hide the number, CVC and PIN"
+                else -> null
+            },
             if (model.entry != null) "F8" to "delete the card (asks first)" else null,
             "F10, Esc" to "cancel",
         ),
@@ -261,25 +303,33 @@ internal class SeedDialog(private val seed: SeedFormModel, act: (suspend () -> U
     private val passphrase = field().apply { secret = true }
     override val maskable = listOf(passphrase)
 
-    init {
-        showsSecrets = true // the words are typed in plain sight: a red frame
-        val title = bind(ItemFormModel.TITLE, field())
-        val wallet = bind(ItemFields.WALLET, field())
-        bind(ItemFields.MNEMONIC, words)
-        words.afterKey = { typed() }
-        bind(ItemFields.PASSPHRASE, passphrase)
-        val publicNote = bind(ItemFormModel.PUBLIC_NOTE, field())
-        val secretNote = bind(ItemFormModel.NOTE, field(rows = 2).apply { secret = true })
-        val form = Form().apply {
-            row("Title", Colors.title, title)
-            row("Protect", null, protect)
-            row("Wallet", Colors.username, wallet)
+    private val title = bind(ItemFormModel.TITLE, field())
+    private val wallet = bind(ItemFields.WALLET, field())
+    private val publicNote = bind(ItemFormModel.PUBLIC_NOTE, field())
+    private val secretNote = bind(ItemFormModel.NOTE, field(rows = 2).apply { secret = true })
+
+    override fun Form.rows(revealed: Boolean) {
+        row("Title", Colors.title, title)
+        row("Protect", null, protect)
+        row("Wallet", Colors.username, wallet)
+        if (revealed) {
             row("Words", Colors.secret, words)
             note(status)
             row("Passphrase", Colors.secret, passphrase)
-            row("Public note", Colors.note, publicNote)
-            row(noteName, secretNote)
+        } else {
+            row("Words", Colors.secret, hidden(ItemFields.MNEMONIC))
+            row("Passphrase", Colors.secret, hint("hidden"))
         }
+        row("Public note", Colors.note, publicNote)
+        row(noteName, if (revealed) secretNote else hint("hidden"))
+    }
+
+    init {
+        showsSecrets = true // the words are typed in plain sight: a red frame
+        bind(ItemFields.MNEMONIC, words)
+        words.afterKey = { typed() }
+        bind(ItemFields.PASSPHRASE, passphrase)
+        draw() // the rows first: the window focuses the first field when laid out
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 addComponent(form, FILL)
@@ -288,7 +338,7 @@ internal class SeedDialog(private val seed: SeedFormModel, act: (suspend () -> U
                 BACKUP_ADVICE.forEach { addComponent(hint(it)) }
             },
         )
-        draw()
+        draw() // the keys (laying out cleared them)
     }
 
     /** While a word is typed: the words it may be (Tab completes); otherwise whether the seed checks out. */
@@ -326,7 +376,11 @@ internal class SeedDialog(private val seed: SeedFormModel, act: (suspend () -> U
         ),
         listOfNotNull(
             "F2" to "save",
-            if (model.state.value.privacy) "F4" to "show or hide the passphrase" else null,
+            when {
+                model.entry != null -> "F4" to "reveal the words, passphrase and note to change them\n(confirm, if protected); then show or hide them"
+                model.state.value.privacy -> "F4" to "show or hide the passphrase"
+                else -> null
+            },
             if (model.entry != null) "F8" to "delete the seed (asks first)" else null,
             "F10, Esc" to "cancel",
         ),
