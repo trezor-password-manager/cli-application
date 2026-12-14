@@ -59,6 +59,8 @@ Inside: a request `{"action": …, …}`; an answer `{"ok": true, …}` or
 | `status` | | `open` (a vault is open), `vault` (its name) |
 | `logins` | `url` (the page's) | `logins`: `id`, `title`, `username`, `used` (ms: last read, or else changed) of the passwords for that page, the one used last first; no secrets. A page asking only for the username can be filled from this, without the Trezor |
 | `secret` | `id`, `url` | `username`, `password`, `code` (the 2FA code, if it has a key); only if the login is for that page; a protected one asks the Trezor first |
+| `search` | `query` (as tpm2's search: `github`, `user:pavel`, `url:google`), `url` (the page's) | `logins` as for `logins`, plus `url` (the first, "+2") and `forPage`; those for the page first, then the one used last; at most 30 (`more`: there were more) |
+| `link` | `id`, `url` | adds the page's site to the login's URLs, if the user says yes in tpm2 (`denied` if not); then `secret` works there |
 
 Codes: `bad-request`, `unknown` (not paired, or not any more: pair again), `denied` (the user
 didn't allow pairing), `unauthenticated`, `locked` (no vault open), `not-found`, `mismatch` (the

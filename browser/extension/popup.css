@@ -13,3 +13,11 @@ button.login { display: block; width: 100%; text-align: left; margin: 4px 0; }
 button.login b { display: block; }
 button.login span { color: var(--hint); }
 code { font-size: 16px; letter-spacing: 2px; }
+#searchbox { display: flex; align-items: center; gap: 8px; padding: 8px 12px 0; }
+#searchbox[hidden] { display: none; }
+#searchbox label { color: var(--hint); }
+#search { flex: 1; font: inherit; padding: 4px 8px; border: 1px solid #8886; border-radius: 6px; background: transparent; color: inherit; min-width: 0; }
+#search:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+#count { color: var(--hint); min-width: 1.5em; text-align: right; }
+main { max-height: 420px; overflow-y: auto; }
+button.login span.site { display: block; font-size: 12px; color: var(--accent); }

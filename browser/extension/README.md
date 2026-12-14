@@ -18,6 +18,9 @@ KeePassXC-Browser does from KeePassXC. The protocol: `docs/browser-protocol.md`.
    the logins for the site, the one used last first; a click fills one in (a protected one asks
    the Trezor). A page asking only for the username (the password comes on the next page, as on
    Google) gets just the username, without the Trezor; click tpm2 again on the password page.
+   The search field above the list searches the whole vault, as tpm2's search does (`github`,
+   `user:pavel`, `url:google`); Enter fills the first. A login for another site is filled in only
+   after tpm2 asks you to add this site to its URLs.
 
 ## What it may do
 
