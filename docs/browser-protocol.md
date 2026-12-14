@@ -61,6 +61,7 @@ Inside: a request `{"action": …, …}`; an answer `{"ok": true, …}` or
 | `secret` | `id`, `url` | `username`, `password`, `code` (the 2FA code, if it has a key); only if the login is for that page; a protected one asks the Trezor first |
 | `search` | `query` (as tpm2's search: `github`, `user:pavel`, `url:google`), `url` (the page's) | `logins` as for `logins`, plus `url` (the first, "+2") and `forPage`; those for the page first, then the one used last; at most 30 (`more`: there were more) |
 | `link` | `id`, `url` | adds the page's site to the login's URLs, if the user says yes in tpm2 (`denied` if not); then `secret` works there |
+| `copy` | `id`, `what` (`username` or `password`) | tpm2 copies it to the clipboard itself (a password is cleared after a while, a protected one asks the Trezor); nothing comes back, so any login, not only the page's |
 
 Codes: `bad-request`, `unknown` (not paired, or not any more: pair again), `denied` (the user
 didn't allow pairing), `unauthenticated`, `locked` (no vault open), `not-found`, `mismatch` (the

@@ -43,6 +43,7 @@ import kotlin.io.encoding.Base64
  * - `search {query, url}`: the logins the search finds in the whole vault (`more` if it found more
  *   than it lists), each with `url` and whether it's `forPage`; no secrets.
  * - `link {id, url}`: adds the page's site to the login's URLs if the user says so in tpm2.
+ * - `copy {id, what}`: tpm2 copies the login's `username` or `password` to the clipboard itself.
  *
  * Codes: `bad-request`, `unknown` (not paired, or no longer), `denied` (pairing not allowed),
  * `unauthenticated`, `locked` (no vault open), `not-found`, `mismatch` (the login isn't for that
@@ -135,6 +136,7 @@ class BrowserSession(
         "secret" -> authenticated { secret(request) }
         "search" -> authenticated { search(request) }
         "link" -> authenticated { link(request) }
+        "copy" -> authenticated { copy(request) }
         else -> error("bad-request", "Unknown action")
     }
 
@@ -242,6 +244,25 @@ class BrowserSession(
             appLog.info { "browser “${link?.name}”: $host added to ${id.take(8)}" }
             notices.info("$host added to “${entry.title}”")
             ok {}
+        }
+    }
+
+    /**
+     * tpm2 copies login `id`'s `what` (`username` or `password`) to the clipboard itself, as its own
+     * copy does (a password is cleared after a while; a protected one asks the Trezor): the secret
+     * never goes to the browser, so it's for any login, not only the page's.
+     */
+    private suspend fun copy(request: JsonObject): JsonObject {
+        val id = request.string("id")
+        val what = request.string("what")
+        if (what != "username" && what != "password") return error("bad-request", "Copy the username or the password")
+        return onApp {
+            val vault = vault ?: return@onApp error("locked", "No vault open in tpm2")
+            val entry = vault.entries.find { it.id == id && it.kind == ItemKind.LOGIN && !it.trashed }
+                ?: return@onApp error("not-found", "No such login")
+            appLog.info { "browser “${link?.name}”: copy the $what of ${id.take(8)}" }
+            val copied = if (what == "username") copyUsername(id) else copySecret(id)
+            if (copied) ok {} else error(if (what == "username") "failed" else "cancelled", if (what == "username") "Not copied (no username?)" else "Not copied (cancelled on the Trezor, or it failed)")
         }
     }
 

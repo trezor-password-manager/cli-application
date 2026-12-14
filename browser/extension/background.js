@@ -70,6 +70,14 @@ const actions = {
     return using(authenticated, async (c) => ({ url, logins: (await c.request("logins", { url })).logins }));
   },
 
+  /** tpm2 copies a login's username or password to the clipboard itself: nothing comes back. */
+  async copy({ id, what }) {
+    return using(authenticated, async (c) => {
+      await c.request("copy", { id, what });
+      return {};
+    });
+  },
+
   /** The logins tpm2's search finds in the whole vault ([query] as in tpm2), the page's first. */
   async search({ tabId, query }) {
     const url = await tabUrl(tabId).catch(() => "");
