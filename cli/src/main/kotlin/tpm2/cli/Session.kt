@@ -1,5 +1,6 @@
 package tpm2.cli
 
+import tpm2.app.Workspace
 import tpm2.app.hint
 import com.github.ajalt.clikt.core.CliktError
 import tpm2.sync.TargetResult

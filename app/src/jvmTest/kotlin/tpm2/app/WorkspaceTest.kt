@@ -1,4 +1,4 @@
-package tpm2.cli
+package tpm2.app
 
 import tpm2.vault.AppConfigFile
 import tpm2.vault.SyncTarget

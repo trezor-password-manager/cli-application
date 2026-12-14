@@ -1,4 +1,4 @@
-package tpm2.cli
+package tpm2.app
 
 import tpm2.vault.AppConfig
 import tpm2.vault.AppConfigFile
@@ -80,4 +80,17 @@ class Workspace(private val file: AppConfigFile = AppConfigFile()) {
     }
 
     private fun key(folder: AppFolder) = folder.path.absolute().normalize().toString()
+}
+
+/**
+ * This computer's settings as the dialog models use them; [open] is the open vault's folder (whether
+ * it's synced also depends on how it was synced before, see [Workspace.syncOn]).
+ */
+fun Workspace.asComputerConfig(open: () -> VaultFolder?): ComputerConfig = object : ComputerConfig {
+    override val settings get() = this@asComputerConfig.settings
+    override fun saveSettings(settings: Settings) = this@asComputerConfig.saveSettings(settings)
+    override val places get() = config.sync
+    override fun savePlaces(places: List<SyncTarget>) = saveSyncTargets(places)
+    override fun syncOn(vaultId: String) = open()?.takeIf { it.id == vaultId }?.let { syncOn(it) } ?: (config.syncVaults[vaultId] ?: false)
+    override fun setSync(vaultId: String, on: Boolean) = this@asComputerConfig.setSync(vaultId, on)
 }

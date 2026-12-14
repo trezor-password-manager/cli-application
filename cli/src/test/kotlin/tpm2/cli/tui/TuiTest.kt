@@ -13,7 +13,7 @@ import com.googlecode.lanterna.input.MouseActionType
 import com.googlecode.lanterna.screen.TerminalScreen
 import com.googlecode.lanterna.terminal.virtual.DefaultVirtualTerminal
 import tpm2.cli.Target
-import tpm2.cli.Workspace
+import tpm2.app.Workspace
 import tpm2.vault.AppConfig
 import tpm2.vault.AppConfigFile
 import tpm2.vault.AppFolder

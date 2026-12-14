@@ -1,5 +1,6 @@
 package tpm2.cli
 
+import tpm2.app.Workspace
 import tpm2.app.ItemText
 import com.github.ajalt.clikt.core.*
 import com.github.ajalt.clikt.parameters.arguments.argument
@@ -499,7 +500,7 @@ private fun String.oneLine() = lineSequence().joinToString(" ").let { if (it.len
 private val usbLogger = Logger.getLogger("net.codecrete.usb").apply { level = Level.WARNING }
 
 fun main(args: Array<String>) {
-    AppLog.init()
+    tpm2.app.AppLog.init()
     val command = Tpm2().subcommands(
         TuiCommand(), DeviceCommand(), InitCommand(), VaultsCommand(), LabelCommand(), ListCommand(), ShowCommand(), AddCommand(), EditCommand(), RemoveCommand(),
         ImportCommand(),

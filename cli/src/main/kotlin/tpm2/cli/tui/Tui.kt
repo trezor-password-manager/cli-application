@@ -67,7 +67,8 @@ import tpm2.app.UsbDevice
 import tpm2.sync.SignInRequiredException
 import tpm2.sync.TargetResult
 import tpm2.cli.Target
-import tpm2.cli.Workspace
+import tpm2.app.Workspace
+import tpm2.app.asComputerConfig
 import tpm2.vault.*
 import tpm2.vault.importer.BitwardenImport
 import java.nio.file.Path
@@ -288,18 +289,11 @@ private class TuiApp(
     }
 
     /** This computer's settings and places, as the core's settings windows reach them. */
-    private val config = object : ComputerConfig {
-        override val settings get() = workspace.settings
-        override fun saveSettings(settings: Settings) = workspace.saveSettings(settings)
-        override val places get() = workspace.config.sync
-        override fun savePlaces(places: List<SyncTarget>) = workspace.saveSyncTargets(places)
-        override fun syncOn(vaultId: String) = vaultFolder?.takeIf { it.id == vaultId }?.let { workspace.syncOn(it) } ?: (workspace.config.syncVaults[vaultId] ?: false)
-        override fun setSync(vaultId: String, on: Boolean) = workspace.setSync(vaultId, on)
-    }
+    private val config: ComputerConfig = workspace.asComputerConfig { vaultFolder }
 
     /** A settings window: the vault's (Vault › Vault settings) or this computer's (Tools; F9 is This computer). */
     private fun editSettings(page: SettingsPage = SettingsPage.COMPUTER) {
-        val paths = SettingsPaths(workspace.configPath, tpm2.cli.AppLog.file, folder.path)
+        val paths = SettingsPaths(workspace.configPath, tpm2.app.AppLog.file, folder.path)
         when (page) {
             SettingsPage.VAULT -> {
                 val connected = if (vault != null) attempt { device.connectedTrezors() }.orEmpty() else emptyList()
@@ -852,7 +846,7 @@ private class TuiApp(
             frame.removeSection(detailsHolder)
             frame.setTitle(2, null) // else it would land on the bottom line
         }
-        tpm2.cli.AppLog.debug(settings.debugLog)
+        tpm2.app.AppLog.debug(settings.debugLog)
         refresh()
     }
 

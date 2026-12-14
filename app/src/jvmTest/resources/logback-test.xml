@@ -1,0 +1,5 @@
+<!-- The core's tests log nothing (logback.xml writes to the log folder, which only the apps set up). -->
+<configuration>
+  <statusListener class="ch.qos.logback.core.status.NopStatusListener"/>
+  <root level="OFF"/>
+</configuration>
