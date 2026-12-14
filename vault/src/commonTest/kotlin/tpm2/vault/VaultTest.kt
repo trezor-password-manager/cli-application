@@ -45,6 +45,18 @@ class VaultTest {
     }
 
     @Test
+    fun aLoginHasSeveralUrlsOnePerLineAndSearchFindsEach() {
+        Vault.create(storage, device).use { vault ->
+            val id = vault.add("Google", "pavel", " https://accounts.google.com \n\nyoutube.com\nhttps://accounts.google.com", Secret("pw")).id
+            assertEquals("https://accounts.google.com\nyoutube.com", vault.entry(id).url, "trimmed, blank lines and repeats dropped")
+            assertEquals(listOf("https://accounts.google.com", "youtube.com"), vault.entry(id).urls)
+            assertEquals(listOf(id), vault.search(EntryQuery.parse("url:youtube")).map { it.id })
+            vault.edit(id, url = "gmail.com\n")
+            assertEquals(listOf("gmail.com"), vault.entry(id).urls)
+        }
+    }
+
+    @Test
     fun fileContainsNoPlaintext() {
         Vault.create(storage, device).use { it.add("GitHub", "pavel", "https://github.com", Secret("s3cret")) }
         val text = storage.blobs.values.joinToString { it.decodeToString() }

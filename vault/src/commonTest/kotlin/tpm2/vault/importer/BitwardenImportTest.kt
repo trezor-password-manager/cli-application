@@ -54,12 +54,12 @@ class BitwardenImportTest {
         val github = result.entries[0]
         assertEquals("GitHub", github.title)
         assertEquals("pavel", github.username)
-        assertEquals("https://github.com/login", github.url)
+        assertEquals("https://github.com/login\nhttps://gist.github.com", github.url, "every URI, one per line")
         assertEquals("Work", github.publicNote)
         assertEquals("bitwarden:1", github.importId)
         assertEquals("s3cret", github.secret.password)
         assertEquals(
-            "recovery codes in safe\n\nTOTP: otpauth://totp/x\n\nOther URLs: https://gist.github.com\n\nPIN: 1234",
+            "recovery codes in safe\n\nTOTP: otpauth://totp/x\n\nPIN: 1234",
             github.secret.note,
         )
 
@@ -89,10 +89,10 @@ class BitwardenImportTest {
         assertEquals(2, result.entries.size)
         val github = result.entries[0]
         assertEquals("GitHub", github.title)
-        assertEquals("https://github.com", github.url)
+        assertEquals("https://github.com\nhttps://gist.github.com", github.url)
         assertEquals("Work", github.publicNote)
         assertEquals("pa,ss\"word", github.secret.password)
-        assertEquals("two\nlines\n\nOther URLs: https://gist.github.com\n\nPIN: 1234", github.secret.note)
+        assertEquals("two\nlines\n\nPIN: 1234", github.secret.note)
         assertEquals(Secret("", "hunter2"), result.entries[1].secret)
     }
 

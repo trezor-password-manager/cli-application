@@ -549,6 +549,10 @@ ones. F6 (or `type:card` in the search) shows one type; F7 then adds that type r
 on a column's heading sorts by it (▲: A to Z, the oldest or fewest first; the date, versions and P
 start the other way, ▼), another click the other way round; empty cells stay last.
 
+A password can have several URLs, one per line in its *URLs* field: the same login on several
+sites (Google and YouTube, say). The list shows the first, with "+2" for the others; search and
+the browser extension find it by any of them.
+
 **Folders and vaults.** The vault dialog opens at the start (and with Vault › *Open or change
 vault* or Vault settings › *Change vault…*). On top, the connected Trezors, numbered: green when unlocked (PIN entered), gray when
 locked (F3 looks again after plugging one in); then the *Folder* (a recent one, or *Open another
@@ -684,12 +688,12 @@ tpm2 [--dir FOLDER] [--vault ID] [<command>]
   show  <entry> [--history]
                          reveal an entry's password, 2FA code and note (confirm on device,
                          unless it's unprotected); --history shows every version
-  add   --title T [--username U] [--url URL] [--public-note TEXT] [--generate] [--totp]
+  add   --title T [--username U] [--url URL]... [--public-note TEXT] [--generate] [--totp]
         [--protect | --no-protect]
                          add an entry; asks for (or generates) the password,
                          then asks for the secret note (and the 2FA key);
                          protected or not as the vault's setting says, unless given
-  edit  <entry> [--title T] [--username U] [--url URL] [--public-note TEXT]
+  edit  <entry> [--title T] [--username U] [--url URL]... [--public-note TEXT]
                 [--password | --generate] [--note] [--totp] [--protect | --no-protect]
                          change an entry (--totp: a new 2FA key; empty removes it;
                          --no-protect on a protected entry confirms once)
@@ -726,8 +730,8 @@ tpm2 import bitwarden_export.json
 ```
 
 Supported: **Bitwarden** — the unencrypted `.json` export (all item types) and the `.csv` export
-(logins and secure notes only). The name becomes the title, the first URI the URL, the folder the public
-note. Cards become cards (holder, number, expiry, CVC). Notes, TOTP seed, further URIs, custom
+(logins and secure notes only). The name becomes the title, the URIs the URLs, the folder the public
+note. Cards become cards (holder, number, expiry, CVC). Notes, TOTP seed, custom
 fields and the details of identities and SSH keys go into the secret note. Delete the export file afterwards: it holds all passwords unencrypted.
 
 The commands follow the settings in the data folder: with privacy mode on, a password is typed

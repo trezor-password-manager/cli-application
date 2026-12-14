@@ -50,11 +50,22 @@ object ItemFields {
     const val PASSPHRASE = "passphrase"
 }
 
+/**
+ * A login's URLs: one per line in its URL field (the same account on several sites). [of] splits
+ * them; [joined] is how they're stored: trimmed, blank lines and repeats dropped.
+ */
+object Urls {
+    fun of(text: String): List<String> = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+    fun joined(text: String): String = of(text).joinToString("\n")
+}
+
 /** An entry's public part (of its latest version), readable once the vault is unlocked. */
 data class Entry(
     val id: String,
     val title: String,
     val username: String,
+    /** Its URLs, one per line (see [Urls]); [urls] lists them. */
     val url: String,
     /** Free text that isn't secret, e.g. what the account is for; searchable. */
     val publicNote: String,
@@ -86,6 +97,9 @@ data class Entry(
     /** When it was moved to the trash (or out of it); 0: never. */
     val trashedAt: Long = 0,
 ) {
+    /** Its URLs (one per line in [url]). */
+    val urls: List<String> get() = Urls.of(url)
+
     /** Without the note: it may be secret. */
     override fun toString() =
         "Entry(id=$id, kind=$kind, title=$title, username=$username, url=$url, versions=$versions, protected=$protected)"
