@@ -191,7 +191,7 @@ class AppSession(private val ports: AppPorts) {
         this.source = source
         vaultState.value = VaultState(open = true, id = opened.id, label = opened.label, trezor = trezor?.let { Vault.describe(it) } ?: "")
         startSync(opened)
-        update(search = "")
+        update(search = "", orSearch = null)
     }
 
     /**
@@ -265,6 +265,9 @@ class AppSession(private val ports: AppPorts) {
 
     fun search(text: String) = update(search = text)
 
+    /** The second search, whose matches are added ("or"); `null`: none. */
+    fun searchOr(text: String?) = update(orSearch = text)
+
     /** Shows items of [kind] only; `null`: all. */
     fun showType(kind: ItemKind?) = update(typeFilter = kind)
 
@@ -281,7 +284,7 @@ class AppSession(private val ports: AppPorts) {
 
     /** Shows the item [id] selected: the search cleared, and the type too if it hides it. */
     fun showItem(id: String) {
-        update(search = "", selectedId = id)
+        update(search = "", orSearch = null, selectedId = id)
         if (list.value.selectedId != id) update(typeFilter = null, selectedId = id)
     }
 
@@ -486,7 +489,7 @@ class AppSession(private val ports: AppPorts) {
         if (plan.added + plan.updated > 0) {
             val total = plan.items.size
             attempt { ports.tasks.run("Importing…") { vault.applyImport(plan) { done -> ports.progress.status("$done of $total") } } } ?: return false
-            update(search = "")
+            update(search = "", orSearch = null)
         }
         appLog.info { "imported: ${plan.added} new, ${plan.updated} updated" }
         ports.notices.info("Imported: ${plan.added} new, ${plan.updated} updated, ${plan.unchanged} unchanged")
@@ -516,9 +519,10 @@ class AppSession(private val ports: AppPorts) {
         search: String = list.value.search,
         typeFilter: ItemKind? = list.value.typeFilter,
         selectedId: String? = list.value.selectedId,
+        orSearch: String? = list.value.orSearch,
     ) {
         val vault = vault
         val items = vault?.let { v -> v.entries + v.files.map { it.asItem() } }.orEmpty()
-        listState.value = ItemList.of(vault != null, items, search, typeFilter, selectedId)
+        listState.value = ItemList.of(vault != null, items, search, typeFilter, selectedId, orSearch)
     }
 }

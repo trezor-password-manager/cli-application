@@ -48,11 +48,11 @@ class CommandsTest {
     @Test
     fun theKeyBarHasTheEnabledCommandsByFKey() {
         assertEquals(
-            listOf("F1 Help", "F2 Reveal", "F3 Copy password", "F4 Edit", "F8 Delete", "F9 Settings", "F10 Quit"),
+            listOf("F2 Reveal", "F3 Copy password", "F4 Edit", "F8 Delete", "F10 Quit"),
             Commands.keyBar(open).map { "${it.key.text} ${it.label}" },
         )
         assertTrue(Commands.keyBar(open).single { it.command == CommandId.DELETE }.danger)
-        assertEquals(listOf("F1 Help", "F9 Settings", "F10 Quit"), Commands.keyBar(CommandState()).map { "${it.key.text} ${it.label}" }, "no vault open")
+        assertEquals(listOf("F10 Quit"), Commands.keyBar(CommandState()).map { "${it.key.text} ${it.label}" }, "no vault open")
     }
 
     @Test

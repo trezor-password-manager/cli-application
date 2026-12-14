@@ -35,7 +35,7 @@ enum class MenuId(val title: String, val mnemonic: Char, val right: Boolean = fa
     ITEM("Item", 'i'),
     VIEW("View", 'w'),
     TOOLS("Tools", 't'),
-    HELP("Help", 'h', right = true),
+    HELP("Help", 'h'),
 }
 
 /** A key, as the front ends match it and show it. */
@@ -163,11 +163,11 @@ object Commands {
         Command(CommandId.SHOW_KEY_BAR, MenuId.VIEW, 1, { "Show the F-key bar" }, checked = { it.showKeyBar }),
         Command(CommandId.PRIVACY, MenuId.VIEW, 2, { "Privacy mode" }, checked = { it.privacy }),
 
-        Command(CommandId.SETTINGS, MenuId.TOOLS, 0, { "This computer…" }, listOf(Shortcut(Key.F(9))), keyBar = { "Settings" }),
+        Command(CommandId.SETTINGS, MenuId.TOOLS, 0, { "This computer…" }, listOf(Shortcut(Key.F(9)))),
         Command(CommandId.GENERATOR_SETTINGS, MenuId.TOOLS, 0, { "Password generator…" }),
         Command(CommandId.SYNC_PLACES, MenuId.TOOLS, 0, { "Sync places…" }),
 
-        Command(CommandId.HELP, MenuId.HELP, 0, { "Keys and search" }, listOf(Shortcut(Key.F(1))), keyBar = { "Help" }),
+        Command(CommandId.HELP, MenuId.HELP, 0, { "Keys and search" }, listOf(Shortcut(Key.F(1)))),
         Command(CommandId.ABOUT, MenuId.HELP, 1, { "About" }),
     )
 

@@ -472,18 +472,19 @@ yet, F7 in the dialog creates one.
 │Username  pavel                               Versions   2 (F2 shows them)    │
 │URL       https://github.com/login            Protected  yes                  │
 └──────────────────────────────────────────────────────────────── ⇅ Syncing… ──┘
-F1 Help F2 Reveal F3 Copy password F4 Edit F8 Delete F9 Settings           F10 Quit
+F2 Reveal F3 Copy password F4 Edit F8 Delete                               F10 Quit
 ```
 
 **Menus**, as in KeePassXC: *Vault* (open or change, import, sync now, lock, the vault's settings,
 quit), *New* (a password, card, seed or file; F7 opens it, or adds the type the list shows), *Item*
 (what acts on the selected item: reveal, copy, edit, delete), *View* (which type the list shows,
 details, the time, the F-key bar, privacy mode), *Tools* (this computer's settings, the password
-generator, sync places: a window each) and, on the right, *Help* (keys and search, about). Alt and
+generator, sync places: a window each) and *Help* (keys and search, about). Alt and
 the underlined letter opens one (Alt+V, N, I, W, T, H), or a click (a click elsewhere closes it); in it, ↑/↓ and Enter, a letter runs the command starting with it, ←/→ go to the
 next menu, Esc closes. A **right-click on a row** (or Shift+F10 in the list) opens the Item menu
-there, as a context menu. Each command shows its keys; the F-key bar at the bottom shows the main ones
-(View › *Show the F-key bar* hides it: the keys still work).
+there, as a context menu. Each command shows its keys; the F-key bar at the bottom shows those for
+the selected item (and F10 Quit); F1 Help, F7 New, F9 Settings work without being shown there.
+View › *Show the F-key bar* hides it: the keys still work.
 
 The top line names the vault, its Trezor and the last sync (`⇅ 14:02`); while a sync runs, the bottom
 line says so.

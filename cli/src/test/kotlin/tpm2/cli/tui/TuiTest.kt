@@ -376,7 +376,11 @@ class TuiTest {
         assertTrue("pw-" !in selected, "a click doesn't reveal")
 
         // A click on the key bar runs the key.
-        click(selected, "F1 Help", 3)
+        click(selected, "F2 Reveal", 3)
+        waitFor(terminal) { revealed(it) }
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { !revealed(it) }
+        terminal.addInput(KeyStroke(KeyType.F1))
         val help = waitFor(terminal) { "Alt+V" in it }
         assertTrue("Alt+V" in help, help)
         // A click outside the dialog does nothing; F10 then closes the dialog, not the app.
@@ -1112,7 +1116,7 @@ class TuiTest {
         val (terminal, ui) = start(rows = 30)
         val main = waitFor(terminal) { "GitHub" in it && "Black belt" in it }
         val top = main.lines().first()
-        assertTrue(top.trimEnd().endsWith("Help") && top.indexOf("Help") > 80, "Help on the right: $top")
+        assertTrue("Tools  Help" in top, "Help next to the others: $top")
 
         // Alt+I: the selected item's menu, its shortcuts on the right; disabled ones aren't run.
         terminal.addInput(KeyStroke('i', false, true))
