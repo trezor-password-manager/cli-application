@@ -35,6 +35,12 @@ import tpm2.app.AppSession
 import tpm2.app.AppPorts
 import tpm2.app.EntryFormModel
 import tpm2.app.FileFormModel
+import tpm2.app.ComputerConfig
+import tpm2.app.ComputerSettingsModel
+import tpm2.app.GeneratorSettingsModel
+import tpm2.app.SettingsPage
+import tpm2.app.SyncPlacesModel
+import tpm2.app.VaultSettingsModel
 import tpm2.app.RevealModel
 import tpm2.app.CardFormModel
 import tpm2.app.ItemFormModel
@@ -276,55 +282,67 @@ private class TuiApp(
         clipboard.close()
     }
 
-    /** F9: the settings, and the open vault's name. */
-    private fun editSettings(tab: Int = 0) {
-        val vault = vault
-        val setup = SyncSetup(
-            vault?.id, workspace.config.sync,
-            chooseFolder = { files.folder("Folder to sync to", folder.path.toString())?.let(::Path) },
-            browse = { g, place -> browse(g, place) },
-        )
+    /** This computer's settings and places, as the core's settings windows reach them. */
+    private val config = object : ComputerConfig {
+        override val settings get() = workspace.settings
+        override fun saveSettings(settings: Settings) = workspace.saveSettings(settings)
+        override val places get() = workspace.config.sync
+        override fun savePlaces(places: List<SyncTarget>) = workspace.saveSyncTargets(places)
+        override fun syncOn(vaultId: String) = vaultFolder?.takeIf { it.id == vaultId }?.let { workspace.syncOn(it) } ?: (workspace.config.syncVaults[vaultId] ?: false)
+        override fun setSync(vaultId: String, on: Boolean) = workspace.setSync(vaultId, on)
+    }
+
+    /** A settings window: the vault's (Vault › Vault settings) or this computer's (Tools; F9 is This computer). */
+    private fun editSettings(page: SettingsPage = SettingsPage.COMPUTER) {
         val paths = SettingsPaths(workspace.configPath, tpm2.cli.AppLog.file, folder.path)
-        val result = SettingsDialog(
-            settings, vault?.label, vault?.devices.orEmpty(), setup, paths, tab, canChangeVault = true,
-            trezors = { device.connectedTrezors() },
-            protectNew = vault?.protectNew ?: true,
-            syncOn = vaultFolder?.let { workspace.syncOn(it) } ?: false,
-            canImport = vault != null,
-        ).showDialog(gui) ?: return
-        if (attempt { workspace.saveSettings(result.settings) } == null) return
-        if (result.settings != settings) appLog.info { "settings saved: privacy mode ${if (result.settings.privacyMode) "on" else "off"}, generator ${result.settings.generator}" }
-        settings = result.settings
-        applySettings()
-        if (vault != null && result.vaultLabel != null && result.vaultLabel != vault.label) {
-            attempt { vault.rename(result.vaultLabel) } ?: return
-            updateTitle()
-        }
-        if (vault != null && result.protectNew != null && result.protectNew != vault.protectNew) {
-            attempt { vault.setProtectNew(result.protectNew) } ?: return
-        }
-        val target = vaultFolder
-        if (vault != null && target != null && result.syncOn != null && result.syncOn != workspace.syncOn(target)) {
-            attempt { workspace.setSync(vault.id, result.syncOn) } ?: return
-            appLog.info { "vault ${vault.id.take(8)}: sync ${if (result.syncOn) "on" else "off"}" }
-            session.restartSync() // nothing, if off
-        }
-        result.sync?.let { targets ->
-            if (attempt { workspace.saveSyncTargets(targets) } == null) return
-            appLog.info {
-                "sync places saved: " + targets.joinToString { t -> "${t.id} (${t.type}, ${t.vaults.size} vaults)" }.ifEmpty { "none" } +
-                    (if (result.addedTargets.isEmpty()) "" else "; added ${result.addedTargets.joinToString()}") +
-                    (if (result.removedTargets.isEmpty()) "" else "; removed ${result.removedTargets.joinToString { it.id }}")
+        when (page) {
+            SettingsPage.VAULT -> {
+                val connected = if (vault != null) attempt { device.connectedTrezors() }.orEmpty() else emptyList()
+                val model = VaultSettingsModel(session, config, connected, canImport = vault != null, canChangeVault = true)
+                VaultSettingsDialog(model, paths).showDialog(gui)
+                if (!model.state.value.done) return
+                message("Settings saved")
+                updateTitle()
+                drawList()
+                when (model.state.value.next) {
+                    VaultSettingsModel.Next.IMPORT -> import()
+                    VaultSettingsModel.Next.CHANGE_VAULT -> chooseVault()
+                    null -> {}
+                }
             }
-            result.removedTargets.forEach { runCatching { SyncTargets.tokenFile(it).deleteIfExists() } }
-            // Sync where the open vault is synced now.
-            session.restartSync()
-            if (result.open == null) fetchVaults(targets.filter { it.id in result.addedTargets })
+            SettingsPage.COMPUTER, SettingsPage.GENERATOR -> {
+                val saved = if (page == SettingsPage.COMPUTER) {
+                    val model = ComputerSettingsModel(config)
+                    ComputerSettingsDialog(model, paths).showDialog(gui)
+                    model.state.value.done
+                } else {
+                    val model = GeneratorSettingsModel(config)
+                    GeneratorSettingsDialog(model).showDialog(gui)
+                    model.state.value.done
+                }
+                if (!saved) return
+                settings = workspace.settings
+                appLog.info { "settings saved: privacy mode ${if (settings.privacyMode) "on" else "off"}, generator ${settings.generator}" }
+                applySettings()
+                message("Settings saved")
+            }
+            SettingsPage.SYNC -> {
+                val setup = SyncSetup(
+                    vault?.id, workspace.config.sync,
+                    chooseFolder = { files.folder("Folder to sync to", folder.path.toString())?.let(::Path) },
+                    browse = { g, place -> browse(g, place) },
+                )
+                val model = SyncPlacesModel(config, SetupPlaces(setup))
+                val dialog = SyncPlacesDialog(model, setup)
+                dialog.showDialog(gui)
+                if (!model.state.value.done) return
+                // Sync where the open vault is synced now.
+                session.restartSync()
+                message("Settings saved")
+                val open = dialog.open
+                if (open == null) fetchVaults(model.addedPlaces) else openChosen(open)
+            }
         }
-        message("Settings saved")
-        if (result.importNext) return import()
-        result.open?.let { openChosen(it) }
-        if (result.changeVault) chooseVault()
     }
 
     /** Opens a vault chosen while browsing a place (it may be in another folder); whether it opened. */
@@ -361,7 +379,7 @@ private class TuiApp(
         val places = workspace.config.sync
         if (places.isEmpty()) {
             if (confirm(gui, "No sync places", "Vaults are got from a sync place (Google Drive, a folder),\nand none is set up yet.\n\nSet one up now (Settings → Sync)?")) {
-                editSettings(tab = SettingsDialog.SYNC)
+                editSettings(SettingsPage.SYNC)
             }
             return false
         }
@@ -641,7 +659,7 @@ private class TuiApp(
             CommandId.IMPORT -> import()
             CommandId.SYNC_NOW -> session.syncNow()
             CommandId.LOCK -> lock()
-            CommandId.VAULT_SETTINGS -> editSettings(SettingsDialog.VAULT)
+            CommandId.VAULT_SETTINGS -> editSettings(SettingsPage.VAULT)
             CommandId.QUIT -> quit()
             CommandId.REVEAL -> open()
             CommandId.COPY_PASSWORD -> copy()
@@ -662,9 +680,9 @@ private class TuiApp(
             CommandId.SHOW_TIME -> changeSettings { it.copy(showTime = !it.showTime) }
             CommandId.SHOW_KEY_BAR -> changeSettings { it.copy(showKeyBar = !it.showKeyBar) }
             CommandId.PRIVACY -> changeSettings { it.copy(privacyMode = !it.privacyMode) }
-            CommandId.SETTINGS -> editSettings(SettingsDialog.COMPUTER)
-            CommandId.GENERATOR_SETTINGS -> editSettings(SettingsDialog.GENERATOR)
-            CommandId.SYNC_PLACES -> editSettings(SettingsDialog.SYNC)
+            CommandId.SETTINGS -> editSettings(SettingsPage.COMPUTER)
+            CommandId.GENERATOR_SETTINGS -> editSettings(SettingsPage.GENERATOR)
+            CommandId.SYNC_PLACES -> editSettings(SettingsPage.SYNC)
             CommandId.HELP -> showHelp(gui)
             CommandId.ABOUT -> showAbout(gui)
         }
