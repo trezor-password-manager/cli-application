@@ -57,6 +57,12 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.round
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,8 +88,14 @@ fun ApplicationScope.MainWindow(gui: Gui) {
     val list by gui.session.list.collectAsState()
     val settings by gui.settings.collectAsState()
     val quitting by gui.quitting.collectAsState()
+    // Where the window was, and how big: it opens there again.
+    val place = remember { WindowPlace(gui.workspace.configPath.resolveSibling("window.properties")) }
+    val windowState = remember { place.load() }
     // Closing the window (✕, F10, Vault › Quit) ends the app; main() then lets the Trezor go and exits.
-    val quit = { exitApplication() }
+    val quit = {
+        place.save(windowState)
+        exitApplication()
+    }
     if (quitting) LaunchedEffect(Unit) { quit() }
     // What the commands depend on: drawn again when any of it changes.
     val state = remember(opened, list, settings) { gui.commandState() }
@@ -92,7 +104,7 @@ fun ApplicationScope.MainWindow(gui: Gui) {
     Window(
         onCloseRequest = quit,
         title = title(opened),
-        state = rememberWindowState(width = 1100.dp, height = 720.dp),
+        state = windowState,
         onPreviewKeyEvent = { event -> handleKey(gui, event, state, listFocused) },
     ) {
         MainContent(gui) { listFocused = it }
@@ -108,7 +120,11 @@ fun MainContent(gui: Gui, listFocused: (Boolean) -> Unit = {}) {
     val settings by gui.settings.collectAsState()
     val opened by gui.session.opened.collectAsState()
     val state = remember(opened, list, settings) { gui.commandState() }
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+    val dark = isSystemInDarkTheme()
+    darkSystem = { dark } // the file choosers follow it
+    MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+        // Text fields' right-click menu in the menus' look.
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.LocalContextMenuRepresentation provides LookContextMenu) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 MenuBar(gui, state)
@@ -119,6 +135,7 @@ fun MainContent(gui: Gui, listFocused: (Boolean) -> Unit = {}) {
                 KeyBar(gui, state, keysShown = settings.showKeyBar)
             }
             Dialogs(gui)
+        }
         }
     }
 }
@@ -138,6 +155,8 @@ private fun title(opened: VaultState) = listOfNotNull(
  */
 private fun handleKey(gui: Gui, event: KeyEvent, state: CommandState, inList: Boolean): Boolean {
     if (event.type != KeyEventType.KeyDown || gui.dialogShown()) return false
+    // Shift+F10: the list's menu (it takes it), not F10 Quit.
+    if (event.isShiftPressed && event.key == ComposeKey.F10) return false
     if (gui.openMenu.value != null) {
         val menuKey = when (event.key) {
             ComposeKey.DirectionUp -> MenuKey.UP
@@ -275,6 +294,7 @@ private fun RowScope.Cell(text: String, width: Width, color: Color, bold: Boolea
 )
 
 /** The items, a row each; ↑ ↓ PgUp PgDn Home End choose, a click too (a double click reveals). */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Modifier, focused: (Boolean) -> Unit) {
     val scroll = rememberLazyListState()
@@ -283,6 +303,8 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
     val selected = list.selectedIndex
     val widths = widths(showTime)
     val colors = columnColors()
+    /** A row's menu open: the row, and where (in the row). */
+    var context by remember { mutableStateOf<Pair<String, IntOffset>?>(null) }
     // The selection stays in sight.
     LaunchedEffect(selected) {
         if (selected >= 0) {
@@ -311,6 +333,11 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
                     ComposeKey.PageUp -> select(selected - page)
                     ComposeKey.MoveHome -> select(0)
                     ComposeKey.MoveEnd -> select(items.lastIndex)
+                    // Shift+F10: the selected row's menu, as a right-click on it.
+                    ComposeKey.F10 -> {
+                        if (!event.isShiftPressed) return@onPreviewKeyEvent false
+                        items.getOrNull(selected)?.let { context = it.id to IntOffset(40, 8) }
+                    }
                     else -> return@onPreviewKeyEvent false
                 }
                 true
@@ -325,9 +352,18 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
         LazyColumn(state = scroll, modifier = Modifier.fillMaxSize()) {
             itemsIndexed(items, key = { _, e -> e.id }) { i, e ->
                 val isSelected = i == selected
+                Box {
                 Row(
                     Modifier.fillMaxWidth()
                         .background(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
+                        // A right-click: the row selected, and its menu (the Item menu) where the mouse is.
+                        .onPointerEvent(PointerEventType.Press) { event ->
+                            if (event.buttons.isSecondaryPressed) {
+                                focus.requestFocus()
+                                gui.run { select(e.id) }
+                                context = e.id to event.changes.first().position.round()
+                            }
+                        }
                         .pointerInput(e.id) {
                             detectTapGestures(
                                 // At once on the press: onTap would wait out the double-click time.
@@ -340,6 +376,17 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
                     ListColumns.cells(e, showTime).forEachIndexed { c, cell ->
                         Cell(cell, widths[c], colors[c], bold = c == TITLE_COLUMN, end = c == ListColumns.VERSIONS)
                     }
+                }
+                context?.takeIf { it.first == e.id }?.let { (_, at) ->
+                    PointMenu(at, { context = null }) {
+                        for (line in Commands.menu(MenuId.ITEM, gui.commandState())) {
+                            MenuLineItem(line) { id ->
+                                context = null
+                                gui.command(id)
+                            }
+                        }
+                    }
+                }
                 }
             }
         }

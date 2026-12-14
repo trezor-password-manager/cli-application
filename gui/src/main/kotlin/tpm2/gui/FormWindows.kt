@@ -277,8 +277,9 @@ private fun <A> FormDialog(title: String, keys: List<FormKey<A>>, press: (A) -> 
         onDismiss = cancel,
         // F2 Save in green (not Enter's in the dialog: in a note, Enter is a new line; a field's Enter saves).
         keys = keys.map { k -> DialogKey("F${k.fKey}", k.label, danger = k.danger, positive = k.fKey == 2) { press(k.action) } },
-        maxWidth = 860.dp,
-        minWidth = 760.dp, // the keys in one line
+        // The keys in one line, all of them (a password's: eight, with F5 Copy code).
+        maxWidth = 1000.dp,
+        minWidth = 940.dp,
         onKey = { event -> formKey(event, keys, press, cancel) },
     ) {
         Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)

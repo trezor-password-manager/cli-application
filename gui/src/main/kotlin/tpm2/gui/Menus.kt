@@ -1,6 +1,19 @@
 package tpm2.gui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ContextMenuItem
+import androidx.compose.foundation.ContextMenuRepresentation
+import androidx.compose.foundation.ContextMenuState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.input.key.Key as ComposeKey
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -77,33 +90,88 @@ fun MenuBar(gui: Gui, state: CommandState) {
                         shape = Look.corner,
                     ) {
                         for ((index, line) in Commands.menu(menu, state).withIndex()) {
-                            when (line) {
-                                MenuLine.Separator -> HorizontalDivider()
-                                is MenuLine.Item -> DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            line.label,
-                                            color = if (line.command.danger && line.enabled) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
-                                        )
-                                    },
-                                    onClick = {
-                                        gui.openMenu(null)
-                                        gui.command(line.command.id)
-                                    },
-                                    enabled = line.enabled,
-                                    // Desktop-dense, not touch-sized.
-                                    modifier = Modifier.height(32.dp)
-                                        .then(if (index == highlight) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier),
-                                    // A tick for a setting that's on (or the type shown); room for one either way.
-                                    leadingIcon = line.checked?.let { on -> { Text(if (on) "✓" else "", Modifier.width(16.dp)) } },
-                                    trailingIcon = line.shortcut.takeIf { it.isNotEmpty() }?.let { keys ->
-                                        { Text(keys, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                    },
-                                )
+                            MenuLineItem(line, highlighted = index == highlight) { id ->
+                                gui.openMenu(null)
+                                gui.command(id)
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** A line of a menu from the command table: an item ([run] gets its command), or a separator. */
+@Composable
+internal fun MenuLineItem(line: MenuLine, highlighted: Boolean = false, run: (tpm2.app.CommandId) -> Unit) {
+    when (line) {
+        MenuLine.Separator -> HorizontalDivider()
+        is MenuLine.Item -> LookMenuItem(
+            line.label, { run(line.command.id) }, enabled = line.enabled, shortcut = line.shortcut,
+            danger = line.command.danger, highlighted = highlighted, checked = line.checked,
+        )
+    }
+}
+
+/**
+ * A menu's line, the same everywhere (the menu bar's, a row's, a text field's): its [label], its
+ * keys at the right, a tick for what's on ([checked]; `null`: no room for one).
+ */
+@Composable
+internal fun LookMenuItem(
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    shortcut: String = "",
+    danger: Boolean = false,
+    highlighted: Boolean = false,
+    checked: Boolean? = null,
+) = DropdownMenuItem(
+    text = { Text(label, color = if (danger && enabled) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified) },
+    onClick = onClick,
+    enabled = enabled,
+    // Desktop-dense, not touch-sized.
+    modifier = Modifier.height(32.dp)
+        .then(if (highlighted) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier),
+    leadingIcon = checked?.let { on -> { Text(if (on) "✓" else "", Modifier.width(16.dp)) } },
+    trailingIcon = shortcut.takeIf { it.isNotEmpty() }?.let { keys -> { Text(keys, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
+)
+
+/** A menu where the mouse was right-clicked ([at], in the parent's coordinates), looking as the menu bar's. */
+@Composable
+internal fun PointMenu(at: IntOffset, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Popup(
+        offset = at,
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+        onKeyEvent = { event ->
+            if (event.type == KeyEventType.KeyDown && event.key == ComposeKey.Escape) onDismiss()
+            event.key == ComposeKey.Escape
+        },
+    ) {
+        Surface(
+            shape = Look.corner,
+            color = MenuDefaults.containerColor,
+            tonalElevation = MenuDefaults.TonalElevation,
+            shadowElevation = MenuDefaults.ShadowElevation,
+        ) {
+            Column(Modifier.width(IntrinsicSize.Max).padding(vertical = 8.dp), content = content)
+        }
+    }
+}
+
+/** Text fields' right-click menu (Cut, Copy, Paste, Select all) in the menus' look, with their keys. */
+object LookContextMenu : ContextMenuRepresentation {
+    private val keys = mapOf("Cut" to "Ctrl+X", "Copy" to "Ctrl+C", "Paste" to "Ctrl+V", "Select All" to "Ctrl+A")
+
+    @Composable
+    override fun Representation(state: ContextMenuState, items: () -> List<ContextMenuItem>) {
+        val status = state.status as? ContextMenuState.Status.Open ?: return
+        val close = { state.status = ContextMenuState.Status.Closed }
+        PointMenu(IntOffset(status.rect.left.toInt(), status.rect.top.toInt()), close) {
+            for (item in items()) {
+                LookMenuItem(item.label, { close(); item.onClick() }, shortcut = keys[item.label].orEmpty())
             }
         }
     }

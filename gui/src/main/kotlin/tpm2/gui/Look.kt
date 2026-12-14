@@ -185,7 +185,7 @@ fun LookDialog(
                     // Wrapping onto a second line if they don't fit.
                     FlowRow(
                         Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         for (k in keys) {

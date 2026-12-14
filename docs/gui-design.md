@@ -156,6 +156,12 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
 - **GUI, step 6** (done): New vault (the vault window's F7; `NewVaultModel`: its name, the
   Trezor if several; Cancel goes back to the vault window) and importing from Bitwarden (Vault ›
   Import, or F5 in Vault settings: the plan shown first, F2 imports).
+- **GUI, polish** (done): one menu look everywhere (the menu bar's, a row's right-click menu with
+  the Item commands, also Shift+F10, and the text fields' Cut/Copy/Paste/Select all, with their
+  keys); the window opens where it was, as big (`window.properties` next to the settings; a place
+  no screen shows any more isn't used); the file choosers in FlatLaf, dark or light as the system
+  is; the forms wide enough for all their keys in one line. F7 New is off the key bar (core: the
+  bar is about the selected item; F7 and the New menu stay).
   Next: Sync places (its Google sign-in is the CLI's yet: to the core first), then Get from sync
   and browsing a place.
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same

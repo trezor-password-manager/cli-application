@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.dp
 import tpm2.app.VaultChoiceModel
 import androidx.compose.material3.RadioButton
 import tpm2.app.NewVaultModel
-import javax.swing.JFileChooser
 import androidx.compose.ui.input.key.Key as ComposeKey
 
 /**
@@ -121,11 +120,7 @@ private fun FolderChooser(gui: Gui, model: VaultChoiceModel, folder: String) {
                 text = { Text("Another folder…", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                 onClick = {
                     open = false
-                    val chooser = JFileChooser(folder).apply {
-                        dialogTitle = "Open a folder with vaults"
-                        fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-                    }
-                    if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) gui.chooseFolder(chooser.selectedFile.path)
+                    chooseFolder("Open a folder with vaults", java.io.File(folder))?.let(gui::chooseFolder)
                 },
                 modifier = Modifier.height(32.dp),
             )

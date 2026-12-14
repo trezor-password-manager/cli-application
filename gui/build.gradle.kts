@@ -30,6 +30,8 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.coroutines.swing)
     implementation(libs.kotlin.logging)
+    // The file choosers (Swing's) dark or light, as the system is, not Swing's own white look.
+    implementation(libs.flatlaf)
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.compose.ui:ui-test-junit4:${libs.versions.compose.asProvider().get()}")
 }

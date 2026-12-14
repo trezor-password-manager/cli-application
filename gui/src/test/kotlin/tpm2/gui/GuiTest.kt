@@ -5,6 +5,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlinx.coroutines.runBlocking
 import tpm2.app.ConnectedTrezor
@@ -420,6 +423,42 @@ class GuiTest {
     }
 
     @Test
+    fun aRightClickOnARowShowsItsMenu() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        val gitHub = gui.session.list.value.items.single { it.title == "GitHub" }.id
+        onNodeWithText("pavel").performMouseInput { rightClick() } // GitHub's row
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.selectedId == gitHub }
+        waitForIdle()
+        // The Item menu: what acts on the row (not New, Lock, Quit), with the keys.
+        onNodeWithText("Edit…").assertExists()
+        onNodeWithText("Lock").assertDoesNotExist() // the Vault menu's
+        onNodeWithText("Edit…").performClick()
+        waitUntil(timeoutMillis = 5_000) { gui.form.value is tpm2.app.EntryFormModel }
+        onNodeWithText("Edit…").assertDoesNotExist()
+        gui.entryAction(tpm2.app.EntryFormModel.Action.CANCEL)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value == null }
+        gui.close()
+    }
+
+    @Test
+    fun theWindowsPlaceIsKept() {
+        val file = dir.resolve("window.properties")
+        val place = WindowPlace(file)
+        val state = place.load()
+        assertEquals(androidx.compose.ui.unit.DpSize(1100.dp, 720.dp), state.size, "the first time: the default")
+        state.size = androidx.compose.ui.unit.DpSize(900.dp, 600.dp)
+        place.save(state)
+        assertEquals(androidx.compose.ui.unit.DpSize(900.dp, 600.dp), WindowPlace(file).load().size)
+        // Maximized: kept so, and the size before it too.
+        state.placement = androidx.compose.ui.window.WindowPlacement.Maximized
+        place.save(state)
+        val again = WindowPlace(file).load()
+        assertEquals(androidx.compose.ui.window.WindowPlacement.Maximized, again.placement)
+        assertEquals(androidx.compose.ui.unit.DpSize(900.dp, 600.dp), again.size)
+    }
+
+    @Test
     fun aNewCardAndSeedInTheirForms() = runComposeUiTest {
         val gui = started()
         setContent { MainContent(gui) }
@@ -530,8 +569,13 @@ class GuiTest {
         waitFor("it closed") { gui.choose.value == null }
         gui.command(tpm2.app.CommandId.EDIT)
         waitFor("the form") { gui.form.value != null }
+        // All its keys: F5 Copy code too.
+        (gui.form.value as tpm2.app.EntryFormModel).open(tpm2.app.EntryFormModel.Row.TOTP)
+        (gui.form.value as tpm2.app.EntryFormModel).set(tpm2.app.EntryFormModel.Field.TOTP, "JBSWY3DPEHPK3PXP")
         picture("edit")
         gui.entryAction(tpm2.app.EntryFormModel.Action.CANCEL)
+        waitFor("the question") { gui.ask.value is Ask.Confirm }
+        (gui.ask.value as Ask.Confirm).answer.complete(true)
         waitFor("it closed") { gui.form.value == null }
         gui.command(tpm2.app.CommandId.NEW_CARD)
         waitFor("the card form") { gui.form.value != null }
