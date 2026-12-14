@@ -265,6 +265,31 @@ class AppSession(private val ports: AppPorts) {
 
     fun search(text: String) = update(search = text)
 
+    /** Marks or unmarks item [id] (Ins, Ctrl+click), to be done with others at once. */
+    fun toggleMark(id: String) {
+        val marked = list.value.marked
+        update(marked = if (id in marked) marked - id else marked + id)
+    }
+
+    /** Marks every item shown (Ctrl+A); all marked already: none. */
+    fun markAll() {
+        val shown = list.value.items.map { it.id }.toSet()
+        update(marked = if (shown.isNotEmpty() && list.value.marked == shown) emptySet() else shown)
+    }
+
+    /** No item marked. */
+    fun clearMarks() = update(marked = emptySet())
+
+    /** Deletes the marked items (asking first is the front end's); how many were. */
+    fun deleteMarked(): Int {
+        val ids = list.value.marked.toList()
+        var done = 0
+        for (id in ids) if (delete(id)) done++
+        update(marked = list.value.marked - ids.toSet())
+        if (done > 0) appLog.info { "deleted ${Commands.itemsText(done)} at once" }
+        return done
+    }
+
     /** A click on column [column]'s heading: sorted by it, or the other way round if it was already. */
     fun sortBy(column: Int) = update(sort = list.value.sort.next(column))
 
@@ -534,9 +559,10 @@ class AppSession(private val ports: AppPorts) {
         selectedId: String? = list.value.selectedId,
         orSearch: String? = list.value.orSearch,
         sort: ListSort = list.value.sort,
+        marked: Set<String> = list.value.marked,
     ) {
         val vault = vault
         val items = vault?.let { v -> v.entries + v.files.map { it.asItem() } }.orEmpty()
-        listState.value = ItemList.of(vault != null, items, search, typeFilter, selectedId, orSearch, sort)
+        listState.value = ItemList.of(vault != null, items, search, typeFilter, selectedId, orSearch, sort, marked)
     }
 }

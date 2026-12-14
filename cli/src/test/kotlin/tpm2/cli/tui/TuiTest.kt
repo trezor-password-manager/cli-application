@@ -341,6 +341,41 @@ class TuiTest {
     }
 
     @Test
+    fun insMarksRowsAndF8DeletesThemAtOnce() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val folder = AppFolder(dir.resolve("data"))
+        val id = folder.createVault(trezor, "Marks").use {
+            for (name in listOf("Alpha", "Beta", "Gamma")) it.add(name, "u", "", Secret("pw"))
+            it.id
+        }
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
+        val terminal = DefaultVirtualTerminal(TerminalSize(100, 30))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
+        openFromDialog(terminal)
+        waitFor(terminal) { "Alpha" in it && "Gamma" in it }
+        // Ins: the row marked (▶), and on to the next; twice: two rows.
+        terminal.addInput(KeyStroke(KeyType.Insert))
+        terminal.addInput(KeyStroke(KeyType.Insert))
+        val marked = waitFor(terminal) { it.lines().count { l -> "▶ " in l } == 2 }
+        assertTrue("F8 Delete 2 items" in marked, marked)
+        assertTrue("F2 Reveal" !in marked, "only Delete, for marked items\n$marked")
+        terminal.addInput(KeyStroke(KeyType.F8))
+        val question = waitFor(terminal) { "Delete 2 items" in it && "cannot be undone" in it }
+        assertTrue("Delete 2 items" in question)
+        terminal.addInput(KeyStroke(KeyType.F8))
+        val left = waitFor(terminal) { "Deleted 2 items" in it }
+        assertEquals(1, listOf("Alpha", "Beta", "Gamma").count { name -> left.lines().any { name in it && "Pass" in it } }, left)
+        // Ctrl+A: all shown marked; again: none.
+        terminal.addInput(KeyStroke('a', true, false))
+        waitFor(terminal) { it.lines().count { l -> "▶ " in l } == 1 }
+        terminal.addInput(KeyStroke('a', true, false))
+        waitFor(terminal) { it.lines().none { l -> "▶ " in l } }
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
     fun worksWithTheMouse() {
         val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
         val folder = AppFolder(dir.resolve("data"))

@@ -23,6 +23,8 @@ data class ListState(
     val selectedId: String? = null,
     /** The order: newest first, or by a column (a click on its heading). */
     val sort: ListSort = ListSort(),
+    /** Items marked to be done at once (deleted), of those shown; empty: none. */
+    val marked: Set<String> = emptySet(),
 ) {
     val selected: Entry? get() = items.find { it.id == selectedId }
 
@@ -76,7 +78,7 @@ internal object ItemList {
     /** The list for [items] (all the vault's, files as items), keeping the selection if it's still shown. */
     fun of(
         vaultOpen: Boolean, items: List<Entry>, search: String, typeFilter: ItemKind?, selectedId: String?,
-        orSearch: String? = null, sort: ListSort = ListSort(),
+        orSearch: String? = null, sort: ListSort = ListSort(), marked: Set<String> = emptySet(),
     ): ListState {
         if (!vaultOpen) return ListState(search = search, orSearch = orSearch, typeFilter = typeFilter, sort = sort)
         val ofType = items.filter { typeFilter == null || it.kind == typeFilter }
@@ -89,6 +91,7 @@ internal object ItemList {
         val shown = ofType.filter { e -> queries.isEmpty() || queries.any { it.matches(e) } }.sortedWith(ListColumns.order(sort.column, sort.descending))
         // The selection stays if it's still shown; else the first item.
         val selected = selectedId?.takeIf { id -> shown.any { it.id == id } } ?: shown.firstOrNull()?.id
-        return ListState(true, shown, ofType.size, search, orSearch, null, typeFilter, selected, sort)
+        // Marks stay only on what's shown: nothing hidden is done along unseen.
+        return ListState(true, shown, ofType.size, search, orSearch, null, typeFilter, selected, sort, marked.filterTo(mutableSetOf()) { id -> shown.any { it.id == id } })
     }
 }

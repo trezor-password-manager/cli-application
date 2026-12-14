@@ -58,6 +58,14 @@ class ItemListTest {
     }
 
     @Test
+    fun marksStayOnlyOnWhatsShown() {
+        val list = ItemList.of(true, all, "", null, null, marked = setOf("g", "v"))
+        assertEquals(setOf("g", "v"), list.marked)
+        // A search hides Visa: its mark goes (nothing hidden is deleted unseen).
+        assertEquals(setOf("g"), ItemList.of(true, all, "github", null, null, marked = setOf("g", "v")).marked)
+    }
+
+    @Test
     fun aSecondSearchAddsItsMatches() {
         val either = ItemList.of(true, all, "github", null, null, orSearch = "type:card")
         assertEquals(listOf("Visa", "GitHub"), either.items.map { it.title }, "either one's matches, once each")
