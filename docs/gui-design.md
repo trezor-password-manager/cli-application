@@ -74,6 +74,20 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   reconnecting, choosing among several, waiting for one) and `SystemClipboard`. The TUI provides
   the rest (`TuiPorts.kt`: its PIN and passphrase dialogs, the busy window, the file selectors, the
   fading messages) and chooses files and shows messages through them.
+- **Step 3, flows** (done): `AppSession`'s actions, each logging, refreshing the list and
+  reporting what fails itself (`Notices.problem`; a cancel isn't reported). Long ones are `suspend`
+  and run their blocking work through the `Tasks` port (the TUI's busy window; a GUI's background
+  coroutine). Items: `copySecret`, `reveal`, `delete`, `add` (`NewItem`), `edit` (`ItemChanges`),
+  `openLogin`. Vaults: `unlock` (which Trezor; "try again?"), `create`, `lock`, `syncNow`,
+  `restartSync`; after each sync it takes in what came, squashes now and then and keeps the status
+  in `opened: StateFlow<VaultState>`. Files: `addFile`, `exportFile`, `reimportFile`,
+  `restoreFile`, `editFile`, `fileStatus`, with the progress of encrypting. Importing:
+  `previewImport`, `applyImport`. New ports: `VaultSource`/`VaultMaker`/`VaultSyncer` (on the
+  desktop `FolderVault`, `FolderSync` over `SyncService`), `ItemFiles` (`FolderFiles`),
+  `LocalFiles`, `Questions`, `UiThread`; `CancelledException`. Tested in `:app` with a vault in a
+  folder, a fake Trezor and fake ports.
+  Still in the TUI, to move with their dialogs (step 4): browsing a sync place and checking a vault
+  out, saving the settings, and this computer's settings file (`Workspace`).
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
   their own).

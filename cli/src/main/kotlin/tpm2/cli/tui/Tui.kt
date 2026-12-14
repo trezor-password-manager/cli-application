@@ -32,6 +32,7 @@ import com.googlecode.lanterna.terminal.MouseCaptureMode
 import com.googlecode.lanterna.terminal.ansi.UnixLikeTerminal
 import tpm2.app.AppSession
 import tpm2.app.AppPorts
+import tpm2.app.DesktopFiles
 import tpm2.app.ItemChanges
 import tpm2.app.NewItem
 import tpm2.app.CancelledException
@@ -134,6 +135,7 @@ private class TuiApp(
         object : UiThread {
             override fun post(block: () -> Unit) = gui.guiThread.invokeLater { block(); updateTitle(); drawList() }
         },
+        DesktopFiles(),
     ))
 
     /** Runs one of the session's actions from the GUI thread (its blocking work runs in the busy window). */
@@ -994,32 +996,16 @@ private class TuiApp(
 
     /** Imports an export from another password manager: new entries are added, changed ones get a new version. */
     private fun import() {
-        val vault = vault ?: return
+        if (vault == null) return
         val file = files.openFile(
             "Import from Bitwarden", downloadsOrHome().toString(),
             hint = "In Bitwarden: File › Export vault, as .json (not the encrypted one) or .csv.",
-        )?.let(::Path) ?: return
-        val result = attempt { BitwardenImport.parse(file.readText(), file.fileName.toString()) } ?: return
-        if (result.entries.isEmpty()) {
-            showError(gui, IllegalArgumentException("$file contains no entries to import."))
-            return
-        }
-        val plan = attempt { worker.run("Comparing ${result.entries.size} entries with the vault…") { vault.planImport(result.entries) } } ?: return
-        appLog.info { "import from a Bitwarden export: ${result.entries.size} entries read, ${result.skipped.size} skipped; plan: ${plan.added} new, ${plan.updated} updated, ${plan.unchanged} unchanged" }
-        if (ImportPlanDialog(plan, result.skipped).showDialog(gui) != true) return appLog.info { "import cancelled" }
-        if (plan.added + plan.updated > 0) {
-            val total = plan.items.size
-            attempt {
-                worker.run("Importing…") { vault.applyImport(plan) { done -> worker.status("$done of $total") } }
-            } ?: return
-            search.text = ""
-            refresh()
-        }
-        appLog.info { "imported: ${plan.added} new, ${plan.updated} updated" }
-        message("Imported: ${plan.added} new, ${plan.updated} updated, ${plan.unchanged} unchanged")
-        if (confirm(gui, "Delete the export?", "The export holds all your passwords unencrypted.\nDelete it now?\n\n$file")) {
-            attempt { java.nio.file.Files.delete(file) }?.also { appLog.info { "the Bitwarden export was deleted" } }
-        }
+        ) ?: return
+        val preview = act { previewImport(file) } ?: return
+        if (ImportPlanDialog(preview.plan, preview.skipped).showDialog(gui) != true) return appLog.info { "import cancelled" }
+        act { applyImport(preview) }
+        search.text = "" // (the session cleared it)
+        drawList()
     }
 
     private fun delete() {

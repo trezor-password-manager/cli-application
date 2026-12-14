@@ -117,6 +117,12 @@ interface ItemFiles {
     fun deleteRemoved()
 }
 
+/** Files on this computer, outside the vault (an export to import, say). */
+interface LocalFiles {
+    fun readText(path: String): String
+    fun delete(path: String)
+}
+
 /** The user stopped it (on the Trezor, or in the busy window): nothing to report. */
 class CancelledException(message: String = "Cancelled", cause: Throwable? = null) : Exception(message, cause)
 
@@ -178,6 +184,7 @@ class AppPorts(
     val progress: Progress,
     val questions: Questions,
     val ui: UiThread,
+    val localFiles: LocalFiles,
 )
 
 /** The Trezor for a whole session: connects when first needed, keeps the passphrase, reconnects if unplugged. */

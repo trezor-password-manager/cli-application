@@ -63,7 +63,7 @@ class AppSessionTest {
     private val dir = Files.createTempDirectory("tpm2-session")
     private val trezor = FakeTrezor()
     private val ports = FakePorts()
-    private val session = AppSession(AppPorts(ports, ports, ports, trezor, ports, ports, ports))
+    private val session = AppSession(AppPorts(ports, ports, ports, trezor, ports, ports, ports, DesktopFiles()))
 
     private val data = AppFolder(dir.resolve("data"))
 
@@ -222,5 +222,23 @@ class AppSessionTest {
         val renamed = session.editFile(again, "Prod env", "the API key")!!
         assertEquals("Prod env" to "the API key", renamed.name to renamed.publicNote)
         assertEquals(listOf(again.id, own.id).toSet(), vault.files.map { it.id }.toSet().minus(vault.files.single { it.name == "scan.pdf" }.id))
+    }
+
+    @Test
+    fun importingFromBitwardenShowsThePlanThenOffersToDeleteTheExport() = runBlocking {
+        opened()
+        val export = dir.resolve("export.csv")
+        export.writeText("folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n" +
+            ",,login,Forum,,,,https://forum.example,me,pw2,\n,,login,GitHub,,,,,pavel,pw1,\n")
+        val preview = session.previewImport(export.toString())!!
+        assertEquals(1 to 0, preview.plan.added to preview.plan.updated)
+        ports.answer = true
+        assertTrue(session.applyImport(preview))
+        assertEquals("Imported: 1 new, 0 updated, 1 unchanged", ports.said.last())
+        assertTrue(session.list.value.items.any { it.title == "Forum" })
+        assertTrue(ports.asked.last().startsWith("The export holds all your passwords unencrypted."))
+        assertFalse(export.toFile().exists(), "deleted, as answered")
+        assertNull(session.previewImport(dir.resolve("none.csv").toString()))
+        assertEquals(1, ports.problems.size, "a file that isn't there: said")
     }
 }

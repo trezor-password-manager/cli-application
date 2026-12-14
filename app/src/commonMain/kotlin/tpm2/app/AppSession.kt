@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import tpm2.vault.DeviceHint
 import tpm2.vault.FileEntry
 import tpm2.vault.FileStatus
+import tpm2.vault.ImportPlan
+import tpm2.vault.importer.BitwardenImport
 import tpm2.vault.ItemFields
 import tpm2.vault.ItemKind
 import tpm2.vault.Revealed
@@ -46,6 +48,9 @@ data class ItemChanges(
     /** Its secret fields, all of them. */
     val secretFields: Map<String, String>? = null,
 )
+
+/** What importing the export at [path] would do, to show before it's done: [skipped] says what it can't import. */
+class ImportPreview(val path: String, val plan: ImportPlan, val skipped: List<String>)
 
 /** What a password's form needs to know of its secrets without revealing them: whether there's a note and a 2FA key. */
 data class LoginSecrets(val hasNote: Boolean, val hasTotp: Boolean)
@@ -446,6 +451,38 @@ class AppSession(private val ports: AppPorts) {
                 ports.progress.status("$percent %  (${formatSize(done)} of ${formatSize(total)})", cancellable = true)
             }
         }
+    }
+
+    /**
+     * Reads the Bitwarden export at [path] (.json, not the encrypted one, or .csv) and works out what
+     * importing it would do: new entries, changed ones (they get a version), unchanged ones. No
+     * confirmation on the Trezor. `null` if it can't be read (said why).
+     */
+    suspend fun previewImport(path: String): ImportPreview? {
+        val vault = vault ?: return null
+        val name = path.substringAfterLast('/').substringAfterLast('\\')
+        val result = attempt { BitwardenImport.parse(ports.localFiles.readText(path), name) } ?: return null
+        if (result.entries.isEmpty()) return null.also { ports.notices.problem(IllegalArgumentException("$path contains no entries to import.")) }
+        val plan = attempt { ports.tasks.run("Comparing ${result.entries.size} entries with the vault…") { vault.planImport(result.entries) } } ?: return null
+        appLog.info { "import from a Bitwarden export: ${result.entries.size} entries read, ${result.skipped.size} skipped; plan: ${plan.added} new, ${plan.updated} updated, ${plan.unchanged} unchanged" }
+        return ImportPreview(path, plan, result.skipped)
+    }
+
+    /** Imports what [preview] says (the vault is written once, at the end), then offers to delete the export. Whether it imported. */
+    suspend fun applyImport(preview: ImportPreview): Boolean {
+        val vault = vault ?: return false
+        val plan = preview.plan
+        if (plan.added + plan.updated > 0) {
+            val total = plan.items.size
+            attempt { ports.tasks.run("Importing…") { vault.applyImport(plan) { done -> ports.progress.status("$done of $total") } } } ?: return false
+            update(search = "")
+        }
+        appLog.info { "imported: ${plan.added} new, ${plan.updated} updated" }
+        ports.notices.info("Imported: ${plan.added} new, ${plan.updated} updated, ${plan.unchanged} unchanged")
+        if (ports.questions.confirm("Delete the export?", "The export holds all your passwords unencrypted.\nDelete it now?\n\n${preview.path}")) {
+            attempt { ports.localFiles.delete(preview.path) }?.also { appLog.info { "the Bitwarden export was deleted" } }
+        }
+        return true
     }
 
     /** Item [id] among all the vault's (shown or not). */
