@@ -70,10 +70,25 @@ const actions = {
     return using(authenticated, async (c) => ({ url, logins: (await c.request("logins", { url })).logins }));
   },
 
-  /** Fills login [id] into the tab's page (its top frame only), if it's still the page it was. */
-  async fill({ tabId, id, url }) {
+  /**
+   * Fills login [id] into the tab's page (its top frame only), if it's still the page it was. A
+   * page asking only for the username (the password on the next step, as Google does) gets the
+   * [username] from the list, without asking tpm2 for the password: no Trezor for that step.
+   */
+  async fill({ tabId, id, url, username }) {
     const now = await tabUrl(tabId);
-    if (new URL(now).host !== new URL(url).host) throw new Tpm2Error("mismatch", "The page changed meanwhile");
+    const host = new URL(now).host;
+    if (host !== new URL(url).host) throw new Tpm2Error("mismatch", "The page changed meanwhile");
+    const [{ result: needs }] = await api.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: pageNeeds, args: [host] });
+    if (!needs.secret) {
+      if (!needs.username || !username) return { filled: false, code: null };
+      const [{ result }] = await api.scripting.executeScript({
+        target: { tabId, frameIds: [0] },
+        func: fillPage,
+        args: [host, username, null, null],
+      });
+      return { ...result, code: null, usernameOnly: true };
+    }
     const secret = await using(authenticated, (c) => c.request("secret", { id, url: now }));
     const [{ result }] = await api.scripting.executeScript({
       target: { tabId, frameIds: [0] },
@@ -97,6 +112,20 @@ api.runtime.onMessage.addListener((message, sender, reply) => {
 });
 
 /**
+ * In the page (its top frame): what it asks for. `secret`: a password field, or a 2FA code field
+ * (both need tpm2's secret); `username`: a field for the username.
+ */
+function pageNeeds(host) {
+  if (location.host !== host) return { secret: false, username: false };
+  const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) && !el.disabled && !el.readOnly;
+  const any = (selector) => [...document.querySelectorAll(selector)].some(visible);
+  return {
+    secret: any("input[type=password]") || any("input[autocomplete=one-time-code], input[name*=otp i], input[name*=code i]"),
+    username: any("input[type=email], input[autocomplete=username], input[type=text], input[type=tel], input:not([type])"),
+  };
+}
+
+/**
  * In the page (its top frame): the username and password typed into the login form's fields, as
  * if typed (sites built with frameworks see the change); the 2FA code into a one-time-code field
  * when there's no password field (the second step of a login). Nothing if the page left [host].
@@ -110,7 +139,7 @@ function fillPage(host, username, password, code) {
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
   };
-  const passwordField = [...document.querySelectorAll("input[type=password]")].find(visible);
+  const passwordField = password == null ? null : [...document.querySelectorAll("input[type=password]")].find(visible);
   if (!passwordField) {
     const codeField = [...document.querySelectorAll("input[autocomplete=one-time-code], input[name*=otp i], input[name*=code i]")].find(visible);
     if (code && codeField) {

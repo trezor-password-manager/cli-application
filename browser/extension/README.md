@@ -15,7 +15,9 @@ KeePassXC-Browser does from KeePassXC. The protocol: `docs/browser-protocol.md`.
    - **Chrome** (133 or newer), Chromium, Brave: `chrome://extensions` › Developer mode ›
      *Load unpacked* › this folder; note its ID for step 2.
 4. Click the tpm2 button: *Pair with tpm2*, allow it in tpm2. On a login page the button lists
-   the logins for the site; a click fills one in (a protected one asks the Trezor).
+   the logins for the site, the one used last first; a click fills one in (a protected one asks
+   the Trezor). A page asking only for the username (the password comes on the next page, as on
+   Google) gets just the username, without the Trezor; click tpm2 again on the password page.
 
 ## What it may do
 

@@ -57,7 +57,7 @@ Inside: a request `{"action": …, …}`; an answer `{"ok": true, …}` or
 | `associate` | `name` (e.g. "Firefox on thinkpad") | `id`, `token` (base64): keep both. tpm2 asks the user first; it keeps only the token's SHA-256 |
 | `authenticate` | `id`, `token` | ok: the rest may be asked on this connection |
 | `status` | | `open` (a vault is open), `vault` (its name) |
-| `logins` | `url` (the page's) | `logins`: `id`, `title`, `username` of the passwords for that page; no secrets |
+| `logins` | `url` (the page's) | `logins`: `id`, `title`, `username`, `used` (ms: last read, or else changed) of the passwords for that page, the one used last first; no secrets. A page asking only for the username can be filled from this, without the Trezor |
 | `secret` | `id`, `url` | `username`, `password`, `code` (the 2FA code, if it has a key); only if the login is for that page; a protected one asks the Trezor first |
 
 Codes: `bad-request`, `unknown` (not paired, or not any more: pair again), `denied` (the user

@@ -185,6 +185,23 @@ class BrowserProtocolTest {
     }
 
     @Test
+    fun theLoginUsedLastComesFirst() = runBlocking {
+        val (id, token) = paired()
+        val c = client()
+        c.hello()
+        assertTrue(c.ask("authenticate") { put("id", id); put("token", token) }.ok())
+        opened()
+        val vault = session.vault!!
+        vault.add("Forum work", "boss", "forum.example.org", Secret("w-pw"), protected = false)
+        session.refresh()
+        suspend fun titles() = c.ask("logins") { put("url", "https://forum.example.org/") }["logins"]!!.jsonArray.map { it.jsonObject.str("title") }
+        assertEquals(listOf("Forum work", "Forum"), titles(), "the newer first while neither was used")
+        val forum = vault.entries.single { it.title == "Forum" }.id
+        assertEquals("forum-pw", c.ask("secret") { put("id", forum); put("url", "https://forum.example.org/") }.str("password"))
+        assertEquals(listOf("Forum", "Forum work"), titles(), "filled: now it's the one used last")
+    }
+
+    @Test
     fun aChangedOrReplayedMessageEndsTheConnection() = runBlocking {
         val s = newSession()
         val c = client(s)

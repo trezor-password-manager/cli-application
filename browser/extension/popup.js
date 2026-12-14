@@ -79,9 +79,10 @@ async function start() {
 
 async function fill(tabId, login, url) {
   show(text(`Filling in “${login.title}”… (a protected one asks the Trezor)`, "hint"));
-  const filled = await ask({ action: "fill", tabId, id: login.id, url });
+  const filled = await ask({ action: "fill", tabId, id: login.id, url, username: login.username });
   if (!filled.ok) return show(text(explain(filled), "error"));
-  const shown = [text(filled.filled ? "Filled in." : "No login form found on the page.", filled.filled ? "ok" : "error")];
+  const done = filled.usernameOnly ? "Username filled in. On the password page, click tpm2 again." : "Filled in.";
+  const shown = [text(filled.filled ? done : "No login form found on the page.", filled.filled ? "ok" : "error")];
   // The 2FA code, to copy for the next step (unless it went into the page already).
   if (filled.code && !filled.codeFilled) {
     const code = document.createElement("code");
@@ -89,7 +90,7 @@ async function fill(tabId, login, url) {
     shown.push(text("2FA code:", "hint"), code, button("Copy", () => navigator.clipboard.writeText(filled.code)));
   }
   show(...shown);
-  if (filled.filled && !filled.code) setTimeout(() => window.close(), 700);
+  if (filled.filled && !filled.code) setTimeout(() => window.close(), filled.usernameOnly ? 1500 : 700);
 }
 
 start().catch((e) => show(text(e.message, "error")));
