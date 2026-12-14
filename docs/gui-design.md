@@ -184,6 +184,14 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   note isn't secret and stays shown.
 - **Scroll bars** (done): the list has one at the right, and so do the dialogs that scroll (forms,
   reveal, browse), in the theme's colors.
+- **Marking several items** (done): Ins (then the next row), Ctrl+click, Ctrl+A (all shown; again:
+  none); marked rows tinted, ▶ before the title; with items marked the item menu and key bar offer
+  only deleting them all at once. Marks live in the core (`ListState.marked`, on `main`), only on
+  what's shown. Ins no longer opens the New menu.
+- **The trash** (done): deleting moves an item to the trash (no question); View › Show trash
+  lists it ("Trash ✕" before F6), F5 restores, F8 deletes for good (asking first), Item › Delete all
+  in the trash. A trash mark on entries and files in the vault (it syncs; the latest move wins),
+  never emptied on its own; a password's attached files stay. Vault, core and TUI on `main`.
 - **Copy username** (done): in the Item menu and a row's right-click menu, Ctrl+B (core command, on
   `main`; the TUI has it too).
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same

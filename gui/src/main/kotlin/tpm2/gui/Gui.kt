@@ -572,6 +572,10 @@ class Gui(
             showTime = settings.showTime,
             showKeyBar = settings.showKeyBar,
             privacy = settings.privacyMode,
+            marked = list.marked.size,
+            selectedMarked = list.selectedId in list.marked,
+            allMarked = list.items.isNotEmpty() && list.marked.size == list.items.size,
+            trash = list.trash,
         )
     }
 
@@ -620,7 +624,42 @@ class Gui(
             CommandId.NEW_CARD -> add(ItemKind.CARD)
             CommandId.NEW_SEED -> add(ItemKind.SEED)
             CommandId.EDIT -> run { list.value.selected?.let { edit(it, null) } }
-            CommandId.DELETE -> run { list.value.selected?.let { deleteAsked(it) } }
+            // To the trash, no question (it can be restored); in the trash, for good, asking first.
+            CommandId.DELETE -> run {
+                val marked = list.value.marked
+                val inTrash = list.value.trash
+                if (marked.isNotEmpty()) {
+                    val n = Commands.itemsText(marked.size)
+                    if (!inTrash) return@run say("Moved ${Commands.itemsText(trashMarked())} to the trash (View › Show trash)", error = false)
+                    if (!questions.confirm("Delete for good", "Delete $n for good (their histories, the encrypted files)?\nThis cannot be undone.")) return@run
+                    return@run say("Deleted ${Commands.itemsText(deleteMarked())} for good", error = false)
+                }
+                val entry = list.value.selected ?: return@run
+                if (!inTrash) {
+                    if (trash(entry.id)) say("“${entry.title}” moved to the trash (View › Show trash)", error = false)
+                    return@run
+                }
+                if (!questions.confirm("Delete for good", "Delete “${entry.title}” for good?\nThis cannot be undone.")) return@run
+                if (delete(entry.id)) say("Deleted “${entry.title}” for good", error = false)
+            }
+            CommandId.RESTORE -> run {
+                if (list.value.marked.isNotEmpty()) return@run say("Restored ${Commands.itemsText(trashMarked(restoring = true))}", error = false)
+                val entry = list.value.selected ?: return@run
+                if (restore(entry.id)) say("“${entry.title}” restored", error = false)
+            }
+            CommandId.EMPTY_TRASH -> run {
+                if (!questions.confirm("Delete all", "Delete everything in the trash for good?\nThis cannot be undone.")) return@run
+                say("Deleted ${Commands.itemsText(emptyTrash())} for good", error = false)
+            }
+            CommandId.SHOW_TRASH -> run { showTrash(!list.value.trash) }
+            // Ins: the item marked, and on to the next (as in Midnight Commander); Ctrl+A: all shown.
+            CommandId.SELECT -> run {
+                val id = list.value.selectedId ?: return@run
+                toggleMark(id)
+                val items = list.value.items
+                items.getOrNull(items.indexOfFirst { it.id == id } + 1)?.let { select(it.id) }
+            }
+            CommandId.SELECT_ALL -> run { markAll() }
             CommandId.NEW_FILE -> add(ItemKind.FILE)
             CommandId.VAULT_SETTINGS -> showSettings(SettingsPage.VAULT)
             CommandId.SETTINGS -> showSettings(SettingsPage.COMPUTER)
@@ -651,11 +690,7 @@ class Gui(
             RevealModel.Action.COPY_USER -> run { model.copyUser() }
             RevealModel.Action.EDIT -> model.then(RevealModel.Next.EDIT)
             RevealModel.Action.ALL_VERSIONS -> model.then(RevealModel.Next.ALL)
-            RevealModel.Action.DELETE -> run {
-                val entry = model.entry
-                val who = if (entry.username.isEmpty()) "" else " (${entry.username})"
-                if (questions.confirm("Delete", "Delete “${entry.title}”$who?\nThis cannot be undone.")) model.delete()
-            }
+            RevealModel.Action.DELETE -> run { if (model.delete()) say("“${model.entry.title}” moved to the trash", error = false) }
             RevealModel.Action.CLOSE -> run { closeRevealed(model) }
         }
     }
@@ -794,7 +829,7 @@ class Gui(
             EntryFormModel.Action.ATTACH -> {} // the window chooses the file: see attach
             EntryFormModel.Action.DELETE -> run {
                 val entry = model.entry ?: return@run
-                if (questions.confirm("Delete", deleteText(entry))) model.delete()
+                if (model.delete()) say("“${entry.title}” moved to the trash", error = false)
             }
             EntryFormModel.Action.CANCEL -> run { cancelForm(model) }
         }
@@ -836,7 +871,7 @@ class Gui(
             ItemFormModel.Action.SHOW, ItemFormModel.Action.HIDE -> model.toggleMask()
             ItemFormModel.Action.DELETE -> run {
                 val entry = model.entry ?: return@run
-                if (questions.confirm("Delete", deleteText(entry))) model.delete()
+                if (model.delete()) say("“${entry.title}” moved to the trash", error = false)
             }
             ItemFormModel.Action.CANCEL -> run { cancelForm(model) }
         }
@@ -860,10 +895,6 @@ class Gui(
         formRevealed = null
     }
 
-    /** F8 in the list: deletes the selected item, asking first. */
-    private fun AppSession.deleteAsked(entry: Entry) {
-        if (questions.confirm("Delete", deleteText(entry))) delete(entry.id)
-    }
 
     /** Opening [model]'s form: its title. */
     fun formTitle(model: Any): String = when (model) {
@@ -904,9 +935,7 @@ class Gui(
             }
             FileFormModel.Action.RESTORE -> run { model.restore() }
             FileFormModel.Action.UPDATE -> run { model.reimport(null) }
-            FileFormModel.Action.DELETE -> run {
-                if (questions.confirm("Delete", "Delete the encrypted “${file.name}”?\nThis cannot be undone.")) model.delete()
-            }
+            FileFormModel.Action.DELETE -> run { if (model.delete()) say("“${file.name}” moved to the trash", error = false) }
             FileFormModel.Action.CANCEL -> run {
                 if (fileFlow.value !== model) return@run
                 val s = model.state.value
@@ -1215,7 +1244,9 @@ class Gui(
 
     private companion object {
         val HELP = """
-            The list: ↑ ↓ choose, Enter reveals, Ctrl+C (F3) copies the password, Del (F8) deletes.
+            The list: ↑ ↓ choose, Enter reveals, Ctrl+C (F3) copies the password, Del (F8) moves it to
+            the trash. Ins or Ctrl+click marks items, Ctrl+A all shown: F8 then acts on all of them.
+            View › Show trash: F5 restores, F8 deletes for good.
             F6 shows one type at a time: all, passwords, cards, seeds, files.
 
             Search: words match the title, username, URL and notes; type:card shows one type,
@@ -1321,11 +1352,6 @@ class Gui(
         """.trimIndent()
     }
 }
-
-/** The delete question for [entry] (an encrypted file's, or an item's). */
-internal fun deleteText(entry: Entry): String =
-    if (entry.kind == ItemKind.FILE) "Delete the encrypted “${entry.title}”?\nThis cannot be undone."
-    else "Delete “${entry.title}”${if (entry.username.isEmpty()) "" else " (${entry.username})"}?\nThis cannot be undone."
 
 /** F1 in the password's form. */
 private fun entryHelp(editing: Boolean) = buildString {

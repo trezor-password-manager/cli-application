@@ -63,6 +63,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.round
@@ -281,6 +283,11 @@ private fun SearchField(value: String, enabled: Boolean, modifier: Modifier, foc
 @Composable
 private fun TypeRow(gui: Gui, list: ListState) {
     Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // The trash shown: said first; a click on it shows the items again.
+        if (list.trash) {
+            LookButton("Trash ✕", { gui.command(tpm2.app.CommandId.SHOW_TRASH) }, selected = true, labelColor = MaterialTheme.colorScheme.error)
+            Spacer(Modifier.width(6.dp))
+        }
         Text("F6", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
         for (kind in listOf(null, ItemKind.LOGIN, ItemKind.CARD, ItemKind.SEED, ItemKind.FILE)) {
             LookButton(kind?.plural ?: "All", { gui.run { showType(kind) } }, selected = list.typeFilter == kind, enabled = list.vaultOpen)
@@ -411,9 +418,20 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
                 Box {
                 Row(
                     Modifier.fillMaxWidth()
-                        .background(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
+                        .background(
+                            when {
+                                isSelected -> MaterialTheme.colorScheme.secondaryContainer
+                                // Marked (Ins, Ctrl+click, Ctrl+A): tinted, to be done at once.
+                                e.id in list.marked -> MaterialTheme.colorScheme.tertiaryContainer
+                                else -> MaterialTheme.colorScheme.surface
+                            },
+                        )
                         // A right-click: the row selected, and its menu (the Item menu) where the mouse is.
+                        // Ctrl+click: the row marked or unmarked (as Ins).
                         .onPointerEvent(PointerEventType.Press) { event ->
+                            if (event.buttons.isPrimaryPressed && event.keyboardModifiers.isCtrlPressed) {
+                                gui.run { toggleMark(e.id) }
+                            }
                             if (event.buttons.isSecondaryPressed) {
                                 focus.requestFocus()
                                 gui.run { select(e.id) }
@@ -429,8 +447,10 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
                         }
                         .padding(vertical = 3.dp),
                 ) {
+                    val marked = e.id in list.marked
                     ListColumns.cells(e, showTime).forEachIndexed { c, cell ->
-                        Cell(cell, widths[c], colors[c], bold = c == TITLE_COLUMN, end = c == ListColumns.VERSIONS)
+                        // A marked row: ▶ before its title too (the selected one's tint hides its own).
+                        Cell(if (c == TITLE_COLUMN && marked) "▶ $cell" else cell, widths[c], colors[c], bold = c == TITLE_COLUMN, end = c == ListColumns.VERSIONS)
                     }
                 }
                 context?.takeIf { it.first == e.id }?.let { (_, at) ->

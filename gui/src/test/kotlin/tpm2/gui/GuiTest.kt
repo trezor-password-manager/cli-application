@@ -170,13 +170,10 @@ class GuiTest {
         // Close: the window goes, the secrets are wiped.
         onNodeWithText("Close").performClick()
         waitUntil(timeoutMillis = 5_000) { gui.reveal.value == null }
-        // Delete from the window: asks first.
+        // Delete from the window: to the trash, no question.
         gui.command(tpm2.app.CommandId.REVEAL)
         waitUntil(timeoutMillis = 5_000) { gui.reveal.value != null }
         gui.revealAction(tpm2.app.RevealModel.Action.DELETE)
-        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.Confirm }
-        assertEquals("Delete “GitHub” (pavel)?\nThis cannot be undone.", (gui.ask.value as Ask.Confirm).text)
-        (gui.ask.value as Ask.Confirm).answer.complete(true)
         waitUntil(timeoutMillis = 5_000) { gui.reveal.value == null }
         assertEquals(listOf("Visa"), gui.session.list.value.items.map { it.title })
         gui.close()
@@ -329,9 +326,7 @@ class GuiTest {
         assertEquals(tpm2.vault.FileStatus.CHANGED, changed.state.value.status)
         gui.fileAction(tpm2.app.FileFormModel.Action.UPDATE)
         waitUntil(timeoutMillis = 5_000) { changed.state.value.status == tpm2.vault.FileStatus.SAME }
-        gui.fileAction(tpm2.app.FileFormModel.Action.DELETE)
-        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.Confirm }
-        (gui.ask.value as Ask.Confirm).answer.complete(true)
+        gui.fileAction(tpm2.app.FileFormModel.Action.DELETE) // to the trash: no question
         waitUntil(timeoutMillis = 5_000) { gui.file.value == null }
         assertEquals(1, gui.session.list.value.items.count { it.kind == ItemKind.FILE }, "the attached one left")
 
@@ -692,6 +687,47 @@ class GuiTest {
     }
 
     @Test
+    fun markedItemsAreDeletedAtOnce() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        // Ins on the first row (Visa): marked, and on to GitHub; Ins again: both.
+        gui.key(tpm2.app.Key.Insert, inList = true)
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.marked.size == 1 }
+        gui.key(tpm2.app.Key.Insert, inList = true)
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.marked.size == 2 }
+        waitForIdle()
+        onNodeWithText("▶ Visa").assertExists()
+        onNodeWithText("▶ GitHub").assertExists()
+        onNodeWithText("Delete 2 items").assertExists() // the key bar: only that
+        onNodeWithText("Reveal").assertDoesNotExist()
+        gui.command(tpm2.app.CommandId.DELETE) // to the trash: no question
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.items.isEmpty() }
+        assertEquals(null, gui.ask.value)
+        // The trash: both there; F5 restores the marked ones, F8 deletes for good (asking first).
+        gui.command(tpm2.app.CommandId.SHOW_TRASH)
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.trash && gui.session.list.value.items.size == 2 }
+        waitForIdle()
+        onNodeWithText("Trash ✕").assertExists()
+        gui.key(tpm2.app.Key.Insert, inList = true)
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.marked.size == 1 }
+        gui.key(tpm2.app.Key.F(5), inList = true)
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.items.size == 1 }
+        gui.key(tpm2.app.Key.F(8), inList = true)
+        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.Confirm }
+        assertTrue((gui.ask.value as Ask.Confirm).text.endsWith("for good?\nThis cannot be undone."))
+        (gui.ask.value as Ask.Confirm).answer.complete(true)
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.items.isEmpty() }
+        gui.command(tpm2.app.CommandId.SHOW_TRASH)
+        waitUntil(timeoutMillis = 5_000) { !gui.session.list.value.trash }
+        assertEquals(1, gui.session.list.value.items.size, "the one restored")
+        runBlocking { gui.run { trash(list.value.items.single().id) }.join() }
+        // Ctrl+A with nothing shown: nothing marked.
+        gui.key(tpm2.app.Key.Ctrl('a'), inList = true)
+        assertEquals(emptySet(), gui.session.list.value.marked)
+        gui.close()
+    }
+
+    @Test
     fun aNewCardAndSeedInTheirForms() = runComposeUiTest {
         val gui = started()
         setContent { MainContent(gui) }
@@ -735,9 +771,7 @@ class GuiTest {
         assertEquals(listOf("Seed"), gui.session.list.value.items.filter { it.kind == ItemKind.SEED }.map { it.title })
         gui.command(tpm2.app.CommandId.EDIT)
         waitUntil(timeoutMillis = 5_000) { gui.form.value is tpm2.app.SeedFormModel }
-        gui.itemAction(tpm2.app.ItemFormModel.Action.DELETE)
-        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.Confirm }
-        (gui.ask.value as Ask.Confirm).answer.complete(true)
+        gui.itemAction(tpm2.app.ItemFormModel.Action.DELETE) // to the trash: no question
         waitUntil(timeoutMillis = 5_000) { gui.form.value == null }
         assertEquals(0, gui.session.list.value.items.count { it.kind == ItemKind.SEED })
         gui.close()
@@ -788,6 +822,11 @@ class GuiTest {
         runBlocking { gui.run { search("github"); searchOr("type:card") }.join() }
         picture("search-or")
         runBlocking { gui.run { search(""); searchOr(null) }.join() }
+        runBlocking { gui.run { toggleMark(list.value.items.single { it.title == "GitHub" }.id) }.join() }
+        picture("marked")
+        runBlocking { gui.run { clearMarks(); trash(list.value.items.single { it.title == "GitHub" }.id); showTrash(true) }.join() }
+        picture("trash")
+        runBlocking { gui.run { restore(list.value.items.single().id); showTrash(false) }.join() }
         gui.openMenu(tpm2.app.MenuId.ITEM)
         picture("menu")
         gui.openMenu(null)
