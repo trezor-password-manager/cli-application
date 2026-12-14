@@ -115,6 +115,25 @@ const actions = {
   },
 };
 
+/**
+ * Where the toolbar button opens tpm2: the popup, or (the option, kept as `sidebar`) the browser's
+ * sidebar, which stays open. Chrome opens its side panel itself; Firefox's button opens it here.
+ */
+async function applyPlace() {
+  const { sidebar } = await api.storage.local.get("sidebar");
+  await api.action.setPopup({ popup: sidebar ? "" : "popup.html" });
+  if (api.sidePanel) await api.sidePanel.setPanelBehavior({ openPanelOnActionClick: !!sidebar });
+}
+
+// Without a popup (the sidebar chosen): Firefox's button opens the sidebar.
+api.action.onClicked.addListener(() => {
+  if (api.sidebarAction) api.sidebarAction.open();
+});
+api.storage.onChanged.addListener((changes) => {
+  if ("sidebar" in changes) applyPlace();
+});
+applyPlace();
+
 api.runtime.onMessage.addListener((message, sender, reply) => {
   // Only the extension's own popup asks.
   if (sender.id !== api.runtime.id || sender.tab) return false;

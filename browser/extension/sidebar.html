@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body class="sidebar">
+  <header><b>tpm2</b> <span id="where"></span></header>
+  <div id="searchbox" hidden>
+    <label for="search">Search</label>
+    <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="title, user:pavel, url:google">
+    <button id="clear" title="Clear the search" hidden>✕</button>
+    <span id="count"></span>
+  </div>
+  <div id="note"></div>
+  <main id="main"><p class="hint">Asking tpm2…</p></main>
+  <footer>
+    <label><input id="place" type="checkbox"> Open in the sidebar (stays open)</label>
+  </footer>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

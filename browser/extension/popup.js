@@ -9,6 +9,10 @@ const searchBox = document.getElementById("searchbox");
 const search = document.getElementById("search");
 const count = document.getElementById("count");
 const note = document.getElementById("note");
+const clear = document.getElementById("clear");
+const place = document.getElementById("place");
+/** In the sidebar (it stays open, and follows the tab shown) rather than the popup. */
+const inSidebar = document.body.classList.contains("sidebar");
 
 /** A line above the list: what the last action did (the list stays). */
 function say(content, cls = "hint", ...more) {
@@ -50,8 +54,37 @@ function explain(answer) {
   }
 }
 
+/**
+ * The sidebar, or the popup again: the option, kept as `sidebar`. The sidebar is opened at once,
+ * while the click counts (the browser opens it only then); it asks for its rights itself.
+ */
+async function setPlace() {
+  if (place.checked) {
+    const opened = api.sidebarAction ? api.sidebarAction.open() : api.sidePanel.open({ windowId: shownTab.windowId });
+    await api.storage.local.set({ sidebar: true });
+    await opened;
+    if (!inSidebar) window.close();
+  } else {
+    await api.storage.local.set({ sidebar: false });
+    if (inSidebar) {
+      if (api.sidebarAction) api.sidebarAction.close();
+      else window.close();
+    }
+  }
+}
+
+place.addEventListener("change", () => setPlace().catch((e) => say(e.message, "error")));
+
+/** What the sidebar needs to follow the tabs: their address, and filling in on any site. */
+const FOLLOW = { permissions: ["tabs"], origins: ["<all_urls>"] };
+
+/** The tab shown (the sidebar follows it): its window opens the side panel without waiting. */
+let shownTab = null;
+const currentTab = async () => (shownTab = (await api.tabs.query({ active: true, currentWindow: true }))[0]);
+
 async function start() {
-  const [tab] = await api.tabs.query({ active: true, currentWindow: true });
+  place.checked = !!(await api.storage.local.get("sidebar")).sidebar;
+  let tab = await currentTab();
   const status = await ask({ action: "status" });
   if (!status.ok) return show(text(explain(status), "error"));
   if (!status.paired) {
@@ -119,14 +152,39 @@ async function start() {
   };
   let timer;
   search.addEventListener("input", () => {
+    clear.hidden = !search.value;
     clearTimeout(timer);
     timer = setTimeout(list, 200);
   });
+  clear.addEventListener("click", () => {
+    search.value = "";
+    clear.hidden = true;
+    search.focus();
+    list();
+  });
+  // The sidebar stays: it follows the tab shown, and its page (once allowed to).
+  if (inSidebar) {
+    const again = async () => {
+      tab = await currentTab();
+      if (await api.permissions.contains(FOLLOW)) say("");
+      list();
+    };
+    if (!(await api.permissions.contains(FOLLOW))) {
+      say("To follow the tabs, the sidebar needs to see their address and fill in on any site.", "hint", button("Allow", async () => {
+        if (await api.permissions.request(FOLLOW)) again();
+      }));
+    }
+    api.tabs.onActivated.addListener(again);
+    api.tabs.onUpdated.addListener((id, change) => {
+      if (id === tab?.id && (change.url || change.status === "complete")) again();
+    });
+  }
   search.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && shown.length > 0) fill(tab.id, shown[0], tab.url);
     if (e.key === "Escape" && search.value) {
       e.preventDefault();
       search.value = "";
+      clear.hidden = true;
       list();
     }
   });
