@@ -97,7 +97,10 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   revealed, `State.done` says the front end may close it. The TUI's `EntryDialog` only draws the
   state (its layout, colours, the live 2FA code) and asks what only a front end can: confirming a
   delete, choosing a file. Tested in `EntryFormModelTest` without any UI.
-  Done: the password's form. Next: card, seed, file, reveal, the settings windows, choosing a
+  Done: the password's form; the card's and the seed's (`CardFormModel`, `SeedFormModel`, a
+  sealed `ItemFormModel`: the checks as typed, the brand, "expired", whether the words check out,
+  what's saved). Typing aids stay the front end's: grouping the number as it's typed, completing
+  seed words (with `:vault`'s word lists). Next: file, reveal, the settings windows, choosing a
   vault, browsing a sync place.
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have

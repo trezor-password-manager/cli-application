@@ -15,6 +15,9 @@ import tpm2.vault.seed.SeedPhrase
 import tpm2.vault.seed.SeedWords
 import com.googlecode.lanterna.input.KeyStroke
 import tpm2.vault.seed.SeedScheme
+import tpm2.app.CardFormModel
+import tpm2.app.ItemFormModel
+import tpm2.app.SeedFormModel
 import java.time.LocalDate
 
 /**
@@ -66,18 +69,6 @@ internal fun formatDigits(field: EditField, maxDigits: Int, format: (String) -> 
 
 /** The widest the seed form's status line (under the words) gets. */
 internal const val STATUS_WIDTH = 50
-
-/** What the card and seed forms give: the item's public and secret parts. */
-internal data class ItemForm(
-    val title: String,
-    val publicNote: String,
-    val fields: Map<String, String>,
-    val secretFields: Map<String, String>,
-    val secretNote: String,
-    val protect: Boolean,
-) {
-    override fun toString() = "ItemForm($title, ***)"
-}
 
 /** How an item reads in the list and the details, by its kind. */
 internal object ItemText {
@@ -143,21 +134,70 @@ internal object ItemText {
     )
 }
 
-/** The keys and the F8 delete shared by the card and seed forms. */
-internal abstract class ItemDialog(title: String) : ResultDialog<ItemForm>(title) {
+/**
+ * What the card and seed forms share: they draw an [ItemFormModel]'s state (the values, Protect and
+ * the note's name, masking, the error, the keys) and send it what's typed and pressed; [act] runs
+ * its long actions (saving) from the GUI thread. A form's own fields are bound with [bind].
+ */
+internal abstract class ItemDialog(
+    title: String,
+    protected val model: ItemFormModel,
+    private val act: (suspend () -> Unit) -> Unit,
+) : ResultDialog<Unit>(title) {
     override val confirmDiscard = true
 
-    /** F8 was pressed and confirmed: the caller deletes the item (the dialog gives no result then). */
-    var deleteRequested = false
-        private set
+    /** The fields, by the model's names. */
+    private val boxes = mutableMapOf<String, EditField>()
+    protected val protect = CheckBox("").setChecked(model.state.value.protect).also { box -> box.addListener { model.setProtect(it); draw() } }
+    protected val noteName = fieldName("", Colors.secret)
+    protected val error = ErrorLabel()
 
-    protected fun deleteKey(existing: Entry?): Key? = existing?.let { entry ->
-        Key(KeyType.F8, "Delete") {
-            if (confirmDeleteEntry(textGUI as WindowBasedTextGUI, entry)) {
-                deleteRequested = true
-                close()
+    /** The secrets masked in privacy mode (until F4 shows them). */
+    protected abstract val maskable: List<EditField>
+
+    /**
+     * Binds [box] to the model's [field]: it starts with its value, and what's typed goes to the model.
+     * [formatted]: the box formats itself as it's typed (see [formatDigits]); [listen] gets the change then.
+     */
+    protected fun bind(field: String, box: EditField, formatted: ((listen: () -> Unit) -> Unit)? = null): EditField {
+        boxes[field] = box
+        box.text = model.state.value.value(field)
+        val changed = { model.set(field, box.text); typed() }
+        if (formatted != null) formatted(changed) else box.setTextChangeListener { _, _ -> changed() }
+        return box
+    }
+
+    /** Something was typed: what follows from it (a check under a field), and the error cleared. */
+    protected open fun typed() {
+        error.text = model.state.value.error.orEmpty()
+    }
+
+    /** Draws the state; then the form's own part ([typed]). */
+    protected fun draw() {
+        val s = model.state.value
+        for ((field, box) in boxes) if (box.text != s.value(field)) box.text = s.value(field)
+        val mask = if (s.masked) '*' else null
+        maskable.forEach { it.setMask(mask) }
+        if (protect.isChecked != s.protect) protect.setChecked(s.protect)
+        noteName.text = s.noteLabel
+        setKeys(*s.keys.map { key -> Key(KeyType.entries[KeyType.F1.ordinal + key.fKey - 1], key.label) { press(key.action) }.apply { if (key.danger) danger() } }.toTypedArray())
+        typed()
+    }
+
+    protected abstract fun help()
+
+    private fun press(action: ItemFormModel.Action) {
+        when (action) {
+            ItemFormModel.Action.HELP -> help()
+            ItemFormModel.Action.SAVE -> act { model.save() }
+            ItemFormModel.Action.SHOW, ItemFormModel.Action.HIDE -> model.toggleMask()
+            ItemFormModel.Action.DELETE -> model.entry?.let { entry ->
+                if (confirmDeleteEntry(textGUI as WindowBasedTextGUI, entry)) model.delete()
             }
-        }.danger()
+            ItemFormModel.Action.CANCEL -> return cancel()
+        }
+        draw()
+        if (model.state.value.done) finish(Unit)
     }
 
     protected fun showHelp(title: String, rows: List<Pair<String, String>>, keys: List<Pair<String, String>>, footer: List<String> = emptyList()) {
@@ -181,72 +221,33 @@ internal abstract class ItemDialog(title: String) : ResultDialog<ItemForm>(title
         }
         TextDialog("Help: $title", body).showDialog(textGUI as WindowBasedTextGUI)
     }
-
-    /** The Protect box (on its own row, under the title); [noteName] follows it (see [noteLabel]). */
-    protected fun protectBox(checked: Boolean, noteName: Label): CheckBox = CheckBox("").setChecked(checked).also { box ->
-        noteName.text = noteLabel(checked)
-        box.addListener { noteName.text = noteLabel(it) }
-    }
 }
 
 /**
- * A payment card: number (grouped by four as it's typed; its brand shown, and a warning if it
- * doesn't look right, though any number is kept), expiry (MM/YY), holder, security code and PIN.
- * Editing starts from the revealed [secret].
+ * A payment card's form (see [CardFormModel]): the number grouped by four as it's typed, its brand
+ * and any warning beside it; the expiry as MM/YY; the holder, CVC and PIN.
  */
-internal class CardDialog(existing: Entry?, secret: Secret?, settings: Settings, protectNew: Boolean) :
-    ItemDialog(if (existing == null) "New card" else "Edit card") {
+internal class CardDialog(private val card: CardFormModel, act: (suspend () -> Unit) -> Unit) :
+    ItemDialog(if (card.entry == null) "New card" else "Edit card", card, act) {
+    private val number = EditField(TerminalSize(NUMBER_WIDTH, 1)).apply { secret = true }
+    private val check = Label("")
+    private val expiry = EditField(TerminalSize(6, 1))
+    private val expiryHint = hint("")
+    private val cvv = EditField(TerminalSize(5, 1)).apply { secret = true; setValidationPattern(Regex("[0-9]{0,4}").toPattern()) }
+    private val pin = EditField(TerminalSize(13, 1)).apply { secret = true; setValidationPattern(Regex("[0-9]{0,12}").toPattern()) }
+    override val maskable = listOf(number, cvv, pin)
 
     init {
-        val privacy = settings.privacyMode
-        val fields = existing?.fields.orEmpty()
-        val secrets = secret?.fields.orEmpty()
-        if (secret != null) showsSecrets = true
-        val title = field(existing?.title ?: "")
-        val noteName = fieldName("", Colors.secret)
-        val protect = protectBox(existing?.protected ?: protectNew, noteName)
-        val number = EditField(TerminalSize(NUMBER_WIDTH, 1), secrets[ItemFields.NUMBER]?.let(PaymentCard::grouped) ?: "")
-            .apply { this.secret = true; if (privacy) setMask('*') }
-        val check = Label("")
-        val expiry = EditField(TerminalSize(6, 1), fields[ItemFields.EXPIRY] ?: "")
-        val expiryHint = hint("")
-        val holder = field(fields[ItemFields.HOLDER] ?: "")
-        val cvv = EditField(TerminalSize(5, 1), secrets[ItemFields.CVV] ?: "").apply { this.secret = true; if (privacy) setMask('*') }
-        val pin = EditField(TerminalSize(13, 1), secrets[ItemFields.PIN] ?: "").apply { this.secret = true; if (privacy) setMask('*') }
-        cvv.setValidationPattern(Regex("[0-9]{0,4}").toPattern())
-        pin.setValidationPattern(Regex("[0-9]{0,12}").toPattern())
-        val publicNote = field(existing?.publicNote ?: "", rows = 2)
-        val secretNote = field(secret?.note ?: "", rows = 3).apply { this.secret = true }
-        val error = ErrorLabel()
-
-        /** The brand, and what looks wrong (only a warning: any number is kept). */
-        fun showCheck() {
-            val digits = number.text.filter { it.isDigit() }
-            val result = if (digits.length < PaymentCard.MIN_DIGITS) null else runCatching { PaymentCard.check(digits) }.getOrNull()
-            val brand = (result?.brand ?: PaymentCard.brand(digits))?.title
-            check.text = when {
-                digits.isEmpty() -> ""
-                result == null -> brand.orEmpty()
-                result.warnings.isEmpty() -> "✓ $brand"
-                else -> listOfNotNull(brand, result.warnings.first()).joinToString(" · ")
-            }
-            check.setForegroundColor(if (result != null && result.warnings.isEmpty()) Colors.available else Colors.warning)
-        }
-        fun showExpiry() {
-            val normalized = runCatching { PaymentCard.expiry(expiry.text) }.getOrNull()
-            expiryHint.text = when {
-                expiry.text.isEmpty() -> "MM/YY"
-                normalized == null -> ""
-                ItemText.expired(normalized) -> "expired"
-                else -> ""
-            }
-        }
+        if (card.entry != null) showsSecrets = true
+        val title = bind(ItemFormModel.TITLE, field())
         // As it's typed: the number in groups of four, the expiry as MM/YY.
-        formatDigits(number, PaymentCard.MAX_DIGITS, PaymentCard::grouped) { showCheck() }
-        formatDigits(expiry, 4, ::expiryText) { showExpiry() }
-        showCheck()
-        showExpiry()
-
+        bind(ItemFields.NUMBER, number) { changed -> formatDigits(number, PaymentCard.MAX_DIGITS, PaymentCard::grouped, changed) }
+        bind(ItemFields.EXPIRY, expiry) { changed -> formatDigits(expiry, 4, ::expiryText, changed) }
+        val holder = bind(ItemFields.HOLDER, field())
+        bind(ItemFields.CVV, cvv)
+        bind(ItemFields.PIN, pin)
+        val publicNote = bind(ItemFormModel.PUBLIC_NOTE, field(rows = 2))
+        val secretNote = bind(ItemFormModel.NOTE, field(rows = 3).apply { secret = true })
         fun short(vararg parts: Component) = Panel(LinearLayout(Direction.HORIZONTAL)).apply { parts.forEach(::addComponent) }
         val form = Form().apply {
             row("Title", Colors.title, title)
@@ -261,76 +262,44 @@ internal class CardDialog(existing: Entry?, secret: Secret?, settings: Settings,
             row("Public note", Colors.note, publicNote)
             row(noteName, secretNote)
         }
-
-        val save: () -> Unit = {
-            runCatching {
-                val card = PaymentCard.check(number.text)
-                val exp = expiry.text.takeIf { it.isNotBlank() }?.let(PaymentCard::expiry)
-                val code = PaymentCard.cvv(cvv.text)
-                val pinCode = PaymentCard.pin(pin.text)
-                val last4 = card.digits.takeLast(4)
-                ItemForm(
-                    title = title.text.trim().ifEmpty { "${card.brand?.title ?: "Card"} ${PaymentCard.masked(last4)}" },
-                    publicNote = publicNote.text.trim(),
-                    fields = buildMap {
-                        card.brand?.let { put(ItemFields.BRAND, it.name) }
-                        put(ItemFields.LAST4, last4)
-                        exp?.let { put(ItemFields.EXPIRY, it) }
-                        holder.text.trim().takeIf { it.isNotEmpty() }?.let { put(ItemFields.HOLDER, it) }
-                    },
-                    secretFields = buildMap {
-                        put(ItemFields.NUMBER, card.digits)
-                        if (code.isNotEmpty()) put(ItemFields.CVV, code)
-                        if (pinCode.isNotEmpty()) put(ItemFields.PIN, pinCode)
-                    },
-                    secretNote = secretNote.text,
-                    protect = protect.isChecked,
-                )
-            }.onSuccess { finish(it) }.onFailure { error.text = it.message ?: "Check the card's details." }
-        }
-        lateinit var keys: () -> Array<Key>
-        keys = {
-            listOfNotNull(
-                Key(KeyType.F1, "Help") {
-                    showHelp(
-                        "card",
-                        listOf(
-                            "Protect" to "on: showing the number asks the Trezor; off: it\n" +
-                                "doesn't, and the second note isn't secret either",
-                            "Number" to "any card's; its brand shows, and a warning if the\n" +
-                                "length or the check digit looks wrong (it's kept anyway)",
-                            "Expires" to "MM/YY, as on the card",
-                            "Holder" to "the name on the card",
-                            "CVC, PIN" to "the 3-digit code on the back (4 on the front of an\n" +
-                                "American Express), the PIN; both optional",
-                            "Title" to "left empty: the brand and the last four digits",
-                        ),
-                        listOfNotNull(
-                            "F2" to "save",
-                            if (privacy) "F4" to "show or hide the number, CVC and PIN" else null,
-                            if (existing != null) "F8" to "delete the card (asks first)" else null,
-                            "F10, Esc" to "cancel",
-                        ),
-                    )
-                },
-                Key(KeyType.F2, "Save", save),
-                if (privacy) Key(KeyType.F4, if (number.mask == null) "Hide" else "Show") {
-                    val mask = if (number.mask == null) '*' else null
-                    listOf(number, cvv, pin).forEach { it.setMask(mask) }
-                    setKeys(*keys())
-                } else null,
-                deleteKey(existing),
-                cancelKey(),
-            ).toTypedArray()
-        }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 addComponent(form, FILL)
                 addComponent(error)
             },
-            *keys(),
         )
+        draw()
     }
+
+    /** The number's brand and what looks wrong; under the expiry, MM/YY or "expired". */
+    override fun typed() {
+        super.typed()
+        val result = card.numberCheck()
+        check.text = result.text
+        check.setForegroundColor(if (result.ok) Colors.available else Colors.warning)
+        expiryHint.text = card.expiryHint()
+    }
+
+    override fun help() = showHelp(
+        "card",
+        listOf(
+            "Protect" to "on: showing the number asks the Trezor; off: it\n" +
+                "doesn't, and the second note isn't secret either",
+            "Number" to "any card's; its brand shows, and a warning if the\n" +
+                "length or the check digit looks wrong (it's kept anyway)",
+            "Expires" to "MM/YY, as on the card",
+            "Holder" to "the name on the card",
+            "CVC, PIN" to "the 3-digit code on the back (4 on the front of an\n" +
+                "American Express), the PIN; both optional",
+            "Title" to "left empty: the brand and the last four digits",
+        ),
+        listOfNotNull(
+            "F2" to "save",
+            if (model.state.value.privacy) "F4" to "show or hide the number, CVC and PIN" else null,
+            if (model.entry != null) "F8" to "delete the card (asks first)" else null,
+            "F10, Esc" to "cancel",
+        ),
+    )
 
     private companion object {
         /** 19 digits in groups of four, and the caret. */
@@ -345,50 +314,26 @@ internal class CardDialog(existing: Entry?, secret: Secret?, settings: Settings,
 }
 
 /**
- * A recovery seed: BIP-39 words or SLIP-39 (Shamir) shares, checked as they're typed (words may be
- * given by their first four letters); a passphrase, and which wallet it's of. Seeds start protected.
+ * A recovery seed's form (see [SeedFormModel]): the words completed as they're typed (the words the
+ * one at the caret may be show under them; Tab completes), else whether they check out; a
+ * passphrase, and which wallet it's of.
  */
-internal class SeedDialog(existing: Entry?, secret: Secret?, settings: Settings) :
-    ItemDialog(if (existing == null) "New seed" else "Edit seed") {
+internal class SeedDialog(private val seed: SeedFormModel, act: (suspend () -> Unit) -> Unit) :
+    ItemDialog(if (seed.entry == null) "New seed" else "Edit seed", seed, act) {
+    private val words = SeedWordsField("").apply { secret = true }
+    private val status = hint("")
+    private val passphrase = field().apply { secret = true }
+    override val maskable = listOf(passphrase)
 
     init {
-        val privacy = settings.privacyMode
-        val fields = existing?.fields.orEmpty()
-        val secrets = secret?.fields.orEmpty()
         showsSecrets = true // the words are typed in plain sight: a red frame
-        val title = field(existing?.title ?: "")
-        val wallet = field(fields[ItemFields.WALLET] ?: "")
-        val noteName = fieldName("", Colors.secret)
-        val protect = protectBox(existing?.protected ?: true, noteName)
-        val words = SeedWordsField(secrets[ItemFields.MNEMONIC] ?: "").apply { this.secret = true }
-        val status = hint("")
-        val passphrase = field(secrets[ItemFields.PASSPHRASE] ?: "").apply { this.secret = true; if (privacy) setMask('*') }
-        val publicNote = field(existing?.publicNote ?: "")
-        val secretNote = field(secret?.note ?: "", rows = 2).apply { this.secret = true }
-        val error = ErrorLabel()
-
-        fun check() {
-            // While a word is typed: the words it may be (Tab completes); otherwise whether the seed is valid.
-            status.text = words.suggestion() ?: if (words.text.isBlank()) {
-                "12, 18 or 24 words, or Shamir shares. Tab completes a word."
-            } else {
-                runCatching { SeedPhrase.parse(words.text) }.fold({ "✓ ${it.summary}" }, { it.message.orEmpty() })
-            }
-            // As wide as the field at most: a longer line would squeeze the form's names away.
-            if (status.text.length > STATUS_WIDTH) status.text = status.text.take(STATUS_WIDTH - 1) + "…"
-            val invalid = words.suggestion() == null && words.text.isNotBlank() && !status.text.startsWith("✓")
-            status.setForegroundColor(
-                when {
-                    status.text.startsWith("✓") -> Colors.available
-                    invalid -> Colors.warning // can be saved all the same, marked not valid
-                    else -> Colors.hint
-                },
-            )
-        }
-        words.setTextChangeListener { _, _ -> check() }
-        words.afterKey = { check() }
-        check()
-
+        val title = bind(ItemFormModel.TITLE, field())
+        val wallet = bind(ItemFields.WALLET, field())
+        bind(ItemFields.MNEMONIC, words)
+        words.afterKey = { typed() }
+        bind(ItemFields.PASSPHRASE, passphrase)
+        val publicNote = bind(ItemFormModel.PUBLIC_NOTE, field())
+        val secretNote = bind(ItemFormModel.NOTE, field(rows = 2).apply { secret = true })
         val form = Form().apply {
             row("Title", Colors.title, title)
             row("Protect", null, protect)
@@ -399,71 +344,6 @@ internal class SeedDialog(existing: Entry?, secret: Secret?, settings: Settings)
             row("Public note", Colors.note, publicNote)
             row(noteName, secretNote)
         }
-
-        val save: () -> Unit = save@{
-            if (words.text.isBlank()) {
-                error.text = "Enter the seed's words."
-                return@save
-            }
-            // A seed that doesn't check out is kept all the same (the status line says what's wrong), marked not valid.
-            val seed = runCatching { SeedPhrase.parse(words.text) }.getOrNull()
-            val unchecked = if (seed == null) SeedPhrase.unchecked(words.text) else null
-            finish(ItemForm(
-                title = title.text.trim().ifEmpty { wallet.text.trim().ifEmpty { "Seed" } },
-                publicNote = publicNote.text.trim(),
-                fields = buildMap {
-                    (seed?.scheme ?: unchecked?.scheme)?.let { put(ItemFields.SCHEME, it.id) }
-                    put(ItemFields.WORDS, (seed?.words ?: unchecked!!.words).toString())
-                    if (seed != null && seed.shares.size > 1) put(ItemFields.SHARES, seed.shares.size.toString())
-                    if (seed == null) put(ItemFields.INVALID, "true")
-                    wallet.text.trim().takeIf { it.isNotEmpty() }?.let { put(ItemFields.WALLET, it) }
-                },
-                secretFields = buildMap {
-                    put(ItemFields.MNEMONIC, seed?.text ?: unchecked!!.text)
-                    if (passphrase.text.isNotEmpty()) put(ItemFields.PASSPHRASE, passphrase.text)
-                },
-                secretNote = secretNote.text,
-                protect = protect.isChecked,
-            ))
-        }
-        lateinit var keys: () -> Array<Key>
-        keys = {
-            listOfNotNull(
-                Key(KeyType.F1, "Help") {
-                    showHelp(
-                        "seed",
-                        listOf(
-                            "Words" to "BIP39: 12, 18 or 24 words (Trezor Model One, T, Safe…);\n" +
-                                "Shamir (SLIP39): shares of 20 or 33 words, one after another.\n" +
-                                "Each word is checked, and the checksum: a typo shows.\n" +
-                                "As you type, the words it may be show under it: Tab\n" +
-                                "completes, then cycles through them (Shift+Tab back);\n" +
-                                "Space completes once only one fits. After a space, Tab\n" +
-                                "moves to the next field. One that doesn't check out\n" +
-                                "is saved all the same, marked not valid",
-                            "Wallet" to "which Trezor it's of, e.g. its name; optional",
-                            "Passphrase" to "if the wallet uses one; optional",
-                            "Protect" to "seeds start protected: showing them asks the Trezor;\n" +
-                                "off, the second note isn't secret either",
-                        ),
-                        listOfNotNull(
-                            "F2" to "save",
-                            if (privacy) "F4" to "show or hide the passphrase" else null,
-                            if (existing != null) "F8" to "delete the seed (asks first)" else null,
-                            "F10, Esc" to "cancel",
-                        ),
-                        BACKUP_ADVICE,
-                    )
-                },
-                Key(KeyType.F2, "Save", save),
-                if (privacy) Key(KeyType.F4, if (passphrase.mask == null) "Hide" else "Show") {
-                    passphrase.setMask(if (passphrase.mask == null) '*' else null)
-                    setKeys(*keys())
-                } else null,
-                deleteKey(existing),
-                cancelKey(),
-            ).toTypedArray()
-        }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 addComponent(form, FILL)
@@ -471,9 +351,51 @@ internal class SeedDialog(existing: Entry?, secret: Secret?, settings: Settings)
                 addComponent(EmptySpace())
                 BACKUP_ADVICE.forEach { addComponent(hint(it)) }
             },
-            *keys(),
+        )
+        draw()
+    }
+
+    /** While a word is typed: the words it may be (Tab completes); otherwise whether the seed checks out. */
+    override fun typed() {
+        super.typed()
+        val suggestion = words.suggestion()
+        val check = seed.seedCheck()
+        status.text = suggestion ?: check.text
+        // As wide as the field at most: a longer line would squeeze the form's names away.
+        if (status.text.length > STATUS_WIDTH) status.text = status.text.take(STATUS_WIDTH - 1) + "…"
+        status.setForegroundColor(
+            when {
+                suggestion == null && check.valid -> Colors.available
+                suggestion == null && !check.empty -> Colors.warning // can be saved all the same, marked not valid
+                else -> Colors.hint
+            },
         )
     }
+
+    override fun help() = showHelp(
+        "seed",
+        listOf(
+            "Words" to "BIP39: 12, 18 or 24 words (Trezor Model One, T, Safe…);\n" +
+                "Shamir (SLIP39): shares of 20 or 33 words, one after another.\n" +
+                "Each word is checked, and the checksum: a typo shows.\n" +
+                "As you type, the words it may be show under it: Tab\n" +
+                "completes, then cycles through them (Shift+Tab back);\n" +
+                "Space completes once only one fits. After a space, Tab\n" +
+                "moves to the next field. One that doesn't check out\n" +
+                "is saved all the same, marked not valid",
+            "Wallet" to "which Trezor it's of, e.g. its name; optional",
+            "Passphrase" to "if the wallet uses one; optional",
+            "Protect" to "seeds start protected: showing them asks the Trezor;\n" +
+                "off, the second note isn't secret either",
+        ),
+        listOfNotNull(
+            "F2" to "save",
+            if (model.state.value.privacy) "F4" to "show or hide the passphrase" else null,
+            if (model.entry != null) "F8" to "delete the seed (asks first)" else null,
+            "F10, Esc" to "cancel",
+        ),
+        BACKUP_ADVICE,
+    )
 }
 
 /**

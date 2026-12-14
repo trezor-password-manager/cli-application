@@ -33,6 +33,9 @@ import com.googlecode.lanterna.terminal.ansi.UnixLikeTerminal
 import tpm2.app.AppSession
 import tpm2.app.AppPorts
 import tpm2.app.EntryFormModel
+import tpm2.app.CardFormModel
+import tpm2.app.ItemFormModel
+import tpm2.app.SeedFormModel
 import tpm2.app.DesktopFiles
 import tpm2.app.ItemChanges
 import tpm2.app.NewItem
@@ -911,14 +914,10 @@ private class TuiApp(
     /** A new card or seed. */
     private fun addItem(kind: ItemKind) {
         val vault = vault ?: return
-        val dialog = if (kind == ItemKind.CARD) CardDialog(null, null, settings, vault.protectNew) else SeedDialog(null, null, settings)
-        val form = dialog.showDialog(gui) ?: return
-        act {
-            add(NewItem(
-                kind, form.title, Secret("", form.secretNote, fields = form.secretFields),
-                publicNote = form.publicNote, protect = form.protect, fields = form.fields,
-            ))
-        } ?: return
+        val model = itemForm(kind, null, vault.protectNew, null)
+        act { model.start() }
+        itemDialog(model).showDialog(gui)
+        if (!model.state.value.done) return
         search.text = "" // (the session cleared it)
         showTypes()
         drawList()
@@ -962,22 +961,26 @@ private class TuiApp(
     /** A card or seed: revealed first (one confirmation, if protected), then the form with everything filled in. */
     private fun editItem(entry: Entry, already: Revealed?) {
         val vault = vault ?: return
-        val revealed = already ?: act { reveal(entry.id) } ?: return
+        val model = itemForm(entry.kind, entry, vault.protectNew, already)
         try {
-            val secret = revealed.latest.secret
-            val dialog = if (entry.kind == ItemKind.CARD) CardDialog(entry, secret, settings, vault.protectNew) else SeedDialog(entry, secret, settings)
-            val form = dialog.showDialog(gui) ?: return if (dialog.deleteRequested) remove(entry) else Unit
-            act {
-                edit(
-                    entry.id,
-                    ItemChanges(title = form.title, note = form.secretNote, publicNote = form.publicNote, protect = form.protect, fields = form.fields, secretFields = form.secretFields),
-                    revealed,
-                )
-            }
+            if (!act { model.start() }) return
+            itemDialog(model).showDialog(gui)
         } finally {
-            if (already == null) revealed.close()
+            model.close()
         }
         drawList()
+    }
+
+    /** A card's or seed's form model; today's date tells an expired card. */
+    private fun itemForm(kind: ItemKind, entry: Entry?, protectNew: Boolean, already: Revealed?): ItemFormModel {
+        val today = java.time.LocalDate.now()
+        return if (kind == ItemKind.CARD) CardFormModel(session, entry, settings.privacyMode, protectNew, today.year, today.monthValue, already)
+        else SeedFormModel(session, entry, settings.privacyMode, already)
+    }
+
+    private fun itemDialog(model: ItemFormModel): ItemDialog = when (model) {
+        is CardFormModel -> CardDialog(model, ::actOn)
+        is SeedFormModel -> SeedDialog(model, ::actOn)
     }
 
     /** Imports an export from another password manager: new entries are added, changed ones get a new version. */
