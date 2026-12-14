@@ -18,6 +18,8 @@ enum class CommandId {
     REVEAL, COPY_PASSWORD, COPY_USERNAME, EDIT, DELETE,
     // Several items at once: Ins (or Ctrl+click) toggles one, Ctrl+A all those shown
     SELECT, SELECT_ALL,
+    // The trash: shown instead of the items; restoring, deleting for good, all of it
+    SHOW_TRASH, RESTORE, EMPTY_TRASH,
 
     // View
     SHOW_ALL, SHOW_PASSWORDS, SHOW_CARDS, SHOW_SEEDS, SHOW_FILES, NEXT_TYPE,
@@ -71,6 +73,8 @@ data class CommandState(
     val selectedMarked: Boolean = false,
     /** Whether every item shown is marked. */
     val allMarked: Boolean = false,
+    /** The trash is shown (Delete deletes for good there; Restore takes items out). */
+    val trash: Boolean = false,
 )
 
 class Command(
@@ -148,22 +152,33 @@ object Commands {
             CommandId.COPY_PASSWORD, MenuId.ITEM, 0, { if (it.selected == ItemKind.CARD) "Copy number" else "Copy password" },
             listOf(Shortcut(Key.F(3)), Shortcut(Key.Ctrl('c'), listOnly = true)),
             keyBar = { if (it.selected == ItemKind.CARD) "Copy number" else "Copy password" },
-            enabled = { (it.selected == ItemKind.LOGIN || it.selected == ItemKind.CARD) && it.marked == 0 },
+            enabled = { (it.selected == ItemKind.LOGIN || it.selected == ItemKind.CARD) && it.marked == 0 && !it.trash },
             refusal = { if (it.selected == ItemKind.SEED) "Seeds aren't copied: F2 shows the words to write down." else null },
         ),
         // A password's username (not secret: no Trezor), as KeePassXC's Ctrl+B.
         Command(
             CommandId.COPY_USERNAME, MenuId.ITEM, 0, { "Copy username" }, listOf(Shortcut(Key.Ctrl('b'), listOnly = true)),
-            enabled = { it.selected == ItemKind.LOGIN && it.marked == 0 },
+            enabled = { it.selected == ItemKind.LOGIN && it.marked == 0 && !it.trash },
         ),
         Command(
             CommandId.EDIT, MenuId.ITEM, 1, { "Edit…" }, listOf(Shortcut(Key.F(4))), keyBar = { "Edit" },
-            enabled = { it.selected != null && it.marked == 0 },
+            enabled = { it.selected != null && it.marked == 0 && !it.trash },
+        ),
+        // To the trash; in the trash, for good (asking first).
+        Command(
+            CommandId.DELETE, MenuId.ITEM, 1,
+            { (if (it.trash) "Delete for good" else "Delete") + (if (it.marked > 0) " ${itemsText(it.marked)}" else "") + if (it.trash) "…" else "" },
+            listOf(Shortcut(Key.F(8)), Shortcut(Key.Delete, listOnly = true)),
+            keyBar = { (if (it.trash) "Delete for good" else "Delete") + if (it.marked > 0) " ${itemsText(it.marked)}" else "" },
+            enabled = { it.selected != null || it.marked > 0 }, danger = true,
         ),
         Command(
-            CommandId.DELETE, MenuId.ITEM, 1, { if (it.marked > 0) "Delete ${itemsText(it.marked)}…" else "Delete…" },
-            listOf(Shortcut(Key.F(8)), Shortcut(Key.Delete, listOnly = true)),
-            keyBar = { if (it.marked > 0) "Delete ${itemsText(it.marked)}" else "Delete" }, enabled = { it.selected != null || it.marked > 0 }, danger = true,
+            CommandId.RESTORE, MenuId.ITEM, 1, { "Restore" + if (it.marked > 0) " ${itemsText(it.marked)}" else "" },
+            listOf(Shortcut(Key.F(5))), keyBar = { "Restore" + if (it.marked > 0) " ${itemsText(it.marked)}" else "" },
+            enabled = { it.trash && (it.selected != null || it.marked > 0) },
+        ),
+        Command(
+            CommandId.EMPTY_TRASH, MenuId.ITEM, 1, { "Delete all in the trash…" }, enabled = { it.trash && it.selected != null }, danger = true,
         ),
         Command(
             CommandId.SELECT, MenuId.ITEM, 2, { if (it.selectedMarked) "Unselect" else "Select" }, listOf(Shortcut(Key.Insert, listOnly = true)),
@@ -180,6 +195,7 @@ object Commands {
         kindChoice(CommandId.SHOW_SEEDS, ItemKind.SEED, "Seeds"),
         kindChoice(CommandId.SHOW_FILES, ItemKind.FILE, "Files"),
         Command(CommandId.NEXT_TYPE, null, 0, { "Next type" }, listOf(Shortcut(Key.F(6))), enabled = { it.vaultOpen }),
+        Command(CommandId.SHOW_TRASH, MenuId.VIEW, 0, { "Show trash" }, enabled = { it.vaultOpen }, checked = { it.trash }),
         Command(CommandId.SHOW_DETAILS, MenuId.VIEW, 1, { "Show details" }, checked = { it.showDetails }),
         Command(CommandId.SHOW_TIME, MenuId.VIEW, 1, { "Show the time" }, checked = { it.showTime }),
         Command(CommandId.SHOW_KEY_BAR, MenuId.VIEW, 1, { "Show the F-key bar" }, checked = { it.showKeyBar }),
@@ -200,7 +216,10 @@ object Commands {
         val lines = mutableListOf<MenuLine>()
         var group: Int? = null
         // Items marked: the item menu (a row's right-click menu too) is what's done to all of them.
-        val shown = all.filter { it.menu == menu && (menu != MenuId.ITEM || state.marked == 0 || it.id in FOR_MARKED) }
+        // The trash's own commands only while it's shown.
+        val shown = all.filter {
+            it.menu == menu && (menu != MenuId.ITEM || state.marked == 0 || it.id in FOR_MARKED) && (state.trash || it.id !in TRASH_ONLY)
+        }
         for (c in shown) {
             if (group != null && c.group != group) lines += MenuLine.Separator
             group = c.group
@@ -216,7 +235,10 @@ object Commands {
         .sortedBy { it.key.n }
 
     /** What the item menu offers while items are marked. */
-    private val FOR_MARKED = setOf(CommandId.DELETE, CommandId.SELECT_ALL)
+    private val FOR_MARKED = setOf(CommandId.DELETE, CommandId.RESTORE, CommandId.EMPTY_TRASH, CommandId.SELECT_ALL)
+
+    /** Commands of the trash, in the menus only while it's shown. */
+    private val TRASH_ONLY = setOf(CommandId.RESTORE, CommandId.EMPTY_TRASH)
 
     /** "1 item", "3 items". */
     fun itemsText(n: Int) = if (n == 1) "1 item" else "$n items"

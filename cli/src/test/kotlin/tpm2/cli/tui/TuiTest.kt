@@ -360,11 +360,8 @@ class TuiTest {
         val marked = waitFor(terminal) { it.lines().count { l -> "▶ " in l } == 2 }
         assertTrue("F8 Delete 2 items" in marked, marked)
         assertTrue("F2 Reveal" !in marked, "only Delete, for marked items\n$marked")
-        terminal.addInput(KeyStroke(KeyType.F8))
-        val question = waitFor(terminal) { "Delete 2 items" in it && "cannot be undone" in it }
-        assertTrue("Delete 2 items" in question)
-        terminal.addInput(KeyStroke(KeyType.F8))
-        val left = waitFor(terminal) { "Deleted 2 items" in it }
+        terminal.addInput(KeyStroke(KeyType.F8)) // to the trash: no question
+        val left = waitFor(terminal) { "Moved 2 items to the trash" in it }
         assertEquals(1, listOf("Alpha", "Beta", "Gamma").count { name -> left.lines().any { name in it && "Pass" in it } }, left)
         // Ctrl+A: all shown marked; again: none.
         terminal.addInput(KeyStroke('a', true, false))
@@ -666,20 +663,42 @@ class TuiTest {
     }
 
     @Test
-    fun deletingAnEntryAsksInRed() {
+    fun deletingMovesToTheTrashWhereDeletingForGoodAsksInRed() {
         val (terminal, ui) = start()
         val main = waitFor(terminal) { "GitHub" in it && "Black belt" in it }
         assertEquals(TextColor.ANSI.RED, cellAt(terminal, main, "F8 Delete", offset = 3).backgroundColor, "a red key")
+        // F8: to the trash, no question (it can be restored).
         terminal.addInput(KeyStroke(KeyType.F8))
-        val asked = waitFor(terminal) { "Delete “GitHub”" in it }
+        waitFor(terminal) { "moved to the trash" in it && "0 of 0" in it }
+        // View › Show trash: there it is; F5 restores, F8 deletes for good (asking, in red).
+        terminal.addInput(KeyStroke('w', false, true))
+        waitFor(terminal) { "Show trash" in it }
+        repeat(5) { terminal.addInput(KeyStroke(KeyType.ArrowDown)) } // All, Passwords, Cards, Seeds, Files, Show trash
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val trash = waitFor(terminal) { it.lines().any { l -> "Trash" in l && "F6" in l } && "GitHub" in it }
+        assertTrue("F5 Restore" in trash && "F8 Delete for good" in trash, trash)
+        terminal.addInput(KeyStroke(KeyType.F5))
+        waitFor(terminal) { "restored" in it && "0 of 0" in it }
+        terminal.addInput(KeyStroke('w', false, true))
+        waitFor(terminal) { "Show trash" in it }
+        repeat(5) { terminal.addInput(KeyStroke(KeyType.ArrowDown)) }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        waitFor(terminal) { "GitHub" in it && "1 of 1" in it }
+        terminal.addInput(KeyStroke(KeyType.F8))
+        waitFor(terminal) { "moved to the trash" in it }
+        terminal.addInput(KeyStroke('w', false, true))
+        waitFor(terminal) { "Show trash" in it }
+        repeat(5) { terminal.addInput(KeyStroke(KeyType.ArrowDown)) }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        waitFor(terminal) { it.lines().any { l -> "Trash" in l && "F6" in l } && "GitHub" in it }
+        terminal.addInput(KeyStroke(KeyType.F8))
+        val asked = waitFor(terminal) { "Delete “GitHub” for good" in it }
         assertEquals(TextColor.ANSI.RED_BRIGHT, cellAt(terminal, asked, "Delete “GitHub”").foregroundColor, asked)
-        assertEquals(TextColor.ANSI.RED, cellAt(terminal, asked, "F8 Delete", offset = 3).backgroundColor, asked)
         terminal.addInput(KeyStroke(KeyType.Enter)) // not enough to delete
-        terminal.addInput(KeyStroke(KeyType.F2)) // nor F2 any more
         Thread.sleep(300)
-        assertTrue("Delete “GitHub”" in waitFor(terminal) { true })
+        assertTrue("Delete “GitHub” for good" in waitFor(terminal) { true })
         terminal.addInput(KeyStroke(KeyType.F8))
-        waitFor(terminal) { "Delete “GitHub”" !in it && "GitHub" !in it }
+        waitFor(terminal) { "for good" in it && "Deleted" in it && "0 of 0" in it }
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
     }
@@ -810,21 +829,14 @@ class TuiTest {
     }
 
     @Test
-    fun f8DeletesFromTheRevealWindowAfterAsking() {
+    fun f8MovesToTheTrashFromTheRevealWindow() {
         val (terminal, ui) = start()
         waitFor(terminal) { "GitHub" in it && "Black belt" in it }
         terminal.addInput(KeyStroke(KeyType.Enter))
         val shown = waitFor(terminal) { "F8 Delete" in it && revealed(it) }
         assertEquals(TextColor.ANSI.RED, cellAt(terminal, shown, "F8 Delete", offset = 3).backgroundColor, shown)
         assertTrue("Older" !in shown && "Newer" !in shown, shown)
-        terminal.addInput(KeyStroke(KeyType.F8))
-        waitFor(terminal) { "Delete “GitHub”" in it }
-        terminal.addInput(KeyStroke(KeyType.Escape)) // no: back in the window
-        val back = waitFor(terminal) { "Delete “GitHub”" !in it }
-        assertTrue("F8 Delete" in back && revealed(back), back)
-        terminal.addInput(KeyStroke(KeyType.F8))
-        waitFor(terminal) { "Delete “GitHub”" in it }
-        terminal.addInput(KeyStroke(KeyType.F8))
+        terminal.addInput(KeyStroke(KeyType.F8)) // to the trash: no question
         val gone = waitFor(terminal) { !revealed(it) && "0 of 0" in it }
         assertTrue("GitHub" !in gone.lines().filter { "│" in it }.joinToString(), gone)
         terminal.addInput(KeyStroke(KeyType.F10))
@@ -1012,9 +1024,7 @@ class TuiTest {
         assertEquals("KEY", key.readText())
         val window = waitFor(terminal) { "F8 Delete" in it }
         assertEquals(TextColor.ANSI.RED, cellAt(terminal, window, "F8 Delete", offset = 3).backgroundColor, window)
-        terminal.addInput(KeyStroke(KeyType.F8))
-        waitFor(terminal) { "Delete the encrypted “server.key”" in it }
-        terminal.addInput(KeyStroke(KeyType.F8))
+        terminal.addInput(KeyStroke(KeyType.F8)) // to the trash: no question
         val gone = waitFor(terminal) { "Edit file" !in it && "Edit entry" in it && it.lines().none { l -> "Attached files" in l && "server.key" in l } }
         assertTrue(gone.lines().any { "Attached files" in it && "cert.pem" in it }, "its button goes, the other stays\n$gone")
         terminal.addInput(KeyStroke(KeyType.Escape))
@@ -1168,7 +1178,7 @@ class TuiTest {
         terminal.addInput(KeyStroke('i', false, true))
         val item = waitFor(terminal) { "Copy password" in it && "Ctrl+C" in it }
         assertTrue(item.lines().any { "Reveal" in it && "F2  Enter" in it }, item)
-        assertTrue(item.lines().any { "Delete…" in it && "F8  Del" in it }, item)
+        assertTrue(item.lines().any { "Delete" in it && "F8  Del" in it }, item)
         assertTrue("Settings" !in item.lines().drop(1).take(10).joinToString(), "only item commands: $item")
         // Right: the next menu (View), its ticks; Left back.
         terminal.addInput(KeyStroke(KeyType.ArrowRight))
@@ -1269,9 +1279,7 @@ class TuiTest {
         waitFor(terminal) { "New entry" !in it }
         terminal.addInput(KeyStroke(KeyType.F4))
         waitFor(terminal) { "Edit entry" in it && "F8 Delete" in it }
-        terminal.addInput(KeyStroke(KeyType.F8))
-        waitFor(terminal) { "Delete “GitHub”" in it }
-        terminal.addInput(KeyStroke('y', false, false))
+        terminal.addInput(KeyStroke(KeyType.F8)) // to the trash: no question
         val gone = waitFor(terminal) { "Edit entry" !in it && "0 of 0" in it }
         assertTrue("0 of 0" in gone, gone)
         terminal.addInput(KeyStroke(KeyType.F10))

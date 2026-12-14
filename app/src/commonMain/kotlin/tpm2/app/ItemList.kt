@@ -25,6 +25,8 @@ data class ListState(
     val sort: ListSort = ListSort(),
     /** Items marked to be done at once (deleted), of those shown; empty: none. */
     val marked: Set<String> = emptySet(),
+    /** The trash shown instead of the items (View › Show trash). */
+    val trash: Boolean = false,
 ) {
     val selected: Entry? get() = items.find { it.id == selectedId }
 
@@ -44,6 +46,7 @@ data class ListState(
     /** What to say where the details go when nothing is selected. */
     val emptyText: String get() = when {
         !vaultOpen -> "No vault open: Vault › Open or change vault (Alt+V, O) opens one."
+        trash && items.isEmpty() && !searching -> "The trash is empty. Deleted items wait here until deleted for good."
         items.isEmpty() && !searching && typeFilter == null -> "The vault is empty. Press F7 to add an item."
         items.isEmpty() && !searching -> "No ${typeFilter!!.plural.lowercase()} yet. Press F7 to add one, F6 to see the others."
         else -> "Nothing selected."
@@ -59,7 +62,7 @@ const val FILE_SIZE_FIELD = "size"
 /** A file as a row of the list: an entry of kind [ItemKind.FILE], its size in [FILE_SIZE_FIELD]. */
 fun FileEntry.asItem(): Entry = Entry(
     id, name, "", "", publicNote, added, added, versions = 0, kind = ItemKind.FILE,
-    fields = mapOf(FILE_SIZE_FIELD to formatSize(size)),
+    fields = mapOf(FILE_SIZE_FIELD to formatSize(size)), trashed = trashed,
 )
 
 /** A size for people: "512 B", "1.5 kB", "3.2 MB", "1.0 GB". */
@@ -78,20 +81,21 @@ internal object ItemList {
     /** The list for [items] (all the vault's, files as items), keeping the selection if it's still shown. */
     fun of(
         vaultOpen: Boolean, items: List<Entry>, search: String, typeFilter: ItemKind?, selectedId: String?,
-        orSearch: String? = null, sort: ListSort = ListSort(), marked: Set<String> = emptySet(),
+        orSearch: String? = null, sort: ListSort = ListSort(), marked: Set<String> = emptySet(), trash: Boolean = false,
     ): ListState {
-        if (!vaultOpen) return ListState(search = search, orSearch = orSearch, typeFilter = typeFilter, sort = sort)
-        val ofType = items.filter { typeFilter == null || it.kind == typeFilter }
+        if (!vaultOpen) return ListState(search = search, orSearch = orSearch, typeFilter = typeFilter, sort = sort, trash = trash)
+        // The trash, or everything else: what's in the trash shows nowhere else, search included.
+        val ofType = items.filter { it.trashed == trash && (typeFilter == null || it.kind == typeFilter) }
         // Each search that's filled in; an item shows if it matches any ("or"). None: all show.
         val queries = try {
             listOfNotNull(search, orSearch).filter { it.isNotBlank() }.map(EntryQuery::parse)
         } catch (e: IllegalArgumentException) {
-            return ListState(true, emptyList(), ofType.size, search, orSearch, e.message ?: "Can't read the search", typeFilter, null, sort)
+            return ListState(true, emptyList(), ofType.size, search, orSearch, e.message ?: "Can't read the search", typeFilter, null, sort, trash = trash)
         }
         val shown = ofType.filter { e -> queries.isEmpty() || queries.any { it.matches(e) } }.sortedWith(ListColumns.order(sort.column, sort.descending))
         // The selection stays if it's still shown; else the first item.
         val selected = selectedId?.takeIf { id -> shown.any { it.id == id } } ?: shown.firstOrNull()?.id
         // Marks stay only on what's shown: nothing hidden is done along unseen.
-        return ListState(true, shown, ofType.size, search, orSearch, null, typeFilter, selected, sort, marked.filterTo(mutableSetOf()) { id -> shown.any { it.id == id } })
+        return ListState(true, shown, ofType.size, search, orSearch, null, typeFilter, selected, sort, marked.filterTo(mutableSetOf()) { id -> shown.any { it.id == id } }, trash)
     }
 }

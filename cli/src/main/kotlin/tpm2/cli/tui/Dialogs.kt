@@ -443,7 +443,7 @@ internal class EntryDialog(
                 return
             }
             EntryFormModel.Action.DELETE -> model.entry?.let { entry ->
-                if (confirmDeleteEntry(gui, entry)) model.delete()
+                model.delete() // to the trash: no question
             }
             EntryFormModel.Action.CANCEL -> return cancel()
         }
@@ -598,7 +598,7 @@ internal class RevealDialog(
             RevealModel.Action.EDIT -> model.then(RevealModel.Next.EDIT)
             RevealModel.Action.COPY_SECOND -> model.copySecond()
             RevealModel.Action.COPY_USER -> model.copyUser()
-            RevealModel.Action.DELETE -> if (confirmDeleteEntry(textGUI as WindowBasedTextGUI, model.entry)) model.delete()
+            RevealModel.Action.DELETE -> model.delete() // to the trash: no question
             RevealModel.Action.ALL_VERSIONS -> model.then(RevealModel.Next.ALL)
             RevealModel.Action.CLOSE -> return cancel()
         }
@@ -758,7 +758,7 @@ internal class FileDialog(
             FileFormModel.Action.RESTORE -> act { model.restore() }
             FileFormModel.Action.UPDATE -> act { model.reimport(null) }
             FileFormModel.Action.DELETE ->
-                if (confirmDelete(textGUI as WindowBasedTextGUI, "Delete", "Delete the encrypted “${file.name}”?\nThis cannot be undone.")) model.delete()
+                model.delete() // to the trash: no question
             FileFormModel.Action.CANCEL -> return cancel()
         }
         draw()

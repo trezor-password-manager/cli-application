@@ -49,6 +49,42 @@ class MergeTest {
     }
 
     @Test
+    fun theTrashIsKeptAndTheLatestMoveWinsAcrossCopies() {
+        val (id, work) = twoCopies()
+        open(home).use { vault ->
+            vault.setTrashed(id, true)
+            val entry = vault.entry(id)
+            assertTrue(entry.trashed)
+            assertEquals(1, entry.versions, "kept whole")
+            assertEquals("one", vault.reveal(id).latest.secret.password)
+        }
+        open(home).use { assertTrue(it.entry(id).trashed, "after opening again too") }
+        // Meanwhile, at work, it was edited: still in the trash once synced (the edit kept).
+        open(work).use { it.edit(id, password = "two") }
+        home.exchange(work)
+        open(work).use { vault ->
+            assertTrue(vault.entry(id).trashed)
+            assertEquals(2, vault.entry(id).versions)
+            vault.setTrashed(id, false) // restored at work, later
+        }
+        home.exchange(work)
+        open(home).use { assertFalse(it.entry(id).trashed, "the later move wins") }
+    }
+
+    @Test
+    fun aFileInTheTrashSyncs() {
+        val (_, work) = twoCopies()
+        val fileId = open(home).use { vault ->
+            val file = vault.addFile("scan.pdf", 3) { _, _ -> }
+            vault.setFileTrashed(file.id, true)
+            assertTrue(vault.file(file.id).trashed)
+            file.id
+        }
+        home.exchange(work)
+        open(work).use { assertTrue(it.file(fileId).trashed) }
+    }
+
+    @Test
     fun aRemovalThatSawEverythingStays() {
         val (id, work) = twoCopies()
         open(home).use { it.remove(id) }

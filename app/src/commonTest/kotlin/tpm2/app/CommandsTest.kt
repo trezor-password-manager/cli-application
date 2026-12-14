@@ -22,12 +22,16 @@ class CommandsTest {
     fun menusAreGroupedAndFollowTheState() {
         val item = Commands.menu(MenuId.ITEM, open)
         assertEquals(
-            listOf("Reveal", "Copy password", "Copy username", null, "Edit…", "Delete…", null, "Select", "Select all shown"),
+            listOf("Reveal", "Copy password", "Copy username", null, "Edit…", "Delete", null, "Select", "Select all shown"),
             item.map { (it as? MenuLine.Item)?.label },
         )
         // Items marked: the menu (a row's right-click menu too) is what's done to all of them.
         val marked = Commands.menu(MenuId.ITEM, open.copy(marked = 3, allMarked = true))
-        assertEquals(listOf("Delete 3 items…", "Select none"), marked.filterIsInstance<MenuLine.Item>().map { it.label })
+        assertEquals(listOf("Delete 3 items", "Select none"), marked.filterIsInstance<MenuLine.Item>().map { it.label })
+        // The trash: Delete is for good there (asking first); Restore, and all of it at once.
+        val trash = Commands.menu(MenuId.ITEM, open.copy(trash = true)).filterIsInstance<MenuLine.Item>().map { it.label }
+        assertTrue("Delete for good…" in trash && "Restore" in trash && "Delete all in the trash…" in trash, trash.toString())
+        assertTrue(Commands.menu(MenuId.VIEW, open).filterIsInstance<MenuLine.Item>().any { it.label == "Show trash" })
         assertEquals(listOf("Delete 3 items"), Commands.keyBar(open.copy(marked = 3)).filter { it.label.startsWith("Delete") }.map { it.label })
         assertTrue(Commands.keyBar(open.copy(marked = 3)).none { it.label == "Reveal" }, "the others wait till none is marked")
         val copy = item.filterIsInstance<MenuLine.Item>().single { it.command.id == CommandId.COPY_PASSWORD }

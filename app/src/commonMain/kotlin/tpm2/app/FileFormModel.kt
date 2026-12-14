@@ -93,7 +93,7 @@ class FileFormModel(private val session: AppSession, file: FileEntry) {
 
     /** Deletes it, with its encrypted content (asking first is the front end's). */
     fun delete(): Boolean {
-        if (!session.delete(now.file.id)) return false
+        if (!session.trash(now.file.id)) return false // to the trash: restored from there, or deleted for good
         stateFlow.value = now.copy(done = true, deleted = true)
         return true
     }

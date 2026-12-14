@@ -90,6 +90,37 @@ class AppSessionTest {
     private fun id(title: String) = session.list.value.items.single { it.title == title }.id
 
     @Test
+    fun deletedItemsWaitInTheTrashUntilRestoredOrDeletedForGood() = runBlocking {
+        val vault = opened()
+        val gitHub = id("GitHub")
+        // A file attached to GitHub: it stays where it is when GitHub goes to the trash.
+        vault.importFile(data.vault(vault.id), dir.resolve("key.txt").also { it.writeText("k") }, entryId = gitHub)
+        session.refresh()
+        assertTrue(session.trash(gitHub))
+        assertEquals(listOf("Safe", "key.txt", "scan.pdf").sorted(), session.list.value.items.map { it.title }.sorted(), "hidden from the list")
+        session.search("github")
+        assertTrue(session.list.value.items.isEmpty(), "and from search")
+        session.search("")
+        // The trash shows it, and only what's there.
+        session.showTrash(true)
+        assertEquals(listOf("GitHub"), session.list.value.items.map { it.title })
+        assertTrue(session.restore(gitHub))
+        assertTrue(session.list.value.items.isEmpty())
+        assertEquals("The trash is empty. Deleted items wait here until deleted for good.", session.list.value.emptyText)
+        session.showTrash(false)
+        // Several at once to the trash, then all of it deleted for good.
+        session.toggleMark(gitHub)
+        session.toggleMark(id("scan.pdf"))
+        assertEquals(2, session.trashMarked())
+        session.showTrash(true)
+        assertEquals(2, session.list.value.items.size)
+        assertEquals(2, session.emptyTrash())
+        assertTrue(session.list.value.items.isEmpty())
+        session.showTrash(false)
+        assertEquals(listOf("Safe", "key.txt"), session.list.value.items.map { it.title }.sorted())
+    }
+
+    @Test
     fun copyingRevealsThroughTheTrezorAndRefusesSeeds() = runBlocking {
         opened()
         val before = trezor.confirmations

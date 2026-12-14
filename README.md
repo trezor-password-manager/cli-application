@@ -511,8 +511,9 @@ while, like F3's copy (30 s; Tools › This computer).
 | Enter, F2 | reveal the item and its history (confirm on the Trezor, unless it's unprotected): a password with its 2FA key and live code, a card, a seed; the secret note. There F4 edits it without another confirmation, F5 copies the 2FA code (or a card's CVC), PgUp/PgDn page through versions, F8 deletes it, F9 shows an unprotected entry's older, protected versions too (confirm). A file: export it (decrypt it to a chosen place; confirm) |
 | F3, Ctrl+C | copy the password or card number to the clipboard (confirm on the Trezor, unless unprotected); seeds aren't copied |
 | Ctrl+B | copy a password's username (not secret: no Trezor); also Item › *Copy username* and the row's right-click menu |
-| F4 / F7 / F8, Del | edit / new item (the New menu: password, card, seed or file) / delete |
-| Ins, Ctrl+A | mark the item (▶ before its title; then the next row), or every item shown (again: none); with items marked, F8 deletes them all at once (asking first) and the other item commands wait. Marks stay only on what's shown. In the GUI, Ctrl+click marks too |
+| F4 / F7 / F8, Del | edit / new item (the New menu: password, card, seed or file) / to the trash (no question: it can be restored) |
+| Ins, Ctrl+A | mark the item (▶ before its title; then the next row), or every item shown (again: none); with items marked, F8 moves them all to the trash and the other item commands wait. Marks stay only on what's shown. In the GUI, Ctrl+click marks too |
+| View › Show trash | the trash instead of the items: F5 restores (the marked ones, or the one at the cursor), F8 deletes for good (asking first), Item › *Delete all in the trash* empties it. View › Show trash again: the items |
 | F6 | show one type of item: all, passwords, cards, seeds, files, then all again (or click one on the line under the search) |
 | `/` or just start typing | search (same syntax as `list`, below); Esc clears it |
 | F9 | Tools › *This computer* (privacy mode, the list's time and details, the clipboard, the log); Tools also has the *Password generator* and *Sync places*, Vault the *Vault settings* (the vault, whether it's synced; F5 imports into it) |
@@ -546,6 +547,13 @@ Enter to go to it (or F2 to choose it right away; a folder that doesn't exist is
 agree). The list shows everything in the folder by name, ignoring case, with the time and size first;
 folders end in `/`, and `(vaults)` marks the ones that hold vaults. Enter opens a folder, Backspace
 goes up, F3 shows hidden files, F7 creates a folder.
+
+**The trash.** Deleting an item (F8, in the list, its window or its form) moves it to the trash:
+kept whole, with its history, and hidden from the list and search until it's restored (F5 in the
+trash) or deleted for good there (asking first). The trash is never emptied on its own. A
+password's attached files stay where they are when it goes (mark them too to move them along). It
+syncs like the rest: an item moved to the trash on one computer is there on the others; the latest
+move (into the trash or out of it) wins. An older tpm2 ignores the trash and shows those items.
 
 **Cards.** Any payment card: the number, expiry, holder, security code (CVC) and PIN. The number
 is grouped by four and the expiry written MM/YY as they're typed. Its brand shows next to it (Visa,
