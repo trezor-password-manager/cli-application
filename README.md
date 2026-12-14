@@ -521,7 +521,9 @@ while, like F3's copy (30 s; Tools › This computer).
 The list shows every item, the most recently changed first: *Type* says what it is (Pass, Card,
 Seed, File), *Username* who (a card's holder, a seed's wallet) and *URL, details* what (a card's
 brand, last digits and expiry, a seed's kind and length, a file's size); *P* ticks the protected
-ones. F6 (or `type:card` in the search) shows one type; F7 then adds that type right away.
+ones. F6 (or `type:card` in the search) shows one type; F7 then adds that type right away. A click
+on a column's heading sorts by it (▲: A to Z, the oldest or fewest first; the date, versions and P
+start the other way, ▼), another click the other way round; empty cells stay last.
 
 **Folders and vaults.** The vault dialog opens at the start (and with Vault › *Open or change
 vault* or Vault settings › *Change vault…*). On top, the connected Trezors, numbered: green when unlocked (PIN entered), gray when

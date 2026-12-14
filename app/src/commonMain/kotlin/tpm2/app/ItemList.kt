@@ -21,6 +21,8 @@ data class ListState(
     /** The type shown; `null`: all. */
     val typeFilter: ItemKind? = null,
     val selectedId: String? = null,
+    /** The order: newest first, or by a column (a click on its heading). */
+    val sort: ListSort = ListSort(),
 ) {
     val selected: Entry? get() = items.find { it.id == selectedId }
 
@@ -72,18 +74,21 @@ fun formatSize(bytes: Long): String {
 /** The list's rules: which items show, in what order, and which is selected. */
 internal object ItemList {
     /** The list for [items] (all the vault's, files as items), keeping the selection if it's still shown. */
-    fun of(vaultOpen: Boolean, items: List<Entry>, search: String, typeFilter: ItemKind?, selectedId: String?, orSearch: String? = null): ListState {
-        if (!vaultOpen) return ListState(search = search, orSearch = orSearch, typeFilter = typeFilter)
+    fun of(
+        vaultOpen: Boolean, items: List<Entry>, search: String, typeFilter: ItemKind?, selectedId: String?,
+        orSearch: String? = null, sort: ListSort = ListSort(),
+    ): ListState {
+        if (!vaultOpen) return ListState(search = search, orSearch = orSearch, typeFilter = typeFilter, sort = sort)
         val ofType = items.filter { typeFilter == null || it.kind == typeFilter }
         // Each search that's filled in; an item shows if it matches any ("or"). None: all show.
         val queries = try {
             listOfNotNull(search, orSearch).filter { it.isNotBlank() }.map(EntryQuery::parse)
         } catch (e: IllegalArgumentException) {
-            return ListState(true, emptyList(), ofType.size, search, orSearch, e.message ?: "Can't read the search", typeFilter, null)
+            return ListState(true, emptyList(), ofType.size, search, orSearch, e.message ?: "Can't read the search", typeFilter, null, sort)
         }
-        val shown = ofType.filter { e -> queries.isEmpty() || queries.any { it.matches(e) } }.sortedWith(NEWEST_FIRST)
+        val shown = ofType.filter { e -> queries.isEmpty() || queries.any { it.matches(e) } }.sortedWith(ListColumns.order(sort.column, sort.descending))
         // The selection stays if it's still shown; else the first item.
         val selected = selectedId?.takeIf { id -> shown.any { it.id == id } } ?: shown.firstOrNull()?.id
-        return ListState(true, shown, ofType.size, search, orSearch, null, typeFilter, selected)
+        return ListState(true, shown, ofType.size, search, orSearch, null, typeFilter, selected, sort)
     }
 }

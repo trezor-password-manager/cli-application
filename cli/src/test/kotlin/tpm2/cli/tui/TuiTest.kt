@@ -362,7 +362,18 @@ class TuiTest {
             terminal.addInput(MouseAction(MouseActionType.CLICK_DOWN, 1, position))
             terminal.addInput(MouseAction(MouseActionType.CLICK_RELEASE, 1, position))
         }
-        val main = waitFor(terminal) { "Alpha" in it && "Beta" in it }
+        val unsorted = waitFor(terminal) { "Alpha" in it && "Beta" in it }
+        assertTrue("Modified▼" in unsorted, "newest first, said on its heading:\n$unsorted")
+
+        // A click on a heading sorts by it (A to Z); another, the other way round.
+        fun order(screen: String) = screen.lines().filter { "Alpha" in it || "Beta" in it }.take(2).map { if ("Alpha" in it) "Alpha" else "Beta" }
+        click(unsorted, "Title ")
+        val byTitle = waitFor(terminal) { "Title▲" in it }
+        assertEquals(listOf("Alpha", "Beta"), order(byTitle), byTitle)
+        click(byTitle, "Title▲")
+        val reversed = waitFor(terminal) { "Title▼" in it }
+        assertEquals(listOf("Beta", "Alpha"), order(reversed), reversed)
+        val main = reversed
 
         // A click selects the row: its details show; nothing is revealed.
         fun details(screen: String) = screen.lines().dropWhile { "├Password─" !in it }.drop(1).joinToString("\n")

@@ -205,6 +205,16 @@ private class TuiApp(
     init {
         search.setTextChangeListener { _, _ -> session.search(search.text); drawList() }
         table.setSelectAction { open() }
+        // A click on a heading sorts by that column; another, the other way round.
+        table.onHeaderClick = { x ->
+            var left = 0
+            val widths = itemWidths(gui.screen.terminalSize.columns)
+            val column = widths.indexOfFirst { w -> (x < left + w + 1).also { left += w + 1 } }
+            if (column >= 0) {
+                session.sortBy(column)
+                drawList()
+            }
+        }
         // The selected row keeps the column colors (as its background).
         table.tableCellRenderer = ColoredCellRenderer({ _, column -> columnColors()[column] }, { it == TITLE_COLUMN })
         table.tableHeaderRenderer = object : TableHeaderRenderer<String> {
@@ -732,7 +742,13 @@ private class TuiApp(
         val widths = itemWidths(gui.screen.terminalSize.columns)
         count.text = list.countText.takeIf { it.isNotEmpty() }?.let { " $it" } ?: ""
         count.foregroundColor = if (list.searchError != null) TextColor.ANSI.RED else null
-        val model = TableModel<String>(*ITEM_COLUMNS.mapIndexed { i, name -> fit(name, widths[i]) }.toTypedArray())
+        // The column sorted by: ▲ (A to Z, the oldest, the fewest first) or ▼ on its heading.
+        val sort = list.sort
+        val model = TableModel<String>(*ITEM_COLUMNS.mapIndexed { i, name ->
+            val arrow = if (sort.descending) "▼" else "▲"
+            // A narrow column (Ver, P): its name cut to make room for the arrow.
+            fit(if (i != sort.column) name else if (name.length + 1 <= widths[i]) name + arrow else name.take(widths[i] - 1) + arrow, widths[i])
+        }.toTypedArray())
         for (e in shown) {
             model.addRow(
                 ListColumns.cells(e, settings.showTime).mapIndexed { i, cell ->

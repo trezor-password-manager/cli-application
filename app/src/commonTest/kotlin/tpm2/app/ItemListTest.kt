@@ -44,6 +44,20 @@ class ItemListTest {
     }
 
     @Test
+    fun aClickOnAHeadingSortsByItAndASecondTheOtherWay() {
+        val title = ListSort().next(2)
+        assertEquals(ListSort(2, descending = false), title, "text: A to Z first")
+        assertEquals(listOf("Bank", "GitHub", "scan.pdf", "Visa"), ItemList.of(true, all, "", null, null, sort = title).items.map { it.title })
+        assertEquals(listOf("Visa", "scan.pdf", "GitHub", "Bank"), ItemList.of(true, all, "", null, null, sort = title.next(2)).items.map { it.title })
+        // The date: newest first on the first click (as by default); a second click: oldest first.
+        assertEquals(ListSort(0, descending = true), title.next(0))
+        assertEquals(listOf("scan.pdf", "Bank", "GitHub", "Visa"), ItemList.of(true, all, "", null, null, sort = ListSort(0, false)).items.map { it.title })
+        // Empty cells last, either way: only the file has no username.
+        val byUser = ItemList.of(true, all, "", null, null, sort = ListSort(5, descending = true)).items
+        assertEquals("scan.pdf", byUser.last().title)
+    }
+
+    @Test
     fun aSecondSearchAddsItsMatches() {
         val either = ItemList.of(true, all, "github", null, null, orSearch = "type:card")
         assertEquals(listOf("Visa", "GitHub"), either.items.map { it.title }, "either one's matches, once each")

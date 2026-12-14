@@ -265,6 +265,9 @@ class AppSession(private val ports: AppPorts) {
 
     fun search(text: String) = update(search = text)
 
+    /** A click on column [column]'s heading: sorted by it, or the other way round if it was already. */
+    fun sortBy(column: Int) = update(sort = list.value.sort.next(column))
+
     /** The second search, whose matches are added ("or"); `null`: none. */
     fun searchOr(text: String?) = update(orSearch = text)
 
@@ -520,9 +523,10 @@ class AppSession(private val ports: AppPorts) {
         typeFilter: ItemKind? = list.value.typeFilter,
         selectedId: String? = list.value.selectedId,
         orSearch: String? = list.value.orSearch,
+        sort: ListSort = list.value.sort,
     ) {
         val vault = vault
         val items = vault?.let { v -> v.entries + v.files.map { it.asItem() } }.orEmpty()
-        listState.value = ItemList.of(vault != null, items, search, typeFilter, selectedId, orSearch)
+        listState.value = ItemList.of(vault != null, items, search, typeFilter, selectedId, orSearch, sort)
     }
 }
