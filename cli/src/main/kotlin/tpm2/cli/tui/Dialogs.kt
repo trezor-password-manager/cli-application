@@ -23,6 +23,7 @@ import tpm2.vault.Version
 import tpm2.vault.FileEntry
 import tpm2.app.PinKind
 import tpm2.app.EntryFormModel
+import tpm2.app.FileFormModel
 import tpm2.app.Clipboard
 import tpm2.app.ConnectedTrezor
 import tpm2.vault.FileStatus
@@ -771,102 +772,37 @@ internal fun helpTable(rows: List<Pair<String, String>>, keys: Boolean) =
         }
     }
 
-/** What the file window does with the file, in the vault; each returns `null` if it didn't happen. */
-internal interface FileOps {
-    /** How the file where it was imported from compares with the vault's (may read the whole file). */
-    fun status(file: FileEntry): FileStatus
-    /** F3: decrypts it to a place chosen. */
-    fun export(file: FileEntry): Unit?
-    /** F4: imports a file chosen as its content; F6 ([fromPlace]): the one where it came from. */
-    fun reimport(file: FileEntry, fromPlace: Boolean): FileEntry?
-    /** F5: decrypts it back to where it came from. */
-    fun restore(file: FileEntry, status: FileStatus): Unit?
-    /** The title of the item it's attached to; `null`: none (or it was deleted). */
-    fun owner(file: FileEntry): String?
-    /** Shows the item it's attached to (its reveal window). */
-    fun showOwner(file: FileEntry)
-}
-
 /**
- * A file: its name and note (F2 saves them), where it came from, its SHA-256 and whether the file
- * there changed. F3 exports it, F4 imports it again from a file chosen, F5 restores it to where it
- * came from, F6 (when that changed) imports it again from there, F8 deletes it (asking first; see
- * [deleteRequested]). Importing is saved right away:
- * [file] is the file as it is now (a new content has a new ID).
+ * A file's window (see [FileFormModel]): its title and note (F2 saves them), where it came from, its
+ * SHA-256 and how the file there compares; F3 exports it, F4 imports it again from a file chosen, F5
+ * restores it to where it came from, F6 (when that changed) imports it again from there, F8 deletes
+ * it (asking first). [act] runs the model's long actions; [chooseExport] and [chooseSource] pick
+ * where to export to and what to import; [showOwner] opens the item it belongs to ("Belongs to" is
+ * a button then; else just its title, e.g. opened from the item).
  */
 internal class FileDialog(
-    file: FileEntry, private val ops: FileOps,
-    /** "Belongs to" is a button that shows the item; false: just its title (opened from the item). */
-    ownerButton: Boolean = true,
-) : ResultDialog<Pair<String, String>>("Edit file") {
+    private val model: FileFormModel,
+    private val act: (suspend () -> Unit) -> Unit,
+    private val chooseExport: (FileEntry) -> String?,
+    private val chooseSource: (FileEntry) -> String?,
+    showOwner: (() -> Unit)? = null,
+) : ResultDialog<Unit>("Edit file") {
     override val confirmDiscard = true
-
-    var file: FileEntry = file
-        private set
-
-    /** F8 was pressed and confirmed: the caller deletes the file (the dialog gives no result then). */
-    var deleteRequested = false
-        private set
 
     private val place = Label("").setForegroundColor(Colors.url)
     private val sha = Label("")
     private val status = Label("")
-    private var known = FileStatus.UNKNOWN
+    private val error = ErrorLabel()
+    private var ownerButton: KeyButton? = null
 
     init {
-        val name = field(file.name)
-        val note = field(file.publicNote, rows = 3)
-        val error = ErrorLabel()
-        val save = {
-            if (name.text.isBlank()) error.text = "The title must not be empty." else finish(name.text.trim() to note.text.trim())
-        }
-        lateinit var keys: () -> Array<Key>
-        fun shown() {
-            known = ops.status(this.file)
-            // Fits 80 columns: the path cut on the left, the checksum on two lines.
-            place.text = this.file.path?.let { shortPath(kotlin.io.path.Path(it), VALUE_WIDTH) } ?: "not known"
-            sha.text = this.file.sha256?.chunked(32)?.joinToString("\n") ?: "not known"
-            status.text = known.text
-            status.setForegroundColor(when (known) {
-                FileStatus.SAME -> Colors.available
-                FileStatus.CHANGED, FileStatus.MISSING -> Colors.warning
-                FileStatus.UNKNOWN -> Colors.hint
-            })
-            setKeys(*keys())
-            refit()
-        }
-        fun reimported(fromPlace: Boolean) {
-            val new = ops.reimport(this.file, fromPlace) ?: return
-            this.file = new
-            shown()
-            toast("Imported: saved already.")
-        }
-        keys = {
-            listOfNotNull(
-                Key(KeyType.F1, "Help") { help() },
-                Key(KeyType.F2, "Save", save),
-                Key(KeyType.F3, "Export") { ops.export(this.file)?.let { toast("Exported.") } },
-                Key(KeyType.F4, "Re-import") { reimported(fromPlace = false) },
-                if (this.file.path != null) Key(KeyType.F5, "Restore") {
-                    if (known == FileStatus.SAME) return@Key toast("The file there is the same as in the vault.")
-                    ops.restore(this.file, known) ?: return@Key
-                    shown()
-                    toast("Restored to where it came from.")
-                } else null,
-                if (known == FileStatus.CHANGED) Key(KeyType.F6, "Update") { reimported(fromPlace = true) } else null,
-                Key(KeyType.F8, "Delete") {
-                    if (confirmDelete(textGUI as WindowBasedTextGUI, "Delete", "Delete the encrypted “${this.file.name}”?\nThis cannot be undone.")) {
-                        deleteRequested = true
-                        close()
-                    }
-                }.danger(),
-                cancelKey(),
-            ).toTypedArray()
-        }
+        val s = model.state.value
+        val title = field(s.title).apply { setTextChangeListener { _, _ -> model.set(FileFormModel.Field.TITLE, text); draw() } }
+        val note = field(s.note, rows = 3).apply { setTextChangeListener { _, _ -> model.set(FileFormModel.Field.NOTE, text); draw() } }
         layout(
             Panel(LinearLayout(Direction.VERTICAL)).apply {
                 addComponent(Form().apply {
-                    row("Title", Colors.title, name)
+                    row("Title", Colors.title, title)
                     note(Label(""))
                     row("Note", Colors.note, note)
                     note(hint("A new title asks the Trezor once: shown when decrypting."))
@@ -874,25 +810,60 @@ internal class FileDialog(
                     row("Imported from", Colors.url, place)
                     row("SHA-256", null, sha)
                     row("Content", null, status)
-                    ops.owner(file)?.let { title ->
+                    s.owner?.let { owner ->
                         note(Label(""))
-                        if (ownerButton) {
-                            lateinit var button: KeyButton
-                            button = KeyButton(title, maxWidth = 40) {
-                                ops.showOwner(this@FileDialog.file)
-                                button.text = ops.owner(this@FileDialog.file) ?: "deleted"
+                        if (showOwner != null) {
+                            val button = KeyButton(owner, maxWidth = 40) {
+                                showOwner()
+                                model.ownerChanged()
+                                draw()
                             }
+                            ownerButton = button
                             row("Belongs to", Colors.title, Panel(LinearLayout(Direction.HORIZONTAL)).apply { addComponent(button) })
                         } else {
-                            row("Belongs to", Colors.title, Label(title))
+                            row("Belongs to", Colors.title, Label(owner))
                         }
                     }
                 }, FILL)
                 addComponent(error)
             },
-            *keys(),
         )
-        shown()
+        draw()
+    }
+
+    /** Draws the state: where it came from, its checksum, how the file there compares, the keys. */
+    private fun draw() {
+        val s = model.state.value
+        // Fits 80 columns: the path cut on the left, the checksum on two lines.
+        place.text = s.file.path?.let { shortPath(kotlin.io.path.Path(it), VALUE_WIDTH) } ?: "not known"
+        sha.text = s.file.sha256?.chunked(32)?.joinToString("\n") ?: "not known"
+        status.text = s.status.text
+        status.setForegroundColor(when (s.status) {
+            FileStatus.SAME -> Colors.available
+            FileStatus.CHANGED, FileStatus.MISSING -> Colors.warning
+            FileStatus.UNKNOWN -> Colors.hint
+        })
+        s.owner?.let { ownerButton?.text = it }
+        error.text = s.error.orEmpty()
+        setKeys(*s.keys.map { key -> Key(KeyType.entries[KeyType.F1.ordinal + key.fKey - 1], key.label) { press(key.action) }.apply { if (key.danger) danger() } }.toTypedArray())
+        refit()
+    }
+
+    private fun press(action: FileFormModel.Action) {
+        val file = model.state.value.file
+        when (action) {
+            FileFormModel.Action.HELP -> help()
+            FileFormModel.Action.SAVE -> act { model.save() }
+            FileFormModel.Action.EXPORT -> chooseExport(file)?.let { target -> act { model.export(target) } }
+            FileFormModel.Action.REIMPORT -> chooseSource(file)?.let { source -> act { model.reimport(source) } }
+            FileFormModel.Action.RESTORE -> act { model.restore() }
+            FileFormModel.Action.UPDATE -> act { model.reimport(null) }
+            FileFormModel.Action.DELETE ->
+                if (confirmDelete(textGUI as WindowBasedTextGUI, "Delete", "Delete the encrypted “${file.name}”?\nThis cannot be undone.")) model.delete()
+            FileFormModel.Action.CANCEL -> return cancel()
+        }
+        draw()
+        if (model.state.value.done) finish(Unit)
     }
 
     private companion object {

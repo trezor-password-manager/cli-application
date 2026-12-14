@@ -33,6 +33,7 @@ import com.googlecode.lanterna.terminal.ansi.UnixLikeTerminal
 import tpm2.app.AppSession
 import tpm2.app.AppPorts
 import tpm2.app.EntryFormModel
+import tpm2.app.FileFormModel
 import tpm2.app.CardFormModel
 import tpm2.app.ItemFormModel
 import tpm2.app.SeedFormModel
@@ -1021,58 +1022,51 @@ private class TuiApp(
     }
 
     /**
-     * The file window: name and note, export, import again, restore, delete. Returns what changed:
+     * The file window: title and note, export, import again, restore, delete. Returns what changed:
      * the file as it is now (imported again: a new ID), or that it was deleted; `null`: nothing.
      */
     private fun editFile(file: FileEntry, fromOwner: Boolean = false): FileChange? {
         val vault = vault ?: return null
-        val ops = object : FileOps {
-            override fun owner(file: FileEntry) = file.entryId?.let { id -> vault.entries.find { it.id == id } }?.title
-
-            override fun showOwner(file: FileEntry) {
-                val entry = file.entryId?.let { id -> vault.entries.find { it.id == id } } ?: return
-                try {
-                    revealLoop(entry, vault)
-                } finally {
-                    refresh() // the read time
+        val model = FileFormModel(session, file)
+        model.start()
+        FileDialog(
+            model, ::actOn,
+            chooseExport = ::exportTarget,
+            chooseSource = { f ->
+                val start = f.path?.let { Path(it).parent }?.takeIf { it.isDirectory() } ?: lastDir
+                files.openFile("Import “${f.name}” again", start.toString())?.also { lastDir = Path(it).parent ?: lastDir }
+            },
+            showOwner = if (fromOwner) null else { ->
+                file.entryId?.let { id -> vault.entries.find { it.id == id } }?.let { entry ->
+                    try {
+                        revealLoop(entry, vault)
+                    } finally {
+                        refresh() // the read time
+                    }
                 }
-            }
-
-            override fun status(file: FileEntry) = session.fileStatus(file)
-
-            override fun export(file: FileEntry) = exportFile(file)
-
-            override fun reimport(file: FileEntry, fromPlace: Boolean): FileEntry? {
-                val source = if (fromPlace) null else {
-                    val start = file.path?.let { Path(it).parent }?.takeIf { it.isDirectory() } ?: lastDir
-                    files.openFile("Import “${file.name}” again", start.toString())?.let(::Path)?.also { lastDir = it.parent ?: lastDir } ?: return null
-                }
-                return act { reimportFile(file, source?.toString()) }
-            }
-
-            override fun restore(file: FileEntry, status: FileStatus): Unit? = if (act { restoreFile(file, status) }) Unit else null
+            },
+        ).showDialog(gui)
+        val s = model.state.value
+        return when {
+            s.deleted -> FileChange.Deleted
+            s.file != file -> FileChange.Saved(s.file)
+            else -> null
         }
-        val dialog = FileDialog(file, ops, ownerButton = !fromOwner)
-        val form = dialog.showDialog(gui)
-        val now = dialog.file
-        val imported = now.takeIf { it != file }?.let { FileChange.Saved(it) }
-        if (dialog.deleteRequested) {
-            if (!session.delete(now.id)) return imported
-            return FileChange.Deleted
-        }
-        if (form == null) return imported
-        val (name, note) = form
-        return act { editFile(now, name, note) }?.let { FileChange.Saved(it) } ?: imported
+    }
+
+    /** Where to export [file] to: the name it was imported as suggested, not its title. */
+    private fun exportTarget(file: FileEntry): String? {
+        val fileName = file.path?.let { Path(it).fileName?.toString() } ?: file.name
+        val target = files.saveFile("Export “${file.name}”", lastDir.toString(), fileName) ?: return null
+        lastDir = Path(target).parent ?: lastDir
+        return target
     }
 
     /** F2 / Enter on a file: decrypts the file to a chosen place (confirm on the Trezor). */
     private fun exportFile(file: FileEntry? = selectedFile()): Unit? {
         file ?: return null
-        // Suggested: the file's own name (where it came from), not its title.
-        val fileName = file.path?.let { Path(it).fileName?.toString() } ?: file.name
-        val target = files.saveFile("Export “${file.name}”", lastDir.toString(), fileName)?.let(::Path) ?: return null
-        lastDir = target.parent ?: lastDir
-        return if (act { exportFile(file, target.toString()) }) Unit else null
+        val target = exportTarget(file) ?: return null
+        return if (act { exportFile(file, target) }) Unit else null
     }
 
     private fun editFile() {
