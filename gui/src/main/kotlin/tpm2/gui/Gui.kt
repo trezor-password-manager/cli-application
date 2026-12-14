@@ -24,6 +24,8 @@ import tpm2.app.PinKind
 import tpm2.app.Progress
 import tpm2.app.Questions
 import tpm2.app.RevealModel
+import tpm2.app.NewVaultModel
+import tpm2.app.ImportPreview
 import tpm2.app.SettingsPage
 import tpm2.app.VaultSettingsModel
 import tpm2.app.ComputerSettingsModel
@@ -158,7 +160,16 @@ class Gui(
     /** Something is shown over the window (a prompt, the busy window, an error, a text, a window): it takes the keys. */
     fun dialogShown() = askFlow.value != null || busyFlow.value != null || problemFlow.value != null || textFlow.value != null ||
         revealFlow.value != null || chooseFlow.value != null || formFlow.value != null || fileFlow.value != null ||
-        settingsWindowFlow.value != null
+        settingsWindowFlow.value != null || newVaultFlow.value != null || importFlow.value != null
+
+    /** A new vault's form, and the folder it goes in; `null`: none. */
+    private val newVaultFlow = MutableStateFlow<NewVaultModel?>(null)
+    val newVault: StateFlow<NewVaultModel?> = newVaultFlow.asStateFlow()
+    @Volatile private var newVaultIn: AppFolder? = null
+
+    /** What an import will do, to go ahead or not; `null`: none. */
+    private val importFlow = MutableStateFlow<ImportPreview?>(null)
+    val importPlan: StateFlow<ImportPreview?> = importFlow.asStateFlow()
 
     /** A settings window shown (a VaultSettingsModel, ComputerSettingsModel or GeneratorSettingsModel); `null`: none. */
     private val settingsWindowFlow = MutableStateFlow<Any?>(null)
@@ -338,7 +349,7 @@ class Gui(
             VaultChoiceModel.Action.OPEN -> model.open()
             VaultChoiceModel.Action.RESCAN -> run { model.scan() }
             VaultChoiceModel.Action.GET -> say("Get from sync: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
-            VaultChoiceModel.Action.CREATE -> say("New vault: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
+            VaultChoiceModel.Action.CREATE -> model.create()
             VaultChoiceModel.Action.CANCEL -> run {
                 if (chooseFlow.value !== model) return@run
                 chooseFlow.value = null
@@ -364,7 +375,61 @@ class Gui(
                 if (choice.vaultId == vaultFolder?.id && Path.of(choice.folder) == folder.path.toAbsolutePath().normalize()) return@run
                 if (!unlockIn(chosen, choice.vaultId)) chooseVault()
             }
+            is VaultChoiceModel.Choice.Create -> {
+                val trezors = try {
+                    tasks.run("Looking for Trezors…") { device.connectedDevices() }
+                } catch (e: Exception) {
+                    notices.problem(e)
+                    return@run chooseVault()
+                }
+                newVaultIn = AppFolder(Path.of(choice.folder))
+                newVaultFlow.value = NewVaultModel(trezors)
+            }
             else -> {}
+        }
+    }
+
+    /** A key or button in the new vault's form: Create makes it (the Trezor confirms) and opens it; Cancel goes back. */
+    fun newVaultAction(action: NewVaultModel.Action) {
+        val model = newVaultFlow.value ?: return
+        when (action) {
+            NewVaultModel.Action.CREATE -> run {
+                if (newVaultFlow.value !== model || !model.create()) return@run
+                newVaultFlow.value = null
+                val inFolder = newVaultIn ?: folder
+                if (!create(model.label, model.trezorId, FolderVault.maker(inFolder) { workspace.syncTargets(it) })) return@run chooseVault()
+                val id = vault?.id ?: return@run
+                folder = inFolder
+                vaultFolder = inFolder.vault(id)
+                runCatching { workspace.opened(inFolder, id) }
+            }
+            NewVaultModel.Action.CANCEL -> run {
+                if (newVaultFlow.value !== model) return@run
+                newVaultFlow.value = null
+                chooseVault() // back to choosing
+            }
+        }
+    }
+
+    /** Vault › Import: an export from Bitwarden chosen, what importing it will do shown first. */
+    private fun import() {
+        if (session.vault == null) return
+        val home = java.io.File(System.getProperty("user.home"))
+        val start = java.io.File(home, "Downloads").takeIf { it.isDirectory } ?: home
+        val path = chooseOpenFile("Import from Bitwarden (File › Export vault, as .json or .csv)", start) ?: return
+        importFrom(path)
+    }
+
+    /** What importing the export at [path] will do: shown, to go ahead or not. */
+    internal fun importFrom(path: String) = run { previewImport(path)?.let { importFlow.value = it } }
+
+    /** The import's plan answered: go ahead, or not. */
+    fun importAnswer(go: Boolean) {
+        val preview = importFlow.value ?: return
+        run {
+            if (importFlow.value !== preview) return@run
+            importFlow.value = null
+            if (go) applyImport(preview) else log.info { "import cancelled" }
         }
     }
 
@@ -433,8 +498,9 @@ class Gui(
             CommandId.VAULT_SETTINGS -> showSettings(SettingsPage.VAULT)
             CommandId.SETTINGS -> showSettings(SettingsPage.COMPUTER)
             CommandId.GENERATOR_SETTINGS -> showSettings(SettingsPage.GENERATOR)
+            CommandId.IMPORT -> import()
             // Not in the GUI yet: the TUI does them.
-            CommandId.IMPORT, CommandId.SYNC_PLACES,
+            CommandId.SYNC_PLACES,
             -> say("${Commands.get(id).label(commandState()).removeSuffix("…")}: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
         }
     }
@@ -767,7 +833,7 @@ class Gui(
         val model: Any = when (page) {
             SettingsPage.VAULT -> {
                 val connected = if (vault != null) runCatching { device.connectedTrezors() }.getOrDefault(emptyList()) else emptyList()
-                VaultSettingsModel(this, config, connected, canChangeVault = true)
+                VaultSettingsModel(this, config, connected, canImport = vault != null, canChangeVault = true)
             }
             SettingsPage.COMPUTER -> ComputerSettingsModel(config)
             SettingsPage.GENERATOR -> GeneratorSettingsModel(config)
@@ -790,7 +856,11 @@ class Gui(
         when (action) {
             VaultSettingsModel.Action.HELP -> textFlow.value = "Help: Vault settings" to VAULT_SETTINGS_HELP
             VaultSettingsModel.Action.SAVE -> run { if (model.save()) settingsSaved(model) }
-            VaultSettingsModel.Action.IMPORT -> run { if (model.save(VaultSettingsModel.Next.IMPORT)) settingsSaved(model) }
+            VaultSettingsModel.Action.IMPORT -> run {
+                if (!model.save(VaultSettingsModel.Next.IMPORT)) return@run
+                settingsSaved(model)
+                javax.swing.SwingUtilities.invokeLater { import() } // the file chooser: on the window's thread
+            }
             VaultSettingsModel.Action.CHANGE_VAULT -> run { if (model.save(VaultSettingsModel.Next.CHANGE_VAULT)) settingsSaved(model) }
             VaultSettingsModel.Action.CANCEL -> run { cancelSettings(model) }
         }
@@ -878,6 +948,8 @@ class Gui(
             formFlow.value = null
             fileFlow.value = null
             settingsWindowFlow.value = null
+            newVaultFlow.value = null
+            importFlow.value = null
             runCatching {
                 executor.submit {
                     runCatching { revealed?.close() }
@@ -918,8 +990,8 @@ class Gui(
             Files: New › File encrypts one; Enter decrypts a copy to a place chosen; F4 opens its
             window (title, note, export, import again, restore, delete).
 
-            The GUI is new: importing and the sync places come next. Until then, tpm2 (the
-            full-screen interface) does them.
+            The GUI is new: the sync places and getting a vault from one come next. Until then,
+            tpm2 (the full-screen interface) does them.
         """.trimIndent()
 
         val VAULT_HELP = """
@@ -965,6 +1037,7 @@ class Gui(
             Trezors: the ones that opened it (any with the same seed and passphrase does). Armed:
             connected and unlocked; locked: connected, PIN not entered; missing: not connected.
 
+            F5 Import: from Bitwarden into this vault; saves the settings first.
             F6 Change vault: another vault, folder or Trezor; saves the settings first.
         """.trimIndent()
 

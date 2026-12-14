@@ -153,8 +153,11 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
 - **GUI, step 5** (done): the settings windows Vault settings (`VaultSettingsModel`; F6 Change
   vault), This computer (`ComputerSettingsModel`, applied once saved) and Password generator
   (`GeneratorSettingsModel`); Cancel asks if something changed.
-  Next: Sync places (its Google sign-in is the CLI's yet: to the core first), Get from sync,
-  New vault, importing.
+- **GUI, step 6** (done): New vault (the vault window's F7; `NewVaultModel`: its name, the
+  Trezor if several; Cancel goes back to the vault window) and importing from Bitwarden (Vault ›
+  Import, or F5 in Vault settings: the plan shown first, F2 imports).
+  Next: Sync places (its Google sign-in is the CLI's yet: to the core first), then Get from sync
+  and browsing a place.
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
   their own).

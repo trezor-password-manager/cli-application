@@ -137,14 +137,15 @@ class GuiTest {
         gui.command(tpm2.app.CommandId.REVEAL)
         waitUntil(timeoutMillis = 5_000) { gui.reveal.value != null }
         setContent { MainContent(gui) }
-        // Only Reveal reveals: commands not in the GUI yet (New, F7) say so instead.
+        // Only Reveal reveals: F7 opens the New menu; what's not in the GUI yet says so.
         gui.revealAction(tpm2.app.RevealModel.Action.CLOSE)
         waitUntil(timeoutMillis = 5_000) { gui.reveal.value == null }
-        for (id in listOf(tpm2.app.CommandId.NEW, tpm2.app.CommandId.NEW_PASSWORD, tpm2.app.CommandId.IMPORT)) {
-            gui.command(id)
-            Thread.sleep(300)
-            assertEquals(null, gui.reveal.value, "$id")
-        }
+        gui.command(tpm2.app.CommandId.NEW)
+        assertEquals(tpm2.app.MenuId.NEW, gui.openMenu.value)
+        gui.openMenu(null)
+        gui.command(tpm2.app.CommandId.SYNC_PLACES)
+        waitUntil(timeoutMillis = 5_000) { gui.message.value?.text?.contains("not in the GUI yet") == true }
+        assertEquals(null, gui.reveal.value)
         gui.command(tpm2.app.CommandId.REVEAL)
         waitUntil(timeoutMillis = 5_000) { gui.reveal.value != null }
         waitForIdle()
@@ -381,6 +382,40 @@ class GuiTest {
         gui.generatorAction(tpm2.app.GeneratorSettingsModel.Action.SAVE)
         waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value == null }
         assertEquals(32, gui.settings.value.generator.length)
+        gui.close()
+    }
+
+    @Test
+    fun aNewVaultAndAnImport() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        // The vault window's F7 New vault: its name; Create makes it and opens it.
+        gui.command(tpm2.app.CommandId.OPEN_VAULT)
+        waitUntil(timeoutMillis = 5_000) { gui.choose.value != null }
+        gui.chooseAction(tpm2.app.VaultChoiceModel.Action.CREATE)
+        waitUntil(timeoutMillis = 5_000) { gui.newVault.value != null }
+        waitForIdle()
+        onNodeWithText("New vault").assertExists()
+        val form = gui.newVault.value!!
+        gui.newVaultAction(tpm2.app.NewVaultModel.Action.CREATE)
+        waitUntil(timeoutMillis = 5_000) { form.state.value.error != null }
+        assertEquals("Give the vault a name.", form.state.value.error)
+        form.setLabel("Work")
+        gui.newVaultAction(tpm2.app.NewVaultModel.Action.CREATE)
+        waitUntil(timeoutMillis = 5_000) { gui.session.opened.value.label == "Work" }
+        assertEquals(0, gui.session.list.value.items.size, "a new, empty vault")
+
+        // Import: what it will do first; F2 imports.
+        val export = dir.resolve("export.json")
+        Files.writeString(export, """{"items": [{"id": "1", "type": 1, "name": "Google", "notes": "n", "login": {"username": "a", "password": "p"}}]}""")
+        gui.importFrom(export.toString())
+        waitUntil(timeoutMillis = 5_000) { gui.importPlan.value != null }
+        waitForIdle()
+        onNodeWithText("Changed entries get a new version; the old one stays in the history.").assertExists()
+        assertEquals(1, gui.importPlan.value!!.plan.added)
+        gui.importAnswer(true) // F2 Import
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.items.size == 1 }
+        assertEquals("Google", gui.session.list.value.items.single().title)
         gui.close()
     }
 

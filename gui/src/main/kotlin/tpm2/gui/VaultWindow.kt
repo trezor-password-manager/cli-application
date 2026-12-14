@@ -1,5 +1,8 @@
 package tpm2.gui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -35,6 +38,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import tpm2.app.VaultChoiceModel
+import androidx.compose.material3.RadioButton
+import tpm2.app.NewVaultModel
 import javax.swing.JFileChooser
 import androidx.compose.ui.input.key.Key as ComposeKey
 
@@ -166,6 +171,93 @@ private fun VaultTable(gui: Gui, model: VaultChoiceModel, state: VaultChoiceMode
                     Text(row.trezors, Modifier.weight(1f), color = p.username, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+        }
+    }
+}
+
+/** A new vault's form (see [NewVaultModel]): its name, and the Trezor to make it with (if several are connected). */
+@Composable
+fun NewVaultWindow(gui: Gui, model: NewVaultModel) {
+    val s by model.state.collectAsState()
+    val colors = MaterialTheme.colorScheme
+    val create = { gui.newVaultAction(NewVaultModel.Action.CREATE) }
+    val cancel = { gui.newVaultAction(NewVaultModel.Action.CANCEL) }
+    LookDialog(
+        "New vault",
+        onDismiss = cancel,
+        keys = model.keys.map { k ->
+            DialogKey("F${k.fKey}", k.label, positive = k.action == NewVaultModel.Action.CREATE) { gui.newVaultAction(k.action) }
+        },
+        minWidth = 560.dp,
+        onKey = { event -> formKey(event, model.keys, gui::newVaultAction, cancel) },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FormRow("Name", colors.onSurface) { FormField(s.label, model::setLabel, Modifier.weight(1f), onEnter = create) }
+            Hint("e.g. Personal, Work, Family; shown in the vault list.")
+            when (model.trezors.size) {
+                0 -> {}
+                1 -> FormRow("Trezor", colors.onSurface) { Text(model.trezorNames.single(), Modifier.padding(top = 5.dp)) }
+                else -> {
+                    FormRow("Trezor", colors.onSurface) {
+                        Column {
+                            model.trezorNames.forEachIndexed { i, name ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(s.trezor == i, { model.setTrezor(i) }, Modifier.size(Look.controlHeight))
+                                    Text(name)
+                                }
+                            }
+                        }
+                    }
+                    Hint("Only Trezors with this one's seed (and passphrase) open the vault.")
+                }
+            }
+            s.error?.let { Text(it, color = colors.error) }
+        }
+    }
+}
+
+/** What an import will do (see [ImportPreview]): new, changed, unchanged, skipped; F2 goes ahead. */
+@Composable
+fun ImportWindow(gui: Gui, preview: tpm2.app.ImportPreview) {
+    val plan = preview.plan
+    val nothing = plan.added + plan.updated == 0
+    val colors = MaterialTheme.colorScheme
+    val p = palette()
+    fun names(action: tpm2.vault.ImportAction) = plan.items.filter { it.action == action }.map { it.entry.title }.let { t ->
+        if (t.size <= 6) t.joinToString(", ") else t.take(6).joinToString(", ") + ", … (${t.size - 6} more)"
+    }
+    LookDialog(
+        "Import",
+        onDismiss = { gui.importAnswer(false) },
+        keys = listOf(
+            DialogKey("F2", if (nothing) "OK" else "Import", positive = true, primary = true) { gui.importAnswer(!nothing) },
+            DialogKey("F10", "Cancel") { gui.importAnswer(false) },
+        ),
+        minWidth = 560.dp,
+        onKey = { event ->
+            when (event.key) {
+                androidx.compose.ui.input.key.Key.F2 -> gui.importAnswer(!nothing)
+                androidx.compose.ui.input.key.Key.F10, androidx.compose.ui.input.key.Key.Escape -> gui.importAnswer(false)
+                else -> return@LookDialog false
+            }
+            true
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            @Composable
+            fun line(name: String, color: androidx.compose.ui.graphics.Color, count: Int, details: String) = Row {
+                Text(name, Modifier.width(110.dp), color = color)
+                Text(count.toString(), Modifier.width(50.dp), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                Text(details, color = colors.onSurfaceVariant)
+            }
+            line("New", p.url, plan.added, names(tpm2.vault.ImportAction.ADD))
+            line("Changed", p.username, plan.updated, names(tpm2.vault.ImportAction.UPDATE))
+            line("Unchanged", colors.onSurface, plan.unchanged, "")
+            if (preview.skipped.isNotEmpty()) line("Skipped", p.secret, preview.skipped.size, preview.skipped.take(3).joinToString("; "))
+            Text(
+                if (nothing) "The vault is already up to date." else "Changed entries get a new version; the old one stays in the history.",
+                Modifier.padding(top = 8.dp),
+            )
         }
     }
 }

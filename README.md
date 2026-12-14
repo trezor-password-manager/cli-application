@@ -754,9 +754,9 @@ java -jar cli/build/libs/tpm2.jar list
 last highlighted), shows the items, the search, the types and the details, reveals an item (Enter
 or a double click) and copies, adds and edits passwords, cards, seeds and files (F7, F4; a file's
 window: export, import again, restore, update), deletes (F8), and has the settings windows (Vault
-settings, This computer, Password generator). Importing, the sync places, getting a vault from sync
-and a new vault come next: until then `tpm2` does them. The JAR holds the native graphics library
-of the
+settings, This computer, Password generator), makes a new vault and imports from Bitwarden. The
+sync places and getting a vault from one come next: until then `tpm2` does them. The JAR holds the
+native graphics library of the
 system it's built on:
 
 ```sh
