@@ -7,6 +7,7 @@ import tpm2.vault.BrowserLink
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -90,8 +91,8 @@ class BrowserCommandsTest {
     @Test
     fun installWritesTheLauncherAndTheManifests() {
         val home = dir.resolve("home")
-        val written = BrowserInstallCommand.install(home, "abcdefghijklmnopabcdefghijklmnop", listOf("/usr/bin/java", "-jar", "/opt/tpm2's/tpm2.jar"))
-        val launcher = written.first()
+        val written = BrowserInstallCommand.install(home, "abcdefghijklmnopabcdefghijklmnop", listOf("/usr/bin/java", "-jar", "/opt/tpm2's/tpm2.jar"), BrowserInstallCommand.Os.LINUX) { _, _ -> error("no registry") }
+        val launcher = Path.of(written.first())
         assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(launcher)))
         val script = Files.readString(launcher)
         assertTrue("exec '/usr/bin/java' '-jar' '/opt/tpm2'\\''s/tpm2.jar' browser-host \"$@\"" in script, script)
@@ -99,6 +100,28 @@ class BrowserCommandsTest {
         assertTrue("\"allowed_extensions\": [\"browser@tpm2\"]" in firefox && "\"path\": \"$launcher\"" in firefox, firefox)
         val chrome = Files.readString(home.resolve(".config/google-chrome/NativeMessagingHosts/tpm2.json"))
         assertTrue("chrome-extension://abcdefghijklmnopabcdefghijklmnop/" in chrome, chrome)
-        assertEquals(5, written.size, "the launcher, Firefox, Chrome, Chromium, Brave")
+        assertEquals(6, written.size, "the launcher, Firefox, Chrome, Chromium, Brave, Edge")
+    }
+
+    @Test
+    fun onWindowsTheRegistryPointsToTheManifests() {
+        val home = dir.resolve("winhome")
+        val keys = mutableMapOf<String, String>()
+        val written = BrowserInstallCommand.install(
+            home, "abcdefghijklmnopabcdefghijklmnop", listOf("C:\\tpm2\\runtime\\bin\\java.exe", "-jar", "C:\\100% sure\\tpm2.jar"),
+            BrowserInstallCommand.Os.WINDOWS,
+        ) { key, value -> keys[key] = value }
+        val launcher = home.resolve("AppData/Local/tpm2/browser/tpm2-browser-host.cmd")
+        assertEquals(launcher.toString(), written.first())
+        val script = Files.readString(launcher)
+        assertTrue("@\"C:\\tpm2\\runtime\\bin\\java.exe\" \"-jar\" \"C:\\100%% sure\\tpm2.jar\" browser-host %*\r\n" in script, script)
+        val firefox = keys.getValue("Software\\Mozilla\\NativeMessagingHosts\\tpm2")
+        assertTrue("browser@tpm2" in Files.readString(Path.of(firefox)))
+        val chrome = keys.getValue("Software\\Google\\Chrome\\NativeMessagingHosts\\tpm2")
+        assertTrue("chrome-extension://abcdefghijklmnopabcdefghijklmnop/" in Files.readString(Path.of(chrome)))
+        assertEquals(chrome, keys.getValue("Software\\Microsoft\\Edge\\NativeMessagingHosts\\tpm2"))
+        assertEquals(5, keys.size, "Firefox; Chrome, Chromium, Brave, Edge")
+        // The path in the manifest: the launcher, with JSON's escaped backslashes.
+        assertTrue(Files.readString(Path.of(firefox)).contains("\"path\": \"" + launcher.toString().replace("\\", "\\\\") + "\""))
     }
 }
