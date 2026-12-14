@@ -162,4 +162,24 @@ class AppSessionTest {
         assertEquals(listOf("Try again?"), ports.asked)
         assertEquals(1, ports.problems.size)
     }
+
+    @Test
+    fun addingShowsTheNewItemAndEditingAddsAVersion() = runBlocking {
+        opened()
+        session.search("nothing matches this")
+        session.showType(ItemKind.SEED)
+        val id = session.add(NewItem(ItemKind.LOGIN, "Bank", Secret("s3cret", "pin 1234"), username = "me", protect = false))!!
+        assertEquals(id, session.list.value.selectedId, "shown: the search and the type that hid it cleared")
+        assertEquals("", session.list.value.search)
+        assertEquals(null, session.list.value.typeFilter)
+        assertEquals(LoginSecrets(hasNote = true, hasTotp = false), session.openLogin(id))
+
+        val before = trezor.confirmations
+        assertTrue(session.edit(id, ItemChanges(title = "My bank", password = "n3w")))
+        assertEquals(before, trezor.confirmations, "unprotected: nothing to confirm")
+        val edited = session.list.value.items.single { it.id == id }
+        assertEquals("My bank" to 2, edited.title to edited.versions)
+        assertEquals("Saving “My bank”…", ports.busy.last())
+        session.reveal(id)!!.use { assertEquals("n3w", it.latest.secret.password) }
+    }
 }

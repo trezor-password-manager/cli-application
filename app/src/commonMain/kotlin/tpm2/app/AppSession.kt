@@ -7,11 +7,46 @@ import tpm2.vault.DeviceHint
 import tpm2.vault.ItemFields
 import tpm2.vault.ItemKind
 import tpm2.vault.Revealed
+import tpm2.vault.Secret
 import tpm2.vault.Vault
 import tpm2.vault.VaultCryptoException
 import tpm2.vault.VaultException
 import tpm2.vault.VaultInfo
 import tpm2.vault.WrongDeviceException
+
+/** A new item as its form gives it: a password (login), a card or a seed. */
+data class NewItem(
+    val kind: ItemKind,
+    val title: String,
+    val secret: Secret,
+    val username: String = "",
+    val url: String = "",
+    val publicNote: String = "",
+    /** Seal the secrets to its own key, so revealing them asks the Trezor. */
+    val protect: Boolean = true,
+    /** A card's or seed's public fields. */
+    val fields: Map<String, String> = emptyMap(),
+)
+
+/** What changed in an item; `null`: kept as it is (unchanged values are fine too: no version is added then). */
+data class ItemChanges(
+    val title: String? = null,
+    val username: String? = null,
+    val url: String? = null,
+    val publicNote: String? = null,
+    val password: String? = null,
+    val note: String? = null,
+    /** The 2FA key; empty: none. */
+    val totp: String? = null,
+    val protect: Boolean? = null,
+    /** A card's or seed's public fields, all of them. */
+    val fields: Map<String, String>? = null,
+    /** Its secret fields, all of them. */
+    val secretFields: Map<String, String>? = null,
+)
+
+/** What a password's form needs to know of its secrets without revealing them: whether there's a note and a 2FA key. */
+data class LoginSecrets(val hasNote: Boolean, val hasTotp: Boolean)
 
 /** The open vault as the front ends show it (in a title): its name, its Trezor, how syncing goes. */
 data class VaultState(
@@ -288,6 +323,48 @@ class AppSession(private val ports: AppPorts) {
         if (done) appLog.info { "${if (entry.kind == ItemKind.FILE) "file" else "entry"} ${id.take(8)}: deleted" }
         refresh()
         return done
+    }
+
+    /** Adds [item] (no confirmation on the Trezor) and shows it selected; its ID, `null` if it failed. */
+    suspend fun add(item: NewItem): String? {
+        val vault = vault ?: return null
+        val entry = attempt {
+            ports.tasks.run("Saving “${item.title}”…") {
+                vault.add(item.title, item.username, item.url, item.secret, item.publicNote, item.protect, item.kind, item.fields)
+            }
+        } ?: return null
+        appLog.info { "entry ${entry.id.take(8)}: added (${item.kind.id})" }
+        showItem(entry.id)
+        return entry.id
+    }
+
+    /**
+     * Saves [changes] to item [id] (a new version, if anything differs). [revealed]: its secrets, if
+     * they're revealed already (unprotecting needs them; a new title re-wraps the key without
+     * asking again). Whether it saved.
+     */
+    suspend fun edit(id: String, changes: ItemChanges, revealed: Revealed? = null): Boolean {
+        val vault = vault ?: return false
+        val title = changes.title ?: item(id)?.title ?: return false
+        val saved = attempt {
+            ports.tasks.run("Saving “$title”…") {
+                vault.edit(
+                    id, changes.title, changes.username, changes.url, changes.password, changes.note, changes.publicNote,
+                    revealed = revealed, totp = changes.totp, protected = changes.protect,
+                    fields = changes.fields, secretFields = changes.secretFields,
+                )
+            }
+        } != null
+        if (saved) appLog.info { "entry ${id.take(8)}: saved" }
+        refresh()
+        return saved
+    }
+
+    /** Whether password [id] has a secret note and a 2FA key (its form shows "saved" or "none"); `null` if it failed. */
+    suspend fun openLogin(id: String): LoginSecrets? {
+        val vault = vault ?: return null
+        val title = item(id)?.title ?: return null
+        return attempt { ports.tasks.run("Opening “$title”…") { LoginSecrets(vault.hasSecretNote(id), vault.hasTotp(id)) } }
     }
 
     /** Item [id] among all the vault's (shown or not). */

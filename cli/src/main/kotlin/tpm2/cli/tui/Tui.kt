@@ -32,6 +32,8 @@ import com.googlecode.lanterna.terminal.MouseCaptureMode
 import com.googlecode.lanterna.terminal.ansi.UnixLikeTerminal
 import tpm2.app.AppSession
 import tpm2.app.AppPorts
+import tpm2.app.ItemChanges
+import tpm2.app.NewItem
 import tpm2.app.CancelledException
 import tpm2.app.FolderVault
 import tpm2.app.UiThread
@@ -893,15 +895,15 @@ private class TuiApp(
     private fun addLogin() {
         val vault = vault ?: return
         val form = EntryDialog(null, settings, protectNew = vault.protectNew).showDialog(gui) ?: return
-        val entry = attempt {
-            worker.run("Saving “${form.title}”…") {
-                vault.add(
-                    form.title, form.username, form.url, Secret(form.password!!, form.secretNote ?: "", form.totp.orEmpty()), form.publicNote,
-                    protected = form.protect,
-                )
-            }
+        act {
+            add(NewItem(
+                ItemKind.LOGIN, form.title, Secret(form.password!!, form.secretNote ?: "", form.totp.orEmpty()),
+                form.username, form.url, form.publicNote, form.protect,
+            ))
         } ?: return
-        select(entry.id)
+        search.text = "" // (the session cleared it)
+        showTypes()
+        drawList()
     }
 
     /** A new card or seed. */
@@ -909,15 +911,15 @@ private class TuiApp(
         val vault = vault ?: return
         val dialog = if (kind == ItemKind.CARD) CardDialog(null, null, settings, vault.protectNew) else SeedDialog(null, null, settings)
         val form = dialog.showDialog(gui) ?: return
-        val entry = attempt {
-            worker.run("Saving “${form.title}”…") {
-                vault.add(
-                    form.title, "", "", Secret("", form.secretNote, fields = form.secretFields), form.publicNote,
-                    protected = form.protect, kind = kind, fields = form.fields,
-                )
-            }
+        act {
+            add(NewItem(
+                kind, form.title, Secret("", form.secretNote, fields = form.secretFields),
+                publicNote = form.publicNote, protect = form.protect, fields = form.fields,
+            ))
         } ?: return
-        select(entry.id)
+        search.text = "" // (the session cleared it)
+        showTypes()
+        drawList()
     }
 
     /** Shows the item [id] selected, the search cleared (and the type, if it hides it). */
@@ -943,9 +945,9 @@ private class TuiApp(
         var revealed: Revealed? = null
         try {
             val revealSecret = {
-                already ?: revealed ?: attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id, all = false) } }?.also { revealed = it }
+                already ?: revealed ?: act { reveal(entry.id) }?.also { revealed = it }
             }
-            val (hasNote, hasTotp) = attempt { worker.run("Opening “${entry.title}”…") { vault.hasSecretNote(entry.id) to vault.hasTotp(entry.id) } } ?: return
+            val (hasNote, hasTotp) = act { openLogin(entry.id) } ?: return
             // An unprotected entry's secrets open right away: revealing them asks nothing.
             val dialog = EntryDialog(
                 entry, settings, revealSecret, hasNote, hasTotp,
@@ -956,42 +958,38 @@ private class TuiApp(
                 editFile = { file -> editFile(file, fromOwner = true) },
             )
             val form = dialog.showDialog(gui) ?: return if (dialog.deleteRequested) remove(entry) else Unit
-            attempt {
-                worker.run("Saving “${form.title}”…") {
-                    vault.edit(
-                        entry.id, form.title, form.username, form.url, form.password, form.secretNote, form.publicNote,
-                        revealed = revealed ?: already,
-                        totp = form.totp,
-                        protected = form.protect,
-                    )
-                }
+            act {
+                edit(
+                    entry.id,
+                    ItemChanges(form.title, form.username, form.url, form.publicNote, form.password, form.secretNote, form.totp, form.protect),
+                    revealed ?: already,
+                )
             }
         } finally {
             revealed?.close()
         }
-        refresh()
+        drawList()
     }
 
     /** A card or seed: revealed first (one confirmation, if protected), then the form with everything filled in. */
     private fun editItem(entry: Entry, already: Revealed?) {
         val vault = vault ?: return
-        val revealed = already ?: attempt { worker.run("Revealing “${entry.title}”…") { vault.reveal(entry.id, all = false) } } ?: return
+        val revealed = already ?: act { reveal(entry.id) } ?: return
         try {
             val secret = revealed.latest.secret
             val dialog = if (entry.kind == ItemKind.CARD) CardDialog(entry, secret, settings, vault.protectNew) else SeedDialog(entry, secret, settings)
             val form = dialog.showDialog(gui) ?: return if (dialog.deleteRequested) remove(entry) else Unit
-            attempt {
-                worker.run("Saving “${form.title}”…") {
-                    vault.edit(
-                        entry.id, title = form.title, note = form.secretNote, publicNote = form.publicNote, revealed = revealed,
-                        protected = form.protect, fields = form.fields, secretFields = form.secretFields,
-                    )
-                }
+            act {
+                edit(
+                    entry.id,
+                    ItemChanges(title = form.title, note = form.secretNote, publicNote = form.publicNote, protect = form.protect, fields = form.fields, secretFields = form.secretFields),
+                    revealed,
+                )
             }
         } finally {
             if (already == null) revealed.close()
         }
-        refresh()
+        drawList()
     }
 
     /** Imports an export from another password manager: new entries are added, changed ones get a new version. */
