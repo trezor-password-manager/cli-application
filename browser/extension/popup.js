@@ -1,0 +1,95 @@
+// The popup: the current tab's logins from tpm2; a click fills one in. What it says, it asks the
+// background for (background.js), which talks to tpm2.
+
+import { api } from "./protocol.js";
+
+const main = document.getElementById("main");
+const where = document.getElementById("where");
+
+const ask = (message) => api.runtime.sendMessage(message);
+
+function show(...nodes) {
+  main.replaceChildren(...nodes);
+}
+
+function text(content, cls = "") {
+  const p = document.createElement("p");
+  p.textContent = content;
+  if (cls) p.className = cls;
+  return p;
+}
+
+function button(label, onClick, cls = "") {
+  const b = document.createElement("button");
+  b.textContent = label;
+  if (cls) b.className = cls;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+/** What a code from tpm2 (or the extension) means for the user. */
+function explain(answer) {
+  switch (answer.code) {
+    case "not-running":
+      return "tpm2 isn't running, or Browser extensions is off (tpm2: Tools › This computer). Is it installed? tpm2 browser install";
+    case "locked": return "Open a vault in tpm2.";
+    case "denied": return "Not allowed in tpm2.";
+    case "cancelled": return "Not confirmed on the Trezor.";
+    case "mismatch": return "That login isn't for this page.";
+    case "not-a-page": return "Not a web page.";
+    default: return answer.error || answer.code || "Something went wrong.";
+  }
+}
+
+async function start() {
+  const [tab] = await api.tabs.query({ active: true, currentWindow: true });
+  const status = await ask({ action: "status" });
+  if (!status.ok) return show(text(explain(status), "error"));
+  if (!status.paired) {
+    return show(
+      text("Pair this browser with tpm2: tpm2 asks you to allow it."),
+      button("Pair with tpm2", async (e) => {
+        e.target.disabled = true;
+        show(text("Allow it in tpm2…", "hint"));
+        const paired = await ask({ action: "pair" });
+        if (!paired.ok) return show(text(explain(paired), "error"));
+        start();
+      }),
+    );
+  }
+  if (!status.open) return show(text(explain({ code: "locked" }), "error"));
+  where.textContent = status.vault ? `· ${status.vault}` : "";
+  const found = await ask({ action: "logins", tabId: tab.id });
+  if (!found.ok) return show(text(explain(found), found.code === "not-a-page" ? "hint" : "error"));
+  const host = new URL(found.url).host;
+  if (found.logins.length === 0) return show(text(`No login for ${host} in this vault.`, "hint"));
+  show(
+    text(`Logins for ${host}:`, "hint"),
+    ...found.logins.map((login) => {
+      const b = button("", () => fill(tab.id, login, found.url), "login");
+      const title = document.createElement("b");
+      title.textContent = login.title;
+      const user = document.createElement("span");
+      user.textContent = login.username || "no username";
+      b.replaceChildren(title, user);
+      return b;
+    }),
+  );
+}
+
+async function fill(tabId, login, url) {
+  show(text(`Filling in “${login.title}”… (a protected one asks the Trezor)`, "hint"));
+  const filled = await ask({ action: "fill", tabId, id: login.id, url });
+  if (!filled.ok) return show(text(explain(filled), "error"));
+  const shown = [text(filled.filled ? "Filled in." : "No login form found on the page.", filled.filled ? "ok" : "error")];
+  // The 2FA code, to copy for the next step (unless it went into the page already).
+  if (filled.code && !filled.codeFilled) {
+    const code = document.createElement("code");
+    code.textContent = filled.code;
+    shown.push(text("2FA code:", "hint"), code, button("Copy", () => navigator.clipboard.writeText(filled.code)));
+  }
+  show(...shown);
+  if (filled.filled && !filled.code) setTimeout(() => window.close(), 700);
+}
+
+start().catch((e) => show(text(e.message, "error")));

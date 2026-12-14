@@ -1,0 +1,15 @@
+:root { color-scheme: light dark; --accent: #7c6cd8; --hint: #8a8a96; --danger: #d04848; --ok: #3e9a52; }
+body { font: 13px system-ui, sans-serif; margin: 0; width: 320px; }
+header { padding: 8px 12px; border-bottom: 1px solid #8884; }
+#where { color: var(--hint); }
+main { padding: 8px 12px 12px; }
+p { margin: 6px 0; }
+.hint { color: var(--hint); }
+.error { color: var(--danger); }
+.ok { color: var(--ok); }
+button { font: inherit; border: 1px solid #8886; border-radius: 6px; background: #8881; padding: 5px 10px; cursor: pointer; }
+button:hover { background: #8883; }
+button.login { display: block; width: 100%; text-align: left; margin: 4px 0; }
+button.login b { display: block; }
+button.login span { color: var(--hint); }
+code { font-size: 16px; letter-spacing: 2px; }
