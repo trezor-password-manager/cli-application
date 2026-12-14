@@ -206,30 +206,52 @@ private val LETTER_KEYS: Map<Char, ComposeKey> = listOf(
 
 @Composable
 private fun SearchRow(gui: Gui, list: ListState) {
-    val field = rememberTextFieldState(list.search)
-    // What's typed, searched (on the app thread, in turn).
-    LaunchedEffect(field) {
-        snapshotFlow { field.text.toString() }.collect { text -> gui.run { if (this.list.value.search != text) search(text) } }
-    }
-    // The session may clear it (an item added, shown): the field follows. (Only then: while typing,
-    // the session's search is a step behind what's typed.)
-    LaunchedEffect(list.search) { if (list.search.isEmpty() && field.text.isNotEmpty()) field.clearText() }
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         // Its name before it, as a form's fields have theirs.
         Text("Search", color = colors.onSurface)
         Spacer(Modifier.width(10.dp))
-        BasicTextField(
-            field,
-            enabled = list.vaultOpen, lineLimits = TextFieldLineLimits.SingleLine,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
-            cursorBrush = SolidColor(colors.primary),
-            modifier = Modifier.weight(1f).height(Look.controlHeight),
-            decorator = lookDecorator(),
-        )
+        SearchField(list.search, list.vaultOpen, Modifier.weight(1f)) { text -> gui.run { if (this.list.value.search != text) search(text) } }
+        Spacer(Modifier.width(8.dp))
+        val or = list.orSearch
+        if (or == null) {
+            // "or": a second field, its matches added.
+            LookButton("or", { gui.run { searchOr("") } }, enabled = list.vaultOpen)
+        } else {
+            Text("or", color = colors.primary, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(8.dp))
+            SearchField(or, list.vaultOpen, Modifier.weight(1f), focusAtStart = true) { text ->
+                gui.run { if (this.list.value.orSearch != null && this.list.value.orSearch != text) searchOr(text) }
+            }
+            Spacer(Modifier.width(6.dp))
+            LookButton("✕", { gui.run { searchOr(null) } })
+        }
         Spacer(Modifier.width(12.dp))
         Text(list.countText, color = if (list.searchError != null) colors.error else colors.onSurface)
     }
+}
+
+/**
+ * A search field: what's typed goes to [search] (on the app thread, in turn); the session may
+ * clear it ([value] empty: an item added, shown), and the field follows then (only then: while
+ * typing, the session is a step behind what's typed).
+ */
+@Composable
+private fun SearchField(value: String, enabled: Boolean, modifier: Modifier, focusAtStart: Boolean = false, search: (String) -> Unit) {
+    val field = rememberTextFieldState(value)
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(field) { snapshotFlow { field.text.toString() }.collect { search(it) } }
+    LaunchedEffect(value) { if (value.isEmpty() && field.text.isNotEmpty()) field.clearText() }
+    if (focusAtStart) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val colors = MaterialTheme.colorScheme
+    BasicTextField(
+        field,
+        enabled = enabled, lineLimits = TextFieldLineLimits.SingleLine,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+        cursorBrush = SolidColor(colors.primary),
+        modifier = modifier.height(Look.controlHeight).focusRequester(focus),
+        decorator = lookDecorator(),
+    )
 }
 
 /** F6's types, a button each; the one shown is selected. */

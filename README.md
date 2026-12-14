@@ -756,8 +756,9 @@ last highlighted), shows the items, the search, the types and the details, revea
 or a double click) and copies, adds and edits passwords, cards, seeds and files (F7, F4; a file's
 window: export, import again, restore, update), deletes (F8), and has the settings windows (Vault
 settings, This computer, Password generator, Sync places with Google's sign-in in the browser),
-makes a new vault and imports from Bitwarden. Getting a vault from a sync place comes next: until
-then `tpm2` does it. The JAR holds the native graphics library of the
+makes a new vault, gets one from a sync place (F5 in the vault window, F3 in Sync places) and
+imports from Bitwarden: everything the full-screen interface does. The JAR holds the native
+graphics library of the
 system it's built on:
 
 ```sh

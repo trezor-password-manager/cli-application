@@ -1,5 +1,8 @@
 package tpm2.gui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.size
@@ -252,6 +255,111 @@ fun ImportWindow(gui: Gui, preview: tpm2.app.ImportPreview) {
             Text(
                 if (nothing) "The vault is already up to date." else "Changed entries get a new version; the old one stays in the history.",
                 Modifier.padding(top = 8.dp),
+            )
+        }
+    }
+}
+
+/**
+ * A sync place's vaults (see [tpm2.app.BrowseModel]): each one's name, size, Trezors and where it is
+ * on this computer; F2 (or Enter) checks one out, F4 (or Enter) opens one that's here, F8 removes
+ * one from the place.
+ */
+@Composable
+fun BrowseWindow(gui: Gui, shown: Browsing) {
+    val model = shown.model
+    val s by model.state.collectAsState()
+    val colors = MaterialTheme.colorScheme
+    val p = palette()
+    val keys = model.keys
+    val close = { gui.browseAction(tpm2.app.BrowseModel.Action.CLOSE) }
+    LookDialog(
+        "Vaults in ${model.placeTitle}",
+        onDismiss = close,
+        keys = keys.map { k ->
+            DialogKey("F${k.fKey}", k.label, danger = k.danger, positive = k.action == tpm2.app.BrowseModel.Action.CHECK_OUT || k.action == tpm2.app.BrowseModel.Action.OPEN) {
+                gui.browseAction(k.action)
+            }
+        },
+        maxWidth = 980.dp,
+        minWidth = 820.dp,
+        onKey = { event ->
+            when (event.key) {
+                androidx.compose.ui.input.key.Key.DirectionDown -> model.select(s.selected + 1)
+                androidx.compose.ui.input.key.Key.DirectionUp -> model.select(s.selected - 1)
+                androidx.compose.ui.input.key.Key.Enter -> model.enterAction?.let(gui::browseAction)
+                else -> return@LookDialog formKey(event, keys, gui::browseAction, close)
+            }
+            true
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(Modifier.padding(horizontal = 8.dp)) {
+                Text("Vault", Modifier.weight(0.3f), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                Text("Size", Modifier.width(80.dp), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                Text("Trezors", Modifier.weight(0.3f), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                Text("Here", Modifier.weight(0.4f), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            }
+            androidx.compose.material3.HorizontalDivider()
+            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                s.rows.forEachIndexed { i, row ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(if (i == s.selected) colors.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent, Look.corner)
+                            .pointerInput(row.vault.id) {
+                                detectTapGestures(
+                                    onPress = { model.select(i) },
+                                    onDoubleTap = { model.enterAction?.let(gui::browseAction) },
+                                )
+                            }
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                    ) {
+                        Text(row.name, Modifier.weight(0.3f), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        Text(row.size?.let { tpm2.app.formatSize(it) }.orEmpty(), Modifier.width(80.dp), color = colors.onSurfaceVariant)
+                        Text(row.trezors, Modifier.weight(0.3f), color = colors.onSurfaceVariant)
+                        Text(row.here?.let(::homeShort) ?: "not here", Modifier.weight(0.4f), color = if (row.here != null) p.url else colors.onSurfaceVariant)
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(model.hint(::homeShort), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** Which sync place to get a vault from: ↑ ↓ or a click, Enter (or a double click) looks there. */
+@Composable
+fun PlaceChoiceWindow(gui: Gui, choice: PlaceChoice) {
+    var selected by remember(choice) { mutableIntStateOf(0) }
+    val colors = MaterialTheme.colorScheme
+    val choose = { gui.placeChosen(choice.places[selected]) }
+    LookDialog(
+        "Get a vault",
+        onDismiss = { gui.placeChosen(null) },
+        keys = listOf(
+            DialogKey("Enter", "Look there", primary = true, positive = true, onClick = choose),
+            DialogKey("Esc", "Cancel") { gui.placeChosen(null) },
+        ),
+        minWidth = 480.dp,
+        onKey = { event ->
+            when (event.key) {
+                androidx.compose.ui.input.key.Key.DirectionDown -> selected = (selected + 1).coerceAtMost(choice.places.lastIndex)
+                androidx.compose.ui.input.key.Key.DirectionUp -> selected = (selected - 1).coerceAtLeast(0)
+                androidx.compose.ui.input.key.Key.Escape -> gui.placeChosen(null)
+                else -> return@LookDialog false
+            }
+            true
+        },
+    ) {
+        Text("Which place to look in?", color = colors.onSurfaceVariant)
+        Spacer(Modifier.height(8.dp))
+        choice.places.forEachIndexed { i, place ->
+            Text(
+                place.title,
+                Modifier.fillMaxWidth()
+                    .background(if (i == selected) colors.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent, Look.corner)
+                    .pointerInput(place.id) { detectTapGestures(onPress = { selected = i }, onDoubleTap = { gui.placeChosen(place) }) }
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
             )
         }
     }

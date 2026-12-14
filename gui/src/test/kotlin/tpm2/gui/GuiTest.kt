@@ -501,6 +501,58 @@ class GuiTest {
     }
 
     @Test
+    fun aVaultIsGotFromASyncPlace() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        // Another computer's vault, synced to a folder (a USB stick); the place set up here.
+        val other = AppFolder(dir.resolve("other"))
+        val family = other.createVault(trezor, "Family").use { it.id }
+        val place = tpm2.vault.SyncTarget("usb", tpm2.vault.SyncTarget.FOLDER, name = "USB stick", path = dir.resolve("usb").toString())
+        tpm2.sync.syncVault(other.vault(family), listOf(place))
+        gui.workspace.saveSyncTargets(listOf(place))
+        // The vault window's F5 Get from sync: the place's vaults (one place: straight there).
+        gui.command(tpm2.app.CommandId.OPEN_VAULT)
+        waitUntil(timeoutMillis = 5_000) { gui.choose.value != null }
+        gui.chooseAction(tpm2.app.VaultChoiceModel.Action.GET)
+        waitUntil(timeoutMillis = 5_000) { gui.browsing.value != null }
+        waitForIdle()
+        onNodeWithText("Vaults in USB stick").assertExists()
+        onNodeWithText("Family").assertExists()
+        onNodeWithText("not here").assertExists()
+        // F2 Check out: where to keep it; then it asks to open it.
+        val here = dir.resolve("here").toString()
+        gui.pickFolder = { _, _ -> here }
+        gui.browseAction(tpm2.app.BrowseModel.Action.CHECK_OUT)
+        waitUntil(timeoutMillis = 5_000) { (gui.ask.value as? Ask.Confirm)?.title == "Checked out" }
+        (gui.ask.value as Ask.Confirm).answer.complete(true)
+        waitUntil(timeoutMillis = 5_000) { gui.session.opened.value.label == "Family" }
+        assertEquals(null, gui.browsing.value)
+        assertTrue(AppFolder(java.nio.file.Path.of(here)).vaults().any { it.id == family }, "checked out there")
+        gui.close()
+    }
+
+    @Test
+    fun orAddsASecondSearch() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        runBlocking { gui.run { search("github") }.join() }
+        assertEquals(listOf("GitHub"), gui.session.list.value.items.map { it.title })
+        // "or": a second field beside the first; what either matches shows.
+        onNodeWithText("or").performClick()
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.orSearch == "" }
+        waitForIdle()
+        onNodeWithText("✕").assertExists()
+        runBlocking { gui.run { searchOr("visa") }.join() }
+        assertEquals(listOf("Visa", "GitHub"), gui.session.list.value.items.map { it.title })
+        onNodeWithText("2 of 2").assertExists()
+        // ✕: the second one goes, and its matches.
+        onNodeWithText("✕").performClick()
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.orSearch == null }
+        assertEquals(listOf("GitHub"), gui.session.list.value.items.map { it.title })
+        gui.close()
+    }
+
+    @Test
     fun aNewCardAndSeedInTheirForms() = runComposeUiTest {
         val gui = started()
         setContent { MainContent(gui) }
@@ -594,6 +646,9 @@ class GuiTest {
             scene.close()
         }
         picture("main")
+        runBlocking { gui.run { search("github"); searchOr("type:card") }.join() }
+        picture("search-or")
+        runBlocking { gui.run { search(""); searchOr(null) }.join() }
         gui.openMenu(tpm2.app.MenuId.ITEM)
         picture("menu")
         gui.openMenu(null)
@@ -653,6 +708,11 @@ class GuiTest {
         val places = gui.settingsWindow.value as tpm2.app.SyncPlacesModel
         runBlocking { gui.run { places.addFolder(dir.toAbsolutePath().toString()) }.join() }
         picture("sync")
+        val other = AppFolder(dir.resolve("other"))
+        other.createVault(trezor, "Family").use { v -> tpm2.sync.syncVault(other.vault(v.id), listOf(places.state.value.rows.single().place)) }
+        gui.syncPlacesAction(tpm2.app.SyncPlacesModel.Action.BROWSE)
+        waitFor("the place's vaults") { gui.browsing.value != null }
+        picture("browse")
         gui.close()
 
         // The passphrase, as the Trezor asks for it on opening the vault.

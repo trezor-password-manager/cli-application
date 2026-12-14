@@ -24,6 +24,10 @@ import tpm2.app.PinKind
 import tpm2.app.Progress
 import tpm2.app.Questions
 import tpm2.app.RevealModel
+import tpm2.app.BrowseModel
+import tpm2.app.PlaceVaults
+import tpm2.vault.SyncTarget
+import kotlinx.coroutines.CompletableDeferred
 import tpm2.app.SyncPlacesModel
 import tpm2.app.DesktopSyncPlaces
 import tpm2.app.openBrowser
@@ -167,7 +171,22 @@ class Gui(
     /** Something is shown over the window (a prompt, the busy window, an error, a text, a window): it takes the keys. */
     fun dialogShown() = askFlow.value != null || busyFlow.value != null || problemFlow.value != null || textFlow.value != null ||
         revealFlow.value != null || chooseFlow.value != null || formFlow.value != null || fileFlow.value != null ||
-        settingsWindowFlow.value != null || newVaultFlow.value != null || importFlow.value != null || signInFlow.value != null
+        settingsWindowFlow.value != null || newVaultFlow.value != null || importFlow.value != null || signInFlow.value != null ||
+        browseFlow.value != null || placeChoiceFlow.value != null
+
+    /** A sync place's vaults shown (to check out, open, remove); `null`: none. */
+    private val browseFlow = MutableStateFlow<Browsing?>(null)
+    val browsing: StateFlow<Browsing?> = browseFlow.asStateFlow()
+
+    /** Which sync place to get a vault from (when there are several); `null`: not asking. */
+    private val placeChoiceFlow = MutableStateFlow<PlaceChoice?>(null)
+    val placeChoice: StateFlow<PlaceChoice?> = placeChoiceFlow.asStateFlow()
+
+    /** Chooses a folder (the system's chooser; the tests give one). */
+    internal var pickFolder: (String, java.io.File) -> String? = ::chooseFolder
+
+    /** Getting vaults from sync places. */
+    private val placeVaults by lazy { PlaceVaults(workspace, tasks, prompts, notices) }
 
     /** Signing in to Google (in the browser); `null`: not now. */
     private val signInFlow = MutableStateFlow<GoogleSignIn?>(null)
@@ -362,7 +381,7 @@ class Gui(
             VaultChoiceModel.Action.HELP -> textFlow.value = "Which Trezor opens which vault" to VAULT_HELP
             VaultChoiceModel.Action.OPEN -> model.open()
             VaultChoiceModel.Action.RESCAN -> run { model.scan() }
-            VaultChoiceModel.Action.GET -> say("Get from sync: not in the GUI yet; tpm2 (the full-screen interface) does it.", error = false)
+            VaultChoiceModel.Action.GET -> model.get()
             VaultChoiceModel.Action.CREATE -> model.create()
             VaultChoiceModel.Action.CANCEL -> run {
                 if (chooseFlow.value !== model) return@run
@@ -399,8 +418,94 @@ class Gui(
                 newVaultIn = AppFolder(Path.of(choice.folder))
                 newVaultFlow.value = NewVaultModel(trezors)
             }
-            else -> {}
+            is VaultChoiceModel.Choice.Get -> if (!getVault()) chooseVault()
+            null -> {}
         }
+    }
+
+    /**
+     * Gets a vault from a sync place: the place (if there are several), its vaults to check one out,
+     * and opens the one chosen. Whether it opened (none set up: offers to set one up).
+     */
+    private suspend fun AppSession.getVault(): Boolean {
+        val places = workspace.config.sync
+        if (places.isEmpty()) {
+            if (questions.confirm("No sync places", "Vaults are got from a sync place (Google Drive, a folder), and none is set up yet.\n\nSet one up now (Tools › Sync places)?")) {
+                showSettings(SettingsPage.SYNC)
+                return true // Sync places instead of the vault window
+            }
+            return false
+        }
+        val place = places.singleOrNull() ?: choosePlace(places) ?: return false
+        val (inFolder, id) = browse(place) ?: return false
+        return unlockIn(inFolder, id)
+    }
+
+    /** Asks which of [places] to look in; `null`: none. */
+    private suspend fun choosePlace(places: List<SyncTarget>): SyncTarget? {
+        val asking = PlaceChoice(places)
+        placeChoiceFlow.value = asking
+        return asking.answer.await().also { placeChoiceFlow.value = null }
+    }
+
+    /**
+     * Shows the vaults in [place] ([known] if listed already): check one out (asking where), open one
+     * that's here, remove one there. The vault chosen to open (its folder and ID), once it's closed.
+     */
+    private suspend fun AppSession.browse(place: SyncTarget, known: PlaceVaults.Listing? = null): Pair<AppFolder, String>? {
+        val listing = known ?: placeVaults.list(place) ?: return null
+        val model = BrowseModel(
+            place.title, listing.entries,
+            localCopy = { id -> placeVaults.localCopy(id, folder.path)?.toString() }, openVault = vault?.id,
+        )
+        val shown = Browsing(listing, model)
+        browseFlow.value = shown
+        return shown.done.await().also { if (browseFlow.value === shown) browseFlow.value = null }
+    }
+
+    /** A key or button in the browse window. */
+    fun browseAction(action: BrowseModel.Action) {
+        val shown = browseFlow.value ?: return
+        val model = shown.model
+        val row = model.state.value.row
+        when (action) {
+            BrowseModel.Action.CHECK_OUT -> {
+                row ?: return
+                val name = row.vault.label.ifEmpty { row.vault.id.take(8) }
+                val dir = pickFolder("Where to keep “$name” on this computer", folder.path.toAbsolutePath().toFile()) ?: return
+                run {
+                    val destination = Path.of(dir).toAbsolutePath().normalize()
+                    if (!placeVaults.checkOut(shown.listing, row.vault.id, destination)) return@run
+                    model.checkedOut(destination.toString())
+                    if (questions.confirm("Checked out", "“$name” is in ${homeShort(destination.toString())} now, and synced from here on.\n\nOpen it?")) {
+                        model.open()
+                        browseOpened(shown)
+                    }
+                }
+            }
+            BrowseModel.Action.OPEN -> {
+                model.open()
+                browseOpened(shown)
+            }
+            BrowseModel.Action.REMOVE -> run {
+                row ?: return@run
+                val question = model.removeQuestion(::homeShort) ?: return@run
+                if (!questions.confirm("Remove from ${model.placeTitle}", question)) return@run
+                if (placeVaults.remove(shown.listing, row.vault.id)) model.removed()?.let { say(it, error = false) }
+            }
+            BrowseModel.Action.CLOSE -> shown.done.complete(null)
+        }
+    }
+
+    /** The browse window chose a vault to open ([BrowseModel.State.open]): it closes with it. */
+    private fun browseOpened(shown: Browsing) {
+        val (dir, id) = shown.model.state.value.open ?: return
+        shown.done.complete(AppFolder(Path.of(dir)) to id)
+    }
+
+    /** The place chosen to look in, or none ([place] `null`). */
+    fun placeChosen(place: SyncTarget?) {
+        placeChoiceFlow.value?.answer?.complete(place)
     }
 
     /** A key or button in the new vault's form: Create makes it (the Trezor confirms) and opens it; Cancel goes back. */
@@ -849,7 +954,7 @@ class Gui(
             }
             SettingsPage.COMPUTER -> ComputerSettingsModel(config)
             SettingsPage.GENERATOR -> GeneratorSettingsModel(config)
-            SettingsPage.SYNC -> SyncPlacesModel(config, syncPlaces, canBrowse = false)
+            SettingsPage.SYNC -> SyncPlacesModel(config, syncPlaces)
         }
         settingsBase = settingsState(model)
         settingsWindowFlow.value = model
@@ -910,14 +1015,21 @@ class Gui(
         when (action) {
             SyncPlacesModel.Action.HELP -> textFlow.value = "Help: Sync places" to SYNC_HELP
             SyncPlacesModel.Action.SAVE -> run { if (model.save()) settingsSaved(model) }
-            SyncPlacesModel.Action.BROWSE -> {} // next: getting a vault from a place
+            SyncPlacesModel.Action.BROWSE -> run {
+                val place = model.browsable() ?: return@run
+                val (inFolder, id) = browse(place) ?: return@run
+                // A vault to open: the places saved first, then it opens.
+                if (!model.save()) return@run
+                settingsSaved(model, offerVaults = false)
+                unlockIn(inFolder, id)
+            }
             SyncPlacesModel.Action.ADD_GOOGLE -> run {
                 val fresh = model.newGoogle() ?: return@run
                 val auth = try { SyncTargets.googleAuth(fresh) } catch (e: Exception) { return@run notices.problem(e) }
                 startSignIn(auth, null) { ok, account -> if (ok) model.googleSignedIn(fresh, account) }
             }
             SyncPlacesModel.Action.ADD_FOLDER -> {
-                val dir = chooseFolder("Folder to sync to", folder.path.toAbsolutePath().toFile()) ?: return
+                val dir = pickFolder("Folder to sync to", folder.path.toAbsolutePath().toFile()) ?: return
                 run { model.addFolder(Path.of(dir).toAbsolutePath().normalize().toString()) }
             }
             SyncPlacesModel.Action.SIGN_IN -> run {
@@ -983,16 +1095,33 @@ class Gui(
     }
 
     /** Saved: the window closes; this computer's settings apply; the vault's next step (Change vault). */
-    private fun AppSession.settingsSaved(model: Any) {
+    private suspend fun AppSession.settingsSaved(model: Any, offerVaults: Boolean = true) {
         if (settingsWindowFlow.value !== model) return
         settingsWindowFlow.value = null
-        if (model is SyncPlacesModel) restartSync() // where the open vault is synced now
+        if (model is SyncPlacesModel) {
+            restartSync() // where the open vault is synced now
+            if (offerVaults) offerVaults(model.addedPlaces)
+        }
         else if (model !is VaultSettingsModel) {
             settingsFlow.value = workspace.settings
             applySettings()
         }
         say("Settings saved", error = false)
         if (model is VaultSettingsModel && model.state.value.next == VaultSettingsModel.Next.CHANGE_VAULT) chooseVault()
+    }
+
+    /** Offers the vaults in newly added places that this computer doesn't have yet. */
+    private suspend fun AppSession.offerVaults(places: List<SyncTarget>) {
+        for (place in places) {
+            val listing = placeVaults.list(place) ?: continue
+            val missing = placeVaults.notHere(listing, folder.path)
+            if (missing.isEmpty()) continue
+            val text = "${place.title} has ${missing.size} vault${if (missing.size == 1) "" else "s"} this computer doesn't have.\n\nSee them, to check one out?"
+            if (!questions.confirm("Vaults found", text)) continue
+            val (inFolder, id) = browse(place, listing) ?: continue
+            unlockIn(inFolder, id)
+            return
+        }
     }
 
     /** Where things are kept, shown in the settings: this computer's settings file, the log, the vaults' folder. */
@@ -1045,6 +1174,10 @@ class Gui(
             importFlow.value = null
             signInFlow.value?.cancel()
             signInFlow.value = null
+            browseFlow.value?.done?.complete(null)
+            browseFlow.value = null
+            placeChoiceFlow.value?.answer?.complete(null)
+            placeChoiceFlow.value = null
             runCatching {
                 executor.submit {
                     runCatching { revealed?.close() }
@@ -1076,7 +1209,8 @@ class Gui(
             F6 shows one type at a time: all, passwords, cards, seeds, files.
 
             Search: words match the title, username, URL and notes; type:card shows one type,
-            unused:12 what hasn't been read in 12 months.
+            unused:12 what hasn't been read in 12 months. "or" beside it adds a second search: what
+            matches either shows; ✕ drops it again.
 
             Enter (F2) or a double click reveals an item: PgUp/PgDn page through its versions.
             F4 edits it (a change adds a version: nothing is overwritten); F7 adds one: of the type
@@ -1165,6 +1299,8 @@ class Gui(
             F6 Folder: a folder another app syncs (Dropbox, Proton Drive, a USB stick).
             F7 Sign in: sign in to Google again (the same account).
             F8 Remove: stop syncing there; what's there is kept.
+            F3 Browse (or Enter): the vaults in a place, to check one out on this computer, open one,
+            or remove one there.
         """.trimIndent()
 
         val ABOUT = """
@@ -1250,4 +1386,14 @@ class GoogleSignIn internal constructor(private val session: GoogleAuth.SignIn) 
     }
 
     fun cancel() = session.cancel()
+}
+
+/** A sync place's vaults shown: the place's listing, the window's model; [done] gets the vault to open, or `null`. */
+class Browsing internal constructor(val listing: PlaceVaults.Listing, val model: BrowseModel) {
+    internal val done = CompletableDeferred<Pair<AppFolder, String>?>()
+}
+
+/** Which of [places] to get a vault from; [answer] gets it, or `null`. */
+class PlaceChoice internal constructor(val places: List<SyncTarget>) {
+    internal val answer = CompletableDeferred<SyncTarget?>()
 }

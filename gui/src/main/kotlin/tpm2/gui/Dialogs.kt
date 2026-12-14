@@ -63,6 +63,11 @@ fun Dialogs(gui: Gui) {
             }
         }
     }
+    // A place's vaults: over the vault window, or Sync places.
+    val placeChoice by gui.placeChoice.collectAsState()
+    placeChoice?.let { key(it) { PlaceChoiceWindow(gui, it) } }
+    val browsing by gui.browsing.collectAsState()
+    browsing?.let { key(it) { BrowseWindow(gui, it) } }
     // Signing in to Google: over Sync places.
     val signIn by gui.signIn.collectAsState()
     signIn?.let { key(it) { SignInWindow(gui, it) } }

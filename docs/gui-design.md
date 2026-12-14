@@ -167,8 +167,16 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   to open elsewhere, or the last page's address pasted back), F6 a folder, F7 signs in again, F8
   removes; saved, syncing restarts. The desktop's places (`DesktopSyncPlaces`) and opening the
   browser moved from the CLI to `:app` first (on `main`). Every command is in the GUI now.
-  Next: Get from sync and browsing a place (F3 Browse in Sync places, F5 in the vault window), and
-  offering the vaults a newly added place has.
+- **GUI, step 8** (done): getting a vault from a sync place: the vault window's F5 (the place
+  chosen, if several; none set up: Sync places offered), F3 Browse in Sync places, and a newly
+  added place's vaults this computer lacks offered once it's saved. The browse window
+  (`BrowseModel`): check out (a folder chosen; how far it is, Cancel), open, remove. The steps
+  (`PlaceVaults`: listing, checking out, removing, a local copy) moved from the TUI to `:app` first
+  (on `main`). The GUI now does all the TUI does.
+- **Key bar, Help, "or"** (done): the key bar shows only what acts on the selected item (and F10
+  Quit; F1 and F9 still work); Help sits beside the other menus; the GUI's search has "or": a
+  second field whose matches are added (`ListState.orSearch`, `AppSession.searchOr`; core, on
+  `main`), ✕ drops it.
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
   their own).
