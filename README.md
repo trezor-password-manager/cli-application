@@ -510,6 +510,7 @@ while, like F3's copy (30 s; Tools › This computer).
 |---|---|
 | Enter, F2 | reveal the item and its history (confirm on the Trezor, unless it's unprotected): a password with its 2FA key and live code, a card, a seed; the secret note. There F4 edits it without another confirmation, F5 copies the 2FA code (or a card's CVC), PgUp/PgDn page through versions, F8 deletes it, F9 shows an unprotected entry's older, protected versions too (confirm). A file: export it (decrypt it to a chosen place; confirm) |
 | F3, Ctrl+C | copy the password or card number to the clipboard (confirm on the Trezor, unless unprotected); seeds aren't copied |
+| Ctrl+B | copy a password's username (not secret: no Trezor); also Item › *Copy username* and the row's right-click menu |
 | F4 / F7, Ins / F8, Del | edit / new item (the New menu: password, card, seed or file) / delete |
 | F6 | show one type of item: all, passwords, cards, seeds, files, then all again (or click one on the line under the search) |
 | `/` or just start typing | search (same syntax as `list`, below); Esc clears it |

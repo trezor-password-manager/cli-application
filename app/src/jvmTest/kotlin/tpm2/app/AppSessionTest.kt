@@ -106,6 +106,17 @@ class AppSessionTest {
     }
 
     @Test
+    fun theUsernameIsCopiedWithoutTheTrezor() = runBlocking {
+        opened()
+        val before = trezor.confirmations
+        assertTrue(session.copyUsername(id("GitHub")))
+        assertEquals(session.list.value.items.single { it.title == "GitHub" }.username, ports.copied)
+        assertEquals("Username copied.", ports.said.last())
+        assertEquals(before, trezor.confirmations, "not secret: no Trezor")
+        assertFalse(session.copyUsername(id("Safe")), "a seed has none")
+    }
+
+    @Test
     fun revealingGivesTheVersionsToShow() = runBlocking {
         opened()
         session.reveal(id("GitHub"))!!.use { assertEquals("pw1", it.latest.secret.password) }

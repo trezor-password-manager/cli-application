@@ -636,6 +636,7 @@ private class TuiApp(
             CommandId.QUIT -> quit()
             CommandId.REVEAL -> open()
             CommandId.COPY_PASSWORD -> copy()
+            CommandId.COPY_USERNAME -> selected()?.let { session.copyUsername(it.id) }
             CommandId.EDIT -> edit()
             CommandId.DELETE -> delete()
             CommandId.NEW -> add()

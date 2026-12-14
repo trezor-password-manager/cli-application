@@ -15,7 +15,7 @@ enum class CommandId {
     NEW, NEW_PASSWORD, NEW_CARD, NEW_SEED, NEW_FILE,
 
     // Item: the selected one (also its context menu)
-    REVEAL, COPY_PASSWORD, EDIT, DELETE,
+    REVEAL, COPY_PASSWORD, COPY_USERNAME, EDIT, DELETE,
 
     // View
     SHOW_ALL, SHOW_PASSWORDS, SHOW_CARDS, SHOW_SEEDS, SHOW_FILES, NEXT_TYPE,
@@ -142,6 +142,11 @@ object Commands {
             keyBar = { if (it.selected == ItemKind.CARD) "Copy number" else "Copy password" },
             enabled = { it.selected == ItemKind.LOGIN || it.selected == ItemKind.CARD },
             refusal = { if (it.selected == ItemKind.SEED) "Seeds aren't copied: F2 shows the words to write down." else null },
+        ),
+        // A password's username (not secret: no Trezor), as KeePassXC's Ctrl+B.
+        Command(
+            CommandId.COPY_USERNAME, MenuId.ITEM, 0, { "Copy username" }, listOf(Shortcut(Key.Ctrl('b'), listOnly = true)),
+            enabled = { it.selected == ItemKind.LOGIN },
         ),
         Command(
             CommandId.EDIT, MenuId.ITEM, 1, { "Edit…" }, listOf(Shortcut(Key.F(4))), keyBar = { "Edit" },

@@ -325,6 +325,16 @@ class AppSession(private val ports: AppPorts) {
         }
     }
 
+    /** Copies the username of password [id] (not secret: no Trezor, not cleared later). Whether it was copied. */
+    fun copyUsername(id: String): Boolean {
+        val entry = item(id) ?: return false
+        if (entry.kind != ItemKind.LOGIN) return false
+        if (entry.username.isEmpty()) return false.also { ports.notices.info("“${entry.title}” has no username.") }
+        val status = ports.clipboard.copy(entry.username)
+        ports.notices.info(if (status == "Copied.") "Username copied." else status)
+        return status == "Copied."
+    }
+
     /**
      * Reveals item [id] to show it: its versions, the unprotected ones only unless [all] (an
      * unprotected one needs no Trezor then). The caller closes what it gets; `null`: it failed.
