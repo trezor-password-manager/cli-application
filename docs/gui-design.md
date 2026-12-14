@@ -101,8 +101,11 @@ Then `:gui` (Compose for desktop, `tpm2 gui`), drawing the core's state and dial
   sealed `ItemFormModel`: the checks as typed, the brand, "expired", whether the words check out,
   what's saved). Typing aids stay the front end's: grouping the number as it's typed, completing
   seed words (with `:vault`'s word lists). The file's window (`FileFormModel`: how the file
-  where it came from compares, the keys that follow from it, the item it belongs to). Next:
-  reveal, the settings windows, choosing a vault, browsing a sync place.
+  where it came from compares, the keys that follow from it, the item it belongs to). The reveal
+  window (`RevealModel`; `ItemText` moved to the core). The settings windows
+  (`VaultSettingsModel`, `ComputerSettingsModel`, `GeneratorSettingsModel`, `SyncPlacesModel`;
+  ports `ComputerConfig`, `SyncPlaces`). Next: choosing a vault (`VaultDialog`; a port listing a
+  folder's vaults), browsing a sync place (`BrowseDialog`), the new-vault form.
 - **Context menus** (done): a right-click on a row (or Shift+F10) shows the Item menu from the same
   table; text fields have Cut, Copy, Paste, Select all (TUI only: a GUI toolkit's fields have
   their own).
