@@ -1,5 +1,6 @@
 package tpm2.cli
 
+import tpm2.app.openBrowser
 import com.github.ajalt.clikt.core.*
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.optional
