@@ -674,6 +674,16 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { !revealed(it) }
 
+        // F4: the public fields at once, the secrets hidden until Reveal.
+        terminal.addInput(KeyStroke(KeyType.F4))
+        val editing = waitFor(terminal) { "Edit card" in it }
+        assertTrue(editing.lines().any { "Number" in it && "Visa •••• 1111" in it && "Reveal" in it } && "F4 Reveal" in editing, editing)
+        terminal.addInput(KeyStroke(KeyType.F4))
+        val opened = waitFor(terminal) { "Edit card" in it && "F4 Reveal" !in it }
+        assertTrue(opened.lines().any { "CVC" in it }, opened)
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Edit card" !in it }
+
         // F6: one type at a time, on the line under the search (not in the key bar); the one shown highlighted.
         val types = waitFor(terminal) { it.lines().any { l -> "F6 type: all | passwords | cards | seeds | files" in l } }
         assertTrue("F6 Type" !in types.lines().last(), types)

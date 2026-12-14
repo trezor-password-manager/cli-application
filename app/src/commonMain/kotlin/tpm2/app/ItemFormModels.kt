@@ -3,6 +3,7 @@ package tpm2.app
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import tpm2.vault.CardBrand
 import tpm2.vault.Entry
 import tpm2.vault.ItemFields
 import tpm2.vault.ItemKind
@@ -12,10 +13,14 @@ import tpm2.vault.Secret
 import tpm2.vault.seed.SeedPhrase
 
 /**
- * A card's or a seed's form, new or editing [entry] (revealed first: editing starts from its
- * secrets): what [CardFormModel] and [SeedFormModel] share. A front end draws [state] and sends it
- * what's typed and pressed, as with [EntryFormModel]. Values are by the field names in
- * [ItemFields] and [TITLE], [PUBLIC_NOTE], [NOTE].
+ * A card's or a seed's form, new or editing [entry]: what [CardFormModel] and [SeedFormModel]
+ * share. A front end draws [state] and sends it what's typed and pressed, as with [EntryFormModel].
+ * Values are by the field names in [ItemFields] and [TITLE], [PUBLIC_NOTE], [NOTE].
+ *
+ * Editing a protected item, its public fields (title, Protect, the public note, a card's expiry and
+ * holder, a seed's wallet) can be changed right away; the secrets ([secretFields]) stay hidden until
+ * Reveal (one confirmation on the Trezor). An unprotected one, or one revealed already ([already]),
+ * opens revealed.
  */
 sealed class ItemFormModel(
     protected val session: AppSession,
@@ -26,7 +31,7 @@ sealed class ItemFormModel(
     protect: Boolean,
     private val already: Revealed?,
 ) {
-    enum class Action { HELP, SAVE, SHOW, HIDE, DELETE, CANCEL }
+    enum class Action { HELP, SAVE, REVEAL, SHOW, HIDE, DELETE, CANCEL }
 
     data class State(
         val isNew: Boolean,
@@ -34,6 +39,8 @@ sealed class ItemFormModel(
         val protect: Boolean,
         /** The secrets are masked (privacy mode, until shown). */
         val masked: Boolean,
+        /** The secrets are revealed (or it's new): their fields are shown; otherwise hidden, until Reveal. */
+        val revealed: Boolean,
         val privacy: Boolean,
         /** Why saving didn't happen; `null`: nothing wrong. */
         val error: String? = null,
@@ -48,32 +55,55 @@ sealed class ItemFormModel(
         val keys: List<FormKey<Action>> get() = listOfNotNull(
             FormKey(Action.HELP, 1, "Help"),
             FormKey(Action.SAVE, 2, "Save"),
-            if (privacy) (if (masked) FormKey(Action.SHOW, 4, "Show") else FormKey(Action.HIDE, 4, "Hide")) else null,
+            when {
+                !revealed -> FormKey(Action.REVEAL, 4, "Reveal")
+                privacy -> if (masked) FormKey(Action.SHOW, 4, "Show") else FormKey(Action.HIDE, 4, "Hide")
+                else -> null
+            },
             if (!isNew) FormKey(Action.DELETE, 8, "Delete", danger = true) else null,
             FormKey(Action.CANCEL, 10, "Cancel"),
         )
     }
 
-    protected val stateFlow = MutableStateFlow(State(isNew = entry == null, protect = protect, masked = privacy, privacy = privacy))
+    protected val stateFlow = MutableStateFlow(State(isNew = entry == null, protect = protect, masked = privacy, revealed = entry == null, privacy = privacy))
     val state: StateFlow<State> = stateFlow.asStateFlow()
     protected val now get() = stateFlow.value
 
     /** Revealed here (to edit); closed by [close]. */
     private var revealed: Revealed? = null
 
-    /** Gets it ready (call once, before showing it): editing, its values from the revealed secrets. `false` if it can't be. */
+    /** The fields hidden until Reveal (and masked in privacy mode, the note aside). */
+    abstract val secretFields: Set<String>
+
+    /** What a hidden secret's row says, e.g. a card's number "Visa •••• 1111". */
+    open fun hiddenText(field: String): String = "hidden"
+
+    /**
+     * Gets it ready (call once, before showing it): editing, its public values; revealed already, or
+     * unprotected, the secrets too. `false` if it can't be.
+     */
     suspend fun start(): Boolean {
         val entry = entry
         if (entry == null) {
             stateFlow.value = now.copy(values = initial(emptyMap(), emptyMap(), ""))
             return true
         }
-        val secrets = already ?: session.reveal(entry.id)?.also { revealed = it } ?: return false
+        stateFlow.value = now.copy(values = initial(entry.fields, emptyMap(), "") + mapOf(TITLE to entry.title, PUBLIC_NOTE to entry.publicNote))
+        if (already != null || !entry.protected) {
+            if (!reveal()) return false
+            // Opened without asking (unprotected): masked as before, in privacy mode.
+            if (already == null && privacy) stateFlow.value = now.copy(masked = true)
+        }
+        return true
+    }
+
+    /** Reveals the secrets (the Trezor confirms, if protected) and fills them in; what was typed meanwhile stays. */
+    suspend fun reveal(): Boolean {
+        val entry = entry ?: return false
+        val secrets = (already ?: revealed ?: session.reveal(entry.id)?.also { revealed = it }) ?: return false
         val secret = secrets.latest.secret
-        stateFlow.value = now.copy(
-            values = initial(entry.fields, secret.fields, secret.note) +
-                mapOf(TITLE to entry.title, PUBLIC_NOTE to entry.publicNote, NOTE to secret.note),
-        )
+        val all = initial(entry.fields, secret.fields, secret.note) + (NOTE to secret.note)
+        stateFlow.value = now.copy(values = now.values + (secretFields + NOTE).associateWith { all[it].orEmpty() }, revealed = true, masked = false)
         return true
     }
 
@@ -85,6 +115,12 @@ sealed class ItemFormModel(
      * [IllegalArgumentException] with what's wrong.
      */
     protected abstract fun result(values: State): Triple<String, Map<String, String>, Map<String, String>>
+
+    /**
+     * What to save with the secrets hidden (kept as they are): the title and the public fields, from
+     * the form's values and the item's [fields]. Throws [IllegalArgumentException] with what's wrong.
+     */
+    protected abstract fun publicResult(values: State, fields: Map<String, String>): Pair<String, Map<String, String>>
 
     fun set(field: String, text: String) {
         if (now.value(field) == text) return
@@ -102,7 +138,25 @@ sealed class ItemFormModel(
 
     /** Checks the form and saves it: a new item, or a new version. Whether it did ([State.done] then). */
     suspend fun save(): Boolean {
+        val entry = entry
+        // Unprotecting needs the secrets as they are: reveal them now if they aren't yet.
+        if (entry != null && entry.protected && !now.protect && !now.revealed && !reveal()) {
+            stateFlow.value = now.copy(error = "Unprotecting needs the secrets: confirm on the Trezor, or check Protect again.")
+            return false
+        }
         val s = now
+        if (entry != null && !s.revealed) {
+            // The secrets hidden: they're kept, the rest saved.
+            val (title, fields) = try {
+                publicResult(s, entry.fields)
+            } catch (e: IllegalArgumentException) {
+                stateFlow.value = now.copy(error = e.message ?: "Check the details.")
+                return false
+            }
+            val saved = session.edit(entry.id, ItemChanges(title = title, publicNote = s.value(PUBLIC_NOTE).trim(), protect = s.protect, fields = fields), already ?: revealed)
+            if (saved) stateFlow.value = now.copy(done = true)
+            return saved
+        }
         val (title, fields, secretFields) = try {
             result(s)
         } catch (e: IllegalArgumentException) {
@@ -156,6 +210,26 @@ class CardFormModel(
 ) : ItemFormModel(session, entry, ItemKind.CARD, privacy, entry?.protected ?: protectNew, already) {
     /** What the number looks like: its brand, and a warning if it doesn't look right; [ok]: all well. */
     data class NumberCheck(val text: String, val ok: Boolean)
+
+    override val secretFields = setOf(ItemFields.NUMBER, ItemFields.CVV, ItemFields.PIN)
+
+    override fun hiddenText(field: String): String {
+        val fields = entry?.fields.orEmpty()
+        if (field != ItemFields.NUMBER || fields[ItemFields.LAST4] == null) return super.hiddenText(field)
+        return listOfNotNull(brandTitle(fields), PaymentCard.masked(fields.getValue(ItemFields.LAST4))).joinToString(" ")
+    }
+
+    private fun brandTitle(fields: Map<String, String>) =
+        fields[ItemFields.BRAND]?.let { b -> CardBrand.entries.firstOrNull { it.name == b }?.title }
+
+    override fun publicResult(values: State, fields: Map<String, String>): Pair<String, Map<String, String>> {
+        val exp = values.value(ItemFields.EXPIRY).takeIf { it.isNotBlank() }?.let(PaymentCard::expiry)
+        val holder = values.value(ItemFields.HOLDER).trim()
+        val last4 = fields[ItemFields.LAST4].orEmpty()
+        val title = values.value(TITLE).trim().ifEmpty { "${brandTitle(fields) ?: "Card"} ${PaymentCard.masked(last4)}" }
+        val kept = fields - ItemFields.EXPIRY - ItemFields.HOLDER
+        return title to kept + listOfNotNull(exp?.let { ItemFields.EXPIRY to it }, holder.takeIf { it.isNotEmpty() }?.let { ItemFields.HOLDER to it })
+    }
 
     override fun initial(fields: Map<String, String>, secrets: Map<String, String>, note: String) = mapOf(
         ItemFields.NUMBER to secrets[ItemFields.NUMBER]?.let(PaymentCard::grouped).orEmpty(),
@@ -226,6 +300,19 @@ class SeedFormModel(
 ) : ItemFormModel(session, entry, ItemKind.SEED, privacy, entry?.protected ?: true, already) {
     /** What the words are: [valid] ("✓ BIP39 · 12 words"), or what's wrong; [empty]: none typed yet. */
     data class SeedCheck(val text: String, val valid: Boolean, val empty: Boolean)
+
+    override val secretFields = setOf(ItemFields.MNEMONIC, ItemFields.PASSPHRASE)
+
+    override fun hiddenText(field: String): String {
+        val words = entry?.fields?.get(ItemFields.WORDS)
+        return if (field == ItemFields.MNEMONIC && words != null) "$words words, hidden" else super.hiddenText(field)
+    }
+
+    override fun publicResult(values: State, fields: Map<String, String>): Pair<String, Map<String, String>> {
+        val wallet = values.value(ItemFields.WALLET).trim()
+        val title = values.value(TITLE).trim().ifEmpty { wallet.ifEmpty { "Seed" } }
+        return title to (fields - ItemFields.WALLET) + listOfNotNull(wallet.takeIf { it.isNotEmpty() }?.let { ItemFields.WALLET to it })
+    }
 
     override fun initial(fields: Map<String, String>, secrets: Map<String, String>, note: String) = mapOf(
         ItemFields.WALLET to fields[ItemFields.WALLET].orEmpty(),
