@@ -23,7 +23,7 @@ KeePassXC-Browser does from KeePassXC. The protocol: `docs/browser-protocol.md`.
    after tpm2 asks you to add this site to its URLs.
    Each login also has *User* and *Pass*: tpm2 copies the username or password to the clipboard
    itself (the password never comes to the browser, and tpm2 clears it after a while). The popup
-   stays open after filling or copying; ✕ closes it.
+   stays open after filling or copying (the browser closes it on a click elsewhere).
 
 ## What it may do
 

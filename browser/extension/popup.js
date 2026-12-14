@@ -10,8 +10,6 @@ const search = document.getElementById("search");
 const count = document.getElementById("count");
 const note = document.getElementById("note");
 
-document.getElementById("close").addEventListener("click", () => window.close());
-
 /** A line above the list: what the last action did (the list stays). */
 function say(content, cls = "hint", ...more) {
   note.replaceChildren(...(content ? [text(content, cls)] : []), ...more);
@@ -99,9 +97,9 @@ async function start() {
         b.title = "Fill in";
         const title = document.createElement("b");
         title.textContent = login.title;
-        const user = document.createElement("span");
-        user.textContent = login.username || "no username";
-        b.replaceChildren(title, user);
+        const who = document.createElement("span");
+        who.textContent = login.username || "no username";
+        b.replaceChildren(title, who);
         // Another site's: shown, and filling asks tpm2 to add this one.
         if (login.forPage === false) {
           const site = document.createElement("span");
