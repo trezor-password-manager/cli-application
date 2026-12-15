@@ -3,10 +3,14 @@
 #   downloads/tpm2-<platform>.zip|.tar.gz   tpm2 (and the GUI, if this branch has it) with a Java
 #                                           runtime of its own, for Windows, macOS and Linux
 #   downloads/tpm2.jar, tpm2-gui.jar       the same for whoever has Java 25 (any platform)
-#   downloads/tpm2-browser-extension.zip    the browser extension
+#   downloads/tpm2-firefox-<v>.xpi, firefox-updates.json   the Firefox extension, if signed
+#                                           (deploy/sign-firefox.sh): installed and updated from the page
+#   downloads/tpm2-firefox-extension.zip, tpm2-chrome-extension.zip   the extension unsigned, per
+#                                           browser (Chrome's is what goes to its store)
 #   downloads/SHA256SUMS, downloads.html    the page, from site/downloads.html
 # Runs in deploy/Dockerfile's build stage (Linux); $VERSION names the release, $CACHE keeps the
-# runtimes it downloads.
+# runtimes it downloads; $SITE is the page's address (default: site/CNAME's); $CHROME_STORE and
+# $EDGE_STORE, the extension's store pages, once it's there.
 set -euo pipefail
 
 out=$(realpath -m "${1:?usage: package.sh <out dir>}")
@@ -98,7 +102,20 @@ TXT
 done
 
 echo "== Browser extension"
-(cd browser/extension && zip -qr "$dl/tpm2-browser-extension.zip" . -x README.md)
+site=${SITE:-https://$(tr -d '[:space:]' < site/CNAME)}
+for b in firefox chrome; do
+  rm -rf "$work/ext" && cp -r browser/extension "$work/ext" && rm -f "$work/ext/README.md"
+  jq --arg update "$site/downloads/firefox-updates.json" -f "browser/$b.jq" browser/extension/manifest.json > "$work/ext/manifest.json"
+  (cd "$work/ext" && zip -qr "$dl/tpm2-$b-extension.zip" .)
+done
+# Signed by Mozilla (deploy/sign-firefox.sh): the newest, and where Firefox looks for updates.
+xpi=$(ls deploy/signed/*.xpi 2>/dev/null | sort -V | tail -1 || true)
+if [ -n "$xpi" ]; then
+  xpi_version=$(unzip -p "$xpi" manifest.json | jq -r .version)
+  cp "$xpi" "$dl/tpm2-firefox-$xpi_version.xpi"
+  printf '{"addons":{"browser@tpm2":{"updates":[{"version":"%s","update_link":"%s/downloads/tpm2-firefox-%s.xpi"}]}}}\n' \
+    "$xpi_version" "$site" "$xpi_version" > "$dl/firefox-updates.json"
+fi
 
 echo "== Page"
 (cd "$dl" && sha256sum -- * > SHA256SUMS)
@@ -123,9 +140,14 @@ gui_note() { $gui && echo "$1" || echo "$2"; }
   row tpm2.jar "Any (the terminal interface and commands)" "<code>java --enable-native-access=ALL-UNNAMED -jar tpm2.jar</code>"
   row tpm2-gui.jar "Any (the window)" "<code>java --enable-native-access=ALL-UNNAMED -jar tpm2-gui.jar</code>"
   echo '</table>'
-  echo '<h2>Browser extension</h2>'
+  echo '<h2 id="extension">Browser extension</h2>'
+  echo '<p>It fills in logins from the running tpm2. Install it, then once: <code>tpm2 browser install</code> (with <code>--chrome-id</code> and the ID the browser shows, for Chrome, Edge or Brave), and turn on Tools › This computer › Browser extensions in tpm2.</p>'
   echo '<table class="downloads"><tr><th>Download</th><th>For</th><th>Install</th><th>Size</th></tr>'
-  row tpm2-browser-extension.zip "Firefox 130+, Chrome 133+, Chromium, Brave" "Unpack; Firefox: <code>about:debugging</code> › Load Temporary Add-on; Chrome: <code>chrome://extensions</code> › Load unpacked. Then <code>tpm2 browser install</code>."
+  [ -n "$xpi" ] && row "tpm2-firefox-$xpi_version.xpi" "Firefox 130+" "Click it in Firefox: it asks to add it, and keeps it up to date."
+  [ -n "${CHROME_STORE:-}" ] && printf '  <tr><td><a href="%s">Chrome Web Store</a></td><td>Chrome, Brave</td><td>Add to Chrome.</td><td></td></tr>\n' "$CHROME_STORE"
+  [ -n "${EDGE_STORE:-}" ] && printf '  <tr><td><a href="%s">Edge Add-ons</a></td><td>Edge</td><td>Get.</td><td></td></tr>\n' "$EDGE_STORE"
+  row tpm2-firefox-extension.zip "Firefox 130+ (unsigned)" "Unpack; <code>about:debugging</code> › Load Temporary Add-on › <code>manifest.json</code> (until Firefox restarts)."
+  row tpm2-chrome-extension.zip "Chrome 133+, Edge, Brave, Chromium" "Unpack; <code>chrome://extensions</code> › Developer mode › Load unpacked."
   echo '</table>'
   echo '<p>Checksums (SHA-256): <a href="downloads/SHA256SUMS">SHA256SUMS</a>.</p>'
 } > "$work/rows.html"
