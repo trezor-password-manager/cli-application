@@ -9,13 +9,16 @@
 # (deploy/package.sh), so nobody needs Java installed; the page lists what was built.
 
 FROM eclipse-temurin:25-jdk AS build
-RUN apt-get update && apt-get install -y --no-install-recommends zip unzip curl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends zip unzip curl jq && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
 ARG VERSION=dev
+# The extension's store pages, once it's in them (the page links them).
+ARG CHROME_STORE=
+ARG EDGE_STORE=
 # Gradle's and the runtimes' downloads are kept between builds.
 RUN --mount=type=cache,target=/root/.gradle --mount=type=cache,target=/cache \
-    VERSION="$VERSION" CACHE=/cache deploy/package.sh /out
+    VERSION="$VERSION" CHROME_STORE="$CHROME_STORE" EDGE_STORE="$EDGE_STORE" CACHE=/cache deploy/package.sh /out
 
 FROM nginx:1.29-alpine
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf

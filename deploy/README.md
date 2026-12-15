@@ -16,7 +16,8 @@ What the build makes (`deploy/package.sh`, in the image's first stage):
 |---|---|
 | `tpm2-windows-x64.zip`, `tpm2-macos-arm64.tar.gz`, `tpm2-macos-x64.tar.gz`, `tpm2-linux-x64.tar.gz` | tpm2 and the GUI with a Java runtime of their own (Eclipse Temurin 25, trimmed with jlink): unpack and run |
 | `tpm2.jar`, `tpm2-gui.jar` | the same for any platform with Java 25 |
-| `tpm2-browser-extension.zip` | the browser extension |
+| `tpm2-firefox-<v>.xpi`, `firefox-updates.json` | the Firefox extension signed by Mozilla, if `deploy/signed/` has it: a click installs it, and Firefox updates it from here |
+| `tpm2-firefox-extension.zip`, `tpm2-chrome-extension.zip` | the extension unsigned, its manifest made for each (Chrome's is the one for its store) |
 | `SHA256SUMS` | their checksums |
 
 and `downloads.html` from `site/downloads.html` (the table goes where `<!-- downloads -->` is).
@@ -25,3 +26,19 @@ The GUI is built where the branch has it (`gui/`); without it the bundles hold t
 The build downloads Gradle's dependencies and the Temurin JDKs (about 1 GB the first time; kept in
 BuildKit's cache for the next). The Windows and macOS files aren't signed: the downloads page says
 how to start them anyway.
+
+## The browser extension, installable
+
+Browsers install an extension from a web page only if it's signed (Firefox) or from their store
+(Chrome, Edge).
+
+- **Firefox**: once per release, bump `version` in `browser/extension/manifest.json`, then
+  `AMO_JWT_ISSUER=… AMO_JWT_SECRET=… deploy/sign-firefox.sh` (API keys: addons.mozilla.org ›
+  Developer Hub › Manage API Keys; a free account). Mozilla signs it unlisted: it isn't shown on
+  addons.mozilla.org, it's installed from the downloads page. Commit `deploy/signed/*.xpi` and build
+  the image: the page offers the newest, and Firefox checks `downloads/firefox-updates.json` for
+  updates.
+- **Chrome** (Brave too) and **Edge**: upload `tpm2-chrome-extension.zip` to the Chrome Web Store
+  (a developer account, a one-time fee) and Edge Add-ons (free). Once they're published, build with
+  `--build-arg CHROME_STORE=<its page> --build-arg EDGE_STORE=<its page>`: the page links them. Their
+  IDs are what `tpm2 browser install --chrome-id` needs.

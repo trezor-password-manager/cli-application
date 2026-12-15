@@ -10,7 +10,8 @@ KeePassXC-Browser does from KeePassXC. The protocol: `docs/browser-protocol.md`.
    (Chrome, Chromium, Brave, Edge: after step 3, `tpm2 browser install --chrome-id <the ID>`).
    On Windows it registers them in the registry (your user's, no administrator needed); in the
    downloaded folder: `tpm2.cmd browser install`.
-3. Load the extension, this folder:
+3. Install it from the downloads page (Firefox: signed, one click; Chrome, Edge: their stores, once
+   it's published; see deploy/README.md), or load this folder:
    - **Firefox** (130 or newer): `about:debugging` › This Firefox › *Load Temporary Add-on…* ›
      `manifest.json`. It stays until Firefox restarts (for good: signed, or Firefox Developer
      Edition with `xpinstall.signatures.required` off).
