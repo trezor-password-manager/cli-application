@@ -217,6 +217,7 @@ class BrowserProtocolTest {
         val listed = c.ask("logins") { put("url", "https://forum.example.org/") }["logins"]!!.jsonArray.map { it.jsonObject }
         assertEquals(listOf(true, true, false), listed.map { it["exact"]!!.jsonPrimitive.boolean }, "Example is a partial match")
         assertEquals(listOf("example.org"), listed.last()["urls"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertFalse(listed.last()["protected"]!!.jsonPrimitive.boolean, "unprotected: no Trezor to wait for")
     }
 
     @Test

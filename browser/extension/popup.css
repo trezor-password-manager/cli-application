@@ -51,3 +51,7 @@ p.group { color: var(--hint); font-weight: 600; margin: 10px 0 2px; }
 /* The sidebar: narrow and tall. Labels above the fields. */
 body.sidebar #searchbox { flex-wrap: wrap; }
 body.sidebar #searchbox label { flex-basis: 100%; }
+/* Waiting for the Trezor (or tpm2's question): only this shows. */
+.waiting { padding: 24px 16px; text-align: center; }
+.waiting b { display: block; font-size: 17px; margin-bottom: 6px; color: var(--accent); }
+main[hidden] { display: none; }

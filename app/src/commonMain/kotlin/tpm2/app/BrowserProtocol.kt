@@ -194,6 +194,7 @@ class BrowserSession(
                         put("url", ItemText.urls(e.url))
                         put("urls", buildJsonArray { Urls.of(e.url).forEach { add(it) } })
                         put("exact", BrowserMatch.exact(e.url, url))
+                        put("protected", e.protected)
                     })
                 })
             }
@@ -228,6 +229,7 @@ class BrowserSession(
                         put("url", ItemText.urls(e.url))
                         put("urls", buildJsonArray { Urls.of(e.url).forEach { add(it) } })
                         put("exact", BrowserMatch.exact(e.url, url))
+                        put("protected", e.protected)
                         put("forPage", BrowserMatch.matches(e.url, url))
                     })
                 })

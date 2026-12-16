@@ -217,9 +217,41 @@ async function start() {
 }
 
 /** tpm2 copies [login]'s username or password itself (the password never comes to the browser). */
+/**
+ * While tpm2 waits for the user (the Trezor, or a question in tpm2's window): the list is hidden
+ * and only [title] and [detail] show, big, until [work] is done.
+ */
+async function waitingFor(title, detail, work) {
+  const box = document.getElementById("searchbox");
+  const wasHidden = box.hidden;
+  const wait = document.createElement("div");
+  wait.className = "waiting";
+  const big = document.createElement("b");
+  big.textContent = title;
+  wait.append(big, text(detail, "hint"));
+  main.hidden = true;
+  box.hidden = true;
+  say("");
+  main.before(wait);
+  try {
+    return await work();
+  } finally {
+    wait.remove();
+    main.hidden = false;
+    box.hidden = wasHidden;
+  }
+}
+
+/** [work], shown as waiting for the Trezor when [login] is protected (tpm2 asks it then). */
+function onTrezor(login, doing, work) {
+  return login.protected === false ? work() : waitingFor("Confirm on your Trezor", `tpm2 asks it to ${doing} “${login.title}”.`, work);
+}
+
 async function copy(login, what) {
-  say(what === "password" ? `Copying the password of “${login.title}”… (a protected one asks the Trezor)` : "");
-  const copied = await ask({ action: "copy", id: login.id, what });
+  say("");
+  const copied = what === "password"
+    ? await onTrezor(login, "open", () => ask({ action: "copy", id: login.id, what }))
+    : await ask({ action: "copy", id: login.id, what });
   if (!copied.ok) return say(explain(copied), "error");
   say(what === "password" ? `Password of “${login.title}” copied (tpm2 clears it after a while).` : `Username “${login.username}” copied.`, "ok");
 }
@@ -227,10 +259,11 @@ async function copy(login, what) {
 async function fill(tabId, login, url) {
   if (!url) return say(explain({ code: "not-a-page" }));
   const host = new URL(url).host;
-  say(login.forPage === false
-    ? `“${login.title}” is for ${login.url || "another site"}: tpm2 asks to add ${host} to its URLs…`
-    : `Filling in “${login.title}”… (a protected one asks the Trezor)`);
-  const filled = await ask({ action: "fill", tabId, id: login.id, url, username: login.username, forPage: login.forPage !== false });
+  const request = { action: "fill", tabId, id: login.id, url, username: login.username, forPage: login.forPage !== false };
+  say("");
+  const filled = login.forPage === false
+    ? await waitingFor("Answer in tpm2", `“${login.title}” is for ${login.url || "another site"}: tpm2 asks whether to add ${host} to its URLs, then the Trezor if it's protected.`, () => ask(request))
+    : await onTrezor(login, "open", () => ask(request));
   if (!filled.ok) return say(explain(filled), "error");
   if (!filled.filled) return say("No login form found on the page.", "error");
   const done = filled.usernameOnly ? "Username filled in. On the password page, fill it again." : `“${login.title}” filled in.`;
