@@ -12,7 +12,7 @@ docker run -d --name tpm2-web --restart unless-stopped -p 127.0.0.1:8080:80 tpm2
 
 ## Built by GitLab CI, run by Komodo
 
-`.gitlab-ci.yml` builds the image and pushes it to `docker-registry.timeless.cz/tpm2/web`: on each
+`.gitlab-ci.yml` builds the image and pushes it to GitLab's registry, `docker-registry.timeless.cz/timeless/tpm2/web`: on each
 push to `gui` (as `latest` and the commit), for a tag `v1.2.3` (as `1.2.3` and `latest`), and on
 `main` when started by hand.
 
@@ -20,10 +20,10 @@ push to `gui` (as `latest` and the commit), for a tag `v1.2.3` (as `1.2.3` and `
    `docker`; copy its token. Deploy `deploy/gitlab-runner/compose.yaml` as a Komodo stack with
    `GITLAB_URL=https://gitlab.timeless.cz` and `RUNNER_TOKEN=<the token>`. Its first start
    registers it.
-2. **Registry login**: Settings › CI/CD › Variables: `REGISTRY_USER`, `REGISTRY_PASSWORD`
-   (masked, protected if `gui` is a protected branch).
+2. **Registry login**: none to set up: the job logs in to GitLab's registry with its own token.
+   (Another registry: CI/CD variables `REGISTRY`, `REGISTRY_USER`, `REGISTRY_PASSWORD`, `IMAGE`.)
 3. **Web page**: deploy `deploy/compose.yaml` as a Komodo stack on the host the HTTPS proxy
-   forwards to (`PORT`, default 8080); log that host's Docker in to the registry once. Komodo can
+   forwards to (`PORT`, default 8080); log that host's Docker in to the registry once (a deploy token with `read_registry`: Settings › Repository › Deploy tokens). Komodo can
    redeploy it when `latest` changes.
 
 What the build makes (`deploy/package.sh`, in the image's first stage):

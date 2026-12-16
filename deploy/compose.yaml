@@ -5,7 +5,7 @@
 
 services:
   web:
-    image: docker-registry.timeless.cz/tpm2/web:${TAG:-latest}
+    image: docker-registry.timeless.cz/timeless/tpm2/web:${TAG:-latest}
     restart: unless-stopped
     ports:
       - "${PORT:-8080}:80"

@@ -2,14 +2,12 @@
 # and pushes it to the registry. Runs on the Docker runner of deploy/gitlab-runner (tag: docker),
 # which builds with the host's Docker, so its build cache stays between runs.
 #
-# CI/CD variables (Settings › CI/CD › Variables): REGISTRY_USER, REGISTRY_PASSWORD (masked);
-# optional CHROME_STORE, EDGE_STORE (the extension's store pages, linked on the downloads page).
+# The registry: GitLab's own (Settings › Packages and registries), logged in with the job's token;
+# the image is <the project's registry path>/web, e.g. docker-registry.timeless.cz/timeless/tpm2/web.
+# Another registry instead: CI/CD variables REGISTRY, REGISTRY_USER, REGISTRY_PASSWORD (masked)
+# and IMAGE. Optional: CHROME_STORE, EDGE_STORE (the extension's store pages, linked on the page).
 
 stages: [build]
-
-variables:
-  REGISTRY: docker-registry.timeless.cz
-  IMAGE: $REGISTRY/tpm2/web
 
 web:
   stage: build
@@ -23,7 +21,15 @@ web:
       when: manual
       allow_failure: true
   script:
-    - echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
+    - REGISTRY=${REGISTRY:-$CI_REGISTRY}
+    - IMAGE=${IMAGE:-$CI_REGISTRY_IMAGE/web}
+    - |
+      if [ -z "$REGISTRY" ]; then
+        echo "No registry: turn on GitLab's container registry for the project, or set REGISTRY, REGISTRY_USER, REGISTRY_PASSWORD and IMAGE" >&2
+        exit 1
+      fi
+    - echo "${REGISTRY_PASSWORD:-$CI_REGISTRY_PASSWORD}" | docker login "$REGISTRY" -u "${REGISTRY_USER:-$CI_REGISTRY_USER}" --password-stdin
+    - echo "Building $IMAGE"
     - VERSION=${CI_COMMIT_TAG#v}
     - VERSION=${VERSION:-$CI_COMMIT_SHORT_SHA}
     - >
@@ -39,4 +45,4 @@ web:
         docker push "$IMAGE:latest"
       fi
   after_script:
-    - docker logout "$REGISTRY" || true
+    - docker logout "${REGISTRY:-$CI_REGISTRY}" || true
