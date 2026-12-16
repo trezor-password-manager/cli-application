@@ -123,37 +123,57 @@ async function start() {
       count.textContent = `${shown.length}${found.more ? "+" : ""}`;
       if (shown.length === 0) return show(text("Nothing found.", "hint"));
     }
-    show(
-      ...(query ? [] : [text(`Logins for ${host}:`, "hint")]),
-      ...shown.map((login) => {
-        const row = document.createElement("div");
-        row.className = "row";
-        const b = button("", () => fill(tab.id, login, found.url), "login");
-        b.title = "Fill in";
-        const title = document.createElement("b");
-        title.textContent = login.title;
-        // Colored as in tpm2: the title, the username, the URL.
-        const who = document.createElement("span");
-        who.className = login.username ? "username" : "none";
-        who.textContent = login.username || "no username";
-        const site = document.createElement("span");
-        site.className = "site";
-        site.textContent = login.url || "no URL";
-        b.replaceChildren(title, who, site);
-        // Another site's: filling it asks tpm2 to add this one.
-        if (login.forPage === false) b.classList.add("elsewhere");
-        const user = button("User", () => copy(login, "username"), "copy");
-        user.title = "Copy the username";
-        user.disabled = !login.username;
-        const pass = button("Pass", () => copy(login, "password"), "copy");
-        pass.title = "Copy the password (tpm2 copies it; a protected one asks the Trezor)";
-        const actions = document.createElement("div");
-        actions.className = "actions";
-        actions.append(user, pass);
-        row.append(b, actions);
-        return row;
-      }),
-    );
+    // In groups: this very site's, then a site above it's, then (searching) other sites'.
+    const group = (login) => (login.forPage === false ? "other" : login.exact === false ? "partial" : "exact");
+    const heading = { exact: null, partial: "Partial matches", other: "Other sites" };
+    const nodes = query ? [] : [text(`Logins for ${host}:`, "hint")];
+    let last = "exact";
+    for (const login of shown) {
+      const g = group(login);
+      if (g !== last && heading[g]) nodes.push(text(heading[g], "group"));
+      last = g;
+      nodes.push(row(login));
+    }
+    show(...nodes);
+
+    /** One login, in a border: fill it in, and a line of buttons to copy. */
+    function row(login) {
+      const box = document.createElement("div");
+      box.className = "row";
+      // Another site's: filling it asks tpm2 to add this one.
+      if (login.forPage === false) box.classList.add("elsewhere");
+      const b = button("", () => fill(tab.id, login, found.url), "login");
+      b.title = "Fill in";
+      const title = document.createElement("b");
+      title.textContent = login.title;
+      // Colored as in tpm2: the title, the username, the URLs (every one, a line each).
+      const who = document.createElement("span");
+      who.className = login.username ? "username" : "none";
+      who.textContent = login.username || "no username";
+      const urls = login.urls ?? (login.url ? [login.url] : []);
+      const sites = urls.length
+        ? urls.map((u) => {
+            const site = document.createElement("span");
+            site.className = "site";
+            site.textContent = u;
+            return site;
+          })
+        : [Object.assign(document.createElement("span"), { className: "none", textContent: "no URL" })];
+      b.replaceChildren(title, who, ...sites);
+      const user = button("username", () => copy(login, "username"), "copy");
+      user.title = "Copy the username";
+      user.disabled = !login.username;
+      const pass = button("password", () => copy(login, "password"), "copy");
+      pass.title = "Copy the password (tpm2 copies it; a protected one asks the Trezor)";
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      const label = document.createElement("span");
+      label.className = "hint";
+      label.textContent = "Copy:";
+      actions.append(label, user, pass);
+      box.append(b, actions);
+      return box;
+    }
   };
   let timer;
   search.addEventListener("input", () => {
