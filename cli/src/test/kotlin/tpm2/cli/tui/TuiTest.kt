@@ -563,7 +563,8 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { "authenticator app" !in it }
         "Forum".forEach { terminal.addInput(KeyStroke(it, false, false)) }
-        terminal.addInput(KeyStroke(KeyType.F3)) // generate
+        terminal.addInput(KeyStroke(KeyType.F3)) // generate: saved right away
+        waitFor(terminal) { "Pass Forum" in it && "Saving" !in it }
         terminal.addInput(KeyStroke(KeyType.F2))
         val unprotectedRow = Regex("""Protected +no""")
         val saved = waitFor(terminal) { "New entry" !in it && unprotectedRow.containsMatchIn(it) }
@@ -919,7 +920,8 @@ class TuiTest {
         // Saved: the file is encrypted then, and in the list.
         newPassword()
         type(terminal, "Prod API")
-        terminal.addInput(KeyStroke(KeyType.F3)) // a password
+        terminal.addInput(KeyStroke(KeyType.F3)) // a password: saved right away
+        waitFor(terminal) { "Pass Prod API" in it && "Saving" !in it }
         attach()
         terminal.addInput(KeyStroke(KeyType.F2))
         val saved = waitFor(terminal) { "New entry" !in it && "cert.pem" in it && "Prod API" in it }

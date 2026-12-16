@@ -156,16 +156,42 @@ class EntryFormModel(
         stateFlow.value = now.copy(open = now.open + row, hints = now.hints + (row to hint))
     }
 
-    /** A new password, as the generator settings say. */
-    fun generate() {
+    /** The entry a new form saved when a password was generated ([generate]); Save saves to it then. */
+    private var created: String? = null
+
+    /**
+     * A new password, as the generator settings say, saved right away, so it isn't lost if the
+     * form is cancelled (or tpm2 ends) after it went into a site: editing, as a new version (the
+     * old password stays in the history); new, as the entry, titled after its site if it has no
+     * title yet. Save saves the rest as usual. Whether it was saved.
+     */
+    suspend fun generate(): Boolean {
         open(Row.PASSWORD)
-        try {
-            val value = PasswordGenerator.generate(generator)
-            stateFlow.value = now.copy(values = now.values + (Field.PASSWORD to value) + (Field.REPEAT to value), hints = now.hints - Row.PASSWORD)
-            if (privacy) session.notices.info("Generated ${value.length} characters.")
+        val value = try {
+            PasswordGenerator.generate(generator)
         } catch (e: IllegalArgumentException) {
             stateFlow.value = now.copy(hints = now.hints + (Row.PASSWORD to "${e.message} Fix it in Tools › Password generator."))
+            return false
         }
+        stateFlow.value = now.copy(values = now.values + (Field.PASSWORD to value) + (Field.REPEAT to value), hints = now.hints - Row.PASSWORD)
+        val count = if (privacy) "${value.length} characters" else "a password"
+        val id = entry?.id ?: created
+        if (id != null) {
+            if (!session.edit(id, ItemChanges(password = value), already ?: revealed)) return false
+            session.notices.info("Generated $count and saved it: the old password is in the history.")
+            return true
+        }
+        val v = now
+        val title = v.value(Field.TITLE).trim().ifEmpty {
+            Urls.of(v.value(Field.URL)).firstNotNullOfOrNull { BrowserMatch.host(if ("://" in it) it else "https://$it") } ?: "New password"
+        }
+        created = session.add(NewItem(
+            ItemKind.LOGIN, title, Secret(value), v.value(Field.USERNAME).trim(), Urls.joined(v.value(Field.URL)),
+            v.value(Field.PUBLIC_NOTE).trim(), v.protect,
+        )) ?: return false
+        if (v.value(Field.TITLE).isBlank()) stateFlow.value = now.copy(values = now.values + (Field.TITLE to title))
+        session.notices.info("Generated $count and saved it as “$title”: Cancel keeps it.")
+        return true
     }
 
     /** Reveals the secrets (the Trezor confirms, if protected) and opens them filled in. */
@@ -244,7 +270,8 @@ class EntryFormModel(
         if (problem != null) return fail(problem)
         val title = v.value(Field.TITLE).trim()
         val password = v.value(Field.PASSWORD)
-        val saved = if (entry == null) {
+        val target = entry?.id ?: created
+        val saved = if (target == null) {
             val id = session.add(NewItem(
                 ItemKind.LOGIN, title, Secret(password, v.value(Field.NOTE), v.value(Field.TOTP).trim()),
                 v.value(Field.USERNAME).trim(), Urls.joined(v.value(Field.URL)), v.value(Field.PUBLIC_NOTE).trim(), v.protect,
@@ -260,14 +287,17 @@ class EntryFormModel(
                 (if (field == Field.TOTP) v.value(field).isBlank() else v.value(field).isEmpty()) && !v.revealed -> null
                 else -> if (field == Field.TOTP) v.value(field).trim() else v.value(field)
             }
-            session.edit(
-                entry.id,
+            val edited = session.edit(
+                target,
                 ItemChanges(
                     title, v.value(Field.USERNAME).trim(), Urls.joined(v.value(Field.URL)), v.value(Field.PUBLIC_NOTE).trim(),
                     password.ifEmpty { null }, secret(Row.NOTE, Field.NOTE), secret(Row.TOTP, Field.TOTP), v.protect,
                 ),
                 already ?: revealed,
             )
+            // Saved when its password was generated: the files are attached now, as for a new one.
+            if (edited && entry == null) for (source in v.pending) session.addFile(source, target)
+            edited
         }
         if (saved) stateFlow.value = now.copy(done = true)
         return saved

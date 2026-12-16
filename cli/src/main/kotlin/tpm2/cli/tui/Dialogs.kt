@@ -428,7 +428,7 @@ internal class EntryDialog(
         when (action) {
             EntryFormModel.Action.HELP -> help(model.entry != null)
             EntryFormModel.Action.SAVE -> act { model.save() }
-            EntryFormModel.Action.GENERATE -> model.generate()
+            EntryFormModel.Action.GENERATE -> act { model.generate() }
             EntryFormModel.Action.REVEAL -> {
                 act { model.reveal() }
                 val secrets = listOf(EntryFormModel.Field.PASSWORD, EntryFormModel.Field.REPEAT, EntryFormModel.Field.NOTE, EntryFormModel.Field.TOTP)
@@ -477,7 +477,8 @@ internal class EntryDialog(
             addComponent(heading("Keys"))
             addComponent(table(listOfNotNull(
                 "F2" to "save (a change adds a version; nothing is overwritten)",
-                "F3" to "generate a password",
+                if (editing) "F3" to "generate a password, saved right away (the old one stays\nin the history): not lost if you cancel" else
+                    "F3" to "generate a password: the entry is saved right away,\nso it isn't lost if you cancel; F2 saves the rest",
                 if (editing) "F4" to "reveal the secrets (confirm, if protected); show, hide" else null,
                 "F5" to "copy the 2FA code (it shows next to the key)",
                 if (editing) "F7" to "attach a file: encrypted into the vault right away, like\nNew › File in the list; Enter or a click on its name opens it"

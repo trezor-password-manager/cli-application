@@ -665,7 +665,9 @@ device.
   - where the settings file and the log are.
 - Tools › *Password generator*: length and which characters to use (lowercase, uppercase, digits, symbols, avoiding
   look-alikes such as `l`, `1`, `O`, `0`). F3 (Generate) in the entry form fills in a new password
-  following these rules.
+  following these rules and saves it right away, so a password already given to a site isn't lost if the form is
+  cancelled: editing, as a new version (the old password stays in the history); new, as the entry (titled after its
+  site if it has no title yet), which F2 then saves the rest to.
 - Tools › *Sync places*: where vaults are synced (see Sync above).
 
 Copied passwords are removed from the clipboard after 30 seconds (or as set) and when you quit (if the clipboard
