@@ -24,9 +24,15 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        set -e
         if [ -f /etc/gitlab-runner/config.toml ]; then echo "Registered already."; exit 0; fi
+        # The address as GitLab wants it: no quotes or spaces around it, https:// if it has no scheme.
+        url=$$(printf %s "$$GITLAB_URL" | tr -d "\"' ")
+        case "$$url" in http://*|https://*) ;; *) url="https://$$url" ;; esac
+        token=$$(printf %s "$$RUNNER_TOKEN" | tr -d "\"' ")
+        echo "Registering at $$url"
         gitlab-runner register --non-interactive \
-          --url "$$GITLAB_URL" --token "$$RUNNER_TOKEN" \
+          --url "$$url" --token "$$token" \
           --name tpm2-docker --executor docker \
           --docker-image docker:29-cli \
           --docker-volumes /var/run/docker.sock:/var/run/docker.sock \
