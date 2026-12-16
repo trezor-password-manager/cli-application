@@ -13,11 +13,12 @@
 </header>
 <main>
   <h1>Privacy policy</h1>
-  <p class="lead">Effective December 6, 2026</p>
+  <p class="lead">Effective December 16, 2026</p>
 
   <p>tpm2 is a free, open-source password manager that runs on your computer. This policy explains what data tpm2
     handles, in particular data from your Google Account when you turn on Google Drive sync. In short: tpm2 has no
-    server, collects nothing, and your passwords are encrypted before they leave your computer.</p>
+    server, collects nothing, and your passwords are encrypted before they leave your computer. The same goes for its
+    browser extension.</p>
 
   <h2>Data tpm2 keeps on your computer</h2>
   <p>Your vault (passwords, usernames, notes, encrypted files) is stored in a folder on your computer, encrypted with
@@ -51,9 +52,35 @@
     adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data
     Policy</a>, including the Limited Use requirements.</p>
 
+  <h2 id="browser-extension">The browser extension</h2>
+  <p>The tpm2 browser extension (for Firefox, Chrome, Edge and Brave) fills in logins from tpm2 running on your
+    computer. It has no server and sends nothing to the tpm2 developers or anyone else.</p>
+  <ul>
+    <li><strong>What it talks to.</strong> Only tpm2 on the same computer, through the browser's native messaging (a
+      program the browser starts, registered by <code>tpm2 browser install</code>). The connection is encrypted between
+      the extension and tpm2. Nothing goes over the network.</li>
+    <li><strong>What it reads from web pages.</strong> When you open it, the address of the tab you're looking at, to find
+      the logins for that site. When you choose to fill in a login, it looks for the login form's fields in that page and
+      types the username, password or two-step code into them. It reads nothing else from pages and doesn't run on pages
+      by itself.</li>
+    <li><strong>What it receives from tpm2.</strong> The titles, usernames and addresses of the logins for the site (or
+      those your search finds), and a password or two-step code only at the moment you fill it in, after tpm2 (and, for a
+      protected login, your Trezor) allows it. When you copy a password, tpm2 copies it itself: it never reaches the
+      browser.</li>
+    <li><strong>What it stores.</strong> In the browser's extension storage: a pairing identifier and a random token that
+      prove to tpm2 it's the extension you allowed, and whether you chose the sidebar. Never a password or any other
+      login data.</li>
+    <li><strong>Permissions.</strong> <code>nativeMessaging</code> to reach tpm2; <code>activeTab</code> and
+      <code>scripting</code> to fill in the tab you clicked it on; <code>storage</code> for the pairing; in Chrome,
+      <code>sidePanel</code> for its side panel. Only if you choose the sidebar, and only after you allow it: the address
+      of the tab shown and filling in on any site, so the sidebar can follow the tab you look at.</li>
+  </ul>
+  <p>To stop it: remove the extension from the browser, and remove the paired browser in tpm2 (<em>Tools › This
+    computer</em> › <em>Paired browsers</em>).</p>
+
   <h2>Removing access and deleting data</h2>
   <ul>
-    <li>In tpm2: <em>Settings → Sync</em>, select the account and press F8 (Remove), or run <code>tpm2 sync remove</code>.
+    <li>In tpm2: <em>Tools › Sync places</em>, select the account and press F8 (Remove), or run <code>tpm2 sync remove</code>.
       This deletes the sign-in tokens from your computer.</li>
     <li>In your Google Account: <a href="https://myaccount.google.com/permissions">Third-party apps &amp; services</a> → tpm2 →
       remove access.</li>
