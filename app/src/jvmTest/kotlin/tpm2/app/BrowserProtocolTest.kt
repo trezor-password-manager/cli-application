@@ -294,15 +294,16 @@ class BrowserProtocolTest {
     }
 
     @Test
-    fun aLoginIsForItsHostAndTheOnesUnderIt() {
+    fun aLoginIsForItsSite() {
         assertTrue(BrowserMatch.matches("https://github.com", "https://github.com/x"))
         assertTrue(BrowserMatch.matches("https://accounts.google.com\nyoutube.com", "https://www.youtube.com/"), "any of its URLs")
-        assertFalse(BrowserMatch.matches("https://accounts.google.com\nyoutube.com", "https://google.com/"))
+        assertTrue(BrowserMatch.matches("https://accounts.google.com\nyoutube.com", "https://google.com/"), "partly: google.com's site")
+        assertFalse(BrowserMatch.exact("https://accounts.google.com\nyoutube.com", "https://google.com/"))
         assertTrue(BrowserMatch.matches("github.com", "https://login.github.com/"))
         assertTrue(BrowserMatch.matches("https://www.github.com/login", "https://github.com"))
         assertFalse(BrowserMatch.matches("https://github.com", "https://github.com.evil.net/"))
         assertFalse(BrowserMatch.matches("https://github.com", "https://notgithub.com/"))
-        assertFalse(BrowserMatch.matches("https://login.github.com", "https://github.com/"), "a subdomain's login isn't the whole domain's")
+        assertTrue(BrowserMatch.matches("https://login.github.com", "https://gist.github.com/"), "partly: the same site")
         assertFalse(BrowserMatch.matches("", "https://github.com/"))
         assertNull(BrowserMatch.host("chrome://settings"))
         assertEquals("example.org", BrowserMatch.host("https://user:pw@example.org:8443/a"))
