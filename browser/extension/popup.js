@@ -13,6 +13,7 @@ const clear = document.getElementById("clear");
 const place = document.getElementById("place");
 /** In the sidebar (it stays open, and follows the tab shown) rather than the popup. */
 const inSidebar = document.body.classList.contains("sidebar");
+if (inSidebar) document.getElementById("place-text").textContent = "Open in the sidebar";
 
 /** A line above the list: what the last action did (the list stays). */
 function say(content, cls = "hint", ...more) {
@@ -100,7 +101,8 @@ async function start() {
     );
   }
   if (!status.open) return show(text(explain({ code: "locked" }), "error"));
-  where.textContent = status.vault ? `· ${status.vault}` : "";
+  // The Trezor in use and the vault: Trezor “Black belt” · Personal.
+  where.textContent = [status.device, status.vault].filter(Boolean).join(" · ");
   searchBox.hidden = false;
   search.focus();
   let shown = [];
@@ -130,22 +132,25 @@ async function start() {
         b.title = "Fill in";
         const title = document.createElement("b");
         title.textContent = login.title;
+        // Colored as in tpm2: the title, the username, the URL.
         const who = document.createElement("span");
+        who.className = login.username ? "username" : "none";
         who.textContent = login.username || "no username";
-        b.replaceChildren(title, who);
-        // Another site's: shown, and filling asks tpm2 to add this one.
-        if (login.forPage === false) {
-          const site = document.createElement("span");
-          site.className = "site";
-          site.textContent = login.url || "no URL";
-          b.append(site);
-        }
+        const site = document.createElement("span");
+        site.className = "site";
+        site.textContent = login.url || "no URL";
+        b.replaceChildren(title, who, site);
+        // Another site's: filling it asks tpm2 to add this one.
+        if (login.forPage === false) b.classList.add("elsewhere");
         const user = button("User", () => copy(login, "username"), "copy");
         user.title = "Copy the username";
         user.disabled = !login.username;
         const pass = button("Pass", () => copy(login, "password"), "copy");
         pass.title = "Copy the password (tpm2 copies it; a protected one asks the Trezor)";
-        row.append(b, user, pass);
+        const actions = document.createElement("div");
+        actions.className = "actions";
+        actions.append(user, pass);
+        row.append(b, actions);
         return row;
       }),
     );
