@@ -1,0 +1,47 @@
+# A GitLab runner for tpm2's CI (.gitlab-ci.yml), as a Komodo stack (or `docker compose up -d`).
+#
+# Its jobs run in containers on this host and use the host's Docker (its socket), so the web
+# image's build cache stays between runs. That gives the jobs full use of this host's Docker:
+# keep the runner to your own projects.
+#
+# .env (Komodo: the stack's environment):
+#   GITLAB_URL=https://gitlab.timeless.cz
+#   RUNNER_TOKEN=glrt-…   GitLab › the project › Settings › CI/CD › Runners › New project runner,
+#                         tag "docker"; the token it shows
+#
+# The first start registers the runner (once: the config is kept in the volume); to register
+# again, remove the volume.
+
+services:
+  register:
+    image: gitlab/gitlab-runner:alpine
+    restart: "no"
+    volumes:
+      - config:/etc/gitlab-runner
+    environment:
+      GITLAB_URL: ${GITLAB_URL:?the GitLab address}
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?the runner token from GitLab}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ -f /etc/gitlab-runner/config.toml ]; then echo "Registered already."; exit 0; fi
+        gitlab-runner register --non-interactive \
+          --url "$$GITLAB_URL" --token "$$RUNNER_TOKEN" \
+          --name tpm2-docker --executor docker \
+          --docker-image docker:29-cli \
+          --docker-volumes /var/run/docker.sock:/var/run/docker.sock \
+          --docker-volumes /cache
+        sed -i 's/^concurrent = .*/concurrent = 2/' /etc/gitlab-runner/config.toml
+
+  runner:
+    image: gitlab/gitlab-runner:alpine
+    restart: unless-stopped
+    depends_on:
+      register:
+        condition: service_completed_successfully
+    volumes:
+      - config:/etc/gitlab-runner
+      - /var/run/docker.sock:/var/run/docker.sock
+
+volumes:
+  config:
