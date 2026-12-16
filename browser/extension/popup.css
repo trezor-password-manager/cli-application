@@ -1,8 +1,13 @@
-:root { color-scheme: light dark; --accent: #7c6cd8; --hint: #8a8a96; --danger: #d04848; --ok: #3e9a52; }
+:root { color-scheme: light dark; --accent: #1a7f5a; --hint: #6b7178; --danger: #c62828; --ok: #2e7d32;
+  /* tpm2's colors (the GUI's): the username, the URL. */
+  --username: #9a6700; --url: #2e7d32; }
+@media (prefers-color-scheme: dark) {
+  :root { --accent: #4cc493; --hint: #9aa0a6; --danger: #e57373; --ok: #81c784; --username: #ffd54f; --url: #81c784; }
+}
 body { font: 13px system-ui, sans-serif; margin: 0; width: 320px; }
-header { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid #8884; }
-#where { flex: 1; }
-#where { color: var(--hint); }
+header { display: flex; flex-direction: column; gap: 1px; padding: 8px 12px; border-bottom: 1px solid #8884; }
+#where { color: var(--hint); font-size: 12px; }
+#where:empty { display: none; }
 main { padding: 8px 12px 12px; }
 p { margin: 6px 0; }
 .hint { color: var(--hint); }
@@ -12,7 +17,9 @@ button { font: inherit; border: 1px solid #8886; border-radius: 6px; background:
 button:hover { background: #8883; }
 button.login { display: block; width: 100%; text-align: left; margin: 4px 0; }
 button.login b { display: block; }
-button.login span { color: var(--hint); }
+button.login span { display: block; }
+button.login span.username { color: var(--username); }
+button.login span.none { color: var(--hint); }
 code { font-size: 16px; letter-spacing: 2px; }
 #searchbox { display: flex; align-items: center; gap: 8px; padding: 8px 12px 0; }
 #searchbox[hidden] { display: none; }
@@ -21,7 +28,8 @@ code { font-size: 16px; letter-spacing: 2px; }
 #search:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 #count { color: var(--hint); min-width: 1.5em; text-align: right; }
 main { max-height: 420px; overflow-y: auto; }
-button.login span.site { display: block; font-size: 12px; color: var(--accent); }
+button.login span.site { font-size: 12px; color: var(--url); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.login.elsewhere { border-style: dashed; }
 #note { padding: 0 12px; }
 #note:empty { display: none; }
 .row { display: flex; gap: 4px; align-items: stretch; margin: 4px 0; }
@@ -35,3 +43,10 @@ body.sidebar main { max-height: none; }
 #search::-webkit-search-cancel-button { display: none; }
 footer { padding: 6px 12px 10px; border-top: 1px solid #8884; color: var(--hint); }
 footer label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.actions { display: flex; gap: 4px; }
+/* The sidebar: narrow and tall. Labels above the fields, the buttons under each login. */
+body.sidebar #searchbox { flex-wrap: wrap; }
+body.sidebar #searchbox label { flex-basis: 100%; }
+body.sidebar .row { flex-direction: column; }
+body.sidebar .row .actions { justify-content: flex-start; }
+body.sidebar .row button.copy { flex: 1; }

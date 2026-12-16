@@ -172,6 +172,7 @@ class BrowserSession(
     private fun AppSession.status(): JsonObject = ok {
         put("open", vault != null)
         vault?.let { put("vault", it.label) }
+        opened.value.trezor.takeIf { it.isNotEmpty() }?.let { put("device", it) }
     }
 
     private suspend fun logins(request: JsonObject): JsonObject {
@@ -185,7 +186,10 @@ class BrowserSession(
             appLog.info { "browser “${link?.name}”: ${found.size} logins for $host" }
             ok {
                 put("logins", buildJsonArray {
-                    for (e in found) add(buildJsonObject { put("id", e.id); put("title", e.title); put("username", e.username); put("used", maxOf(e.readAt, e.modified)) })
+                    for (e in found) add(buildJsonObject {
+                        put("id", e.id); put("title", e.title); put("username", e.username); put("used", maxOf(e.readAt, e.modified))
+                        put("url", ItemText.urls(e.url))
+                    })
                 })
             }
         }

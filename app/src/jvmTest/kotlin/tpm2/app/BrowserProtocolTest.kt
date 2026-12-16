@@ -172,6 +172,10 @@ class BrowserProtocolTest {
         val logins = c.ask("logins") { put("url", "https://www.github.com/login?x=1") }["logins"]!!.jsonArray.map { it.jsonObject }
         assertEquals(listOf("GitHub"), logins.map { it.str("title") }, "github.com.evil.net isn't github.com")
         assertEquals("pavel", logins.single().str("username"))
+        assertEquals("https://github.com", logins.single().str("url"))
+        val status = c.ask("status")
+        assertEquals("One", status.str("vault"))
+        assertTrue("Black belt" in status.str("device"), status.toString())
         assertTrue("password" !in logins.single(), "no secrets in the list")
         // Its password: for its own site only; protected, so the Trezor confirms.
         val gh = logins.single().str("id")
