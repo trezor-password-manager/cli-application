@@ -123,7 +123,7 @@ async function start() {
       count.textContent = `${shown.length}${found.more ? "+" : ""}`;
       if (shown.length === 0) return show(text("Nothing found.", "hint"));
     }
-    // In groups: this very site's, then a site above it's, then (searching) other sites'.
+    // In groups: this very site's, then another part of its site's (partial), then (searching) other sites'.
     const group = (login) => (login.forPage === false ? "other" : login.exact === false ? "partial" : "exact");
     const heading = { exact: null, partial: "Partial matches", other: "Other sites" };
     const nodes = query ? [] : [text(`Logins for ${host}:`, "hint")];

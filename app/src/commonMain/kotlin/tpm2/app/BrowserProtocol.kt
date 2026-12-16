@@ -182,7 +182,7 @@ class BrowserSession(
         val host = BrowserMatch.host(url) ?: return error("bad-request", "Not a web page's address")
         return onApp {
             val vault = vault ?: return@onApp error("locked", "No vault open in tpm2")
-            // For this very site first, then for a site above it (google.com on accounts.google.com);
+            // For this very site first, then for another part of its site (google.com, mail.google.com on accounts.google.com);
             // in each, the one used last first: read (filled, shown, copied), or else changed.
             val found = vault.entries.filter { it.kind == ItemKind.LOGIN && !it.trashed && BrowserMatch.matches(it.url, url) }
                 .sortedWith(compareByDescending<Entry> { BrowserMatch.exact(it.url, url) }.thenByDescending { maxOf(it.readAt, it.modified) })
@@ -367,8 +367,11 @@ class BrowserSession(
 }
 
 /**
- * Which logins are for which page: by host, a login's for its host and the hosts under it
- * (github.com's for login.github.com), "www." aside. Only web pages (http, https).
+ * Which logins are for which page: by site, "www." aside; only web pages (http, https). A login
+ * is for exactly its host, and partly for any host of the same registrable domain (see
+ * [PublicSuffixes]): facebook.com's and accountscenter.facebook.com's are both for
+ * www.facebook.com. Not across a public suffix: one for example.github.io isn't for
+ * other.github.io, and one for co.uk is for no page but co.uk.
  */
 object BrowserMatch {
     /** The host of a web page's [url] (lowercase, "www." aside); `null` if it isn't one. */
@@ -387,7 +390,7 @@ object BrowserMatch {
         val page = host(pageUrl) ?: return false
         return Urls.of(entryUrl).any { url ->
             val entry = (if ("://" in url) host(url) else hostOf(url)) ?: return@any false
-            page == entry || page.endsWith(".$entry")
+            page == entry || sameSite(page, entry)
         }
     }
 
@@ -395,6 +398,12 @@ object BrowserMatch {
     fun exact(entryUrl: String, pageUrl: String): Boolean {
         val page = host(pageUrl) ?: return false
         return Urls.of(entryUrl).any { url -> ((if ("://" in url) host(url) else hostOf(url))) == page }
+    }
+
+    /** Both hosts of one registrable domain (never an IP address, nor a public suffix itself). */
+    private fun sameSite(a: String, b: String): Boolean {
+        val site = PublicSuffixes.shipped.registrable(a) ?: return false
+        return site == PublicSuffixes.shipped.registrable(b)
     }
 
     private fun hostOf(rest: String): String? {
