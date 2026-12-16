@@ -92,15 +92,38 @@ class EntryFormModelTest {
     }
 
     @Test
-    fun generatingFillsBothAndSaysSoInPrivacyMode() {
+    fun aGeneratedPasswordIsSavedRightAway() = runBlocking {
+        // New: saved as the entry at once, titled after its site; Save then saves the rest to it.
         val form = EntryFormModel(session, null, privacy = true, generator)
-        form.generate()
+        form.set(Field.URL, "https://accounts.example.org/signup")
+        assertTrue(form.generate())
         val s = form.state.value
-        assertEquals(20, s.value(Field.PASSWORD).length)
-        assertEquals(s.value(Field.PASSWORD), s.value(Field.REPEAT))
-        assertEquals("Generated 20 characters.", ports.said.last())
+        val generated = s.value(Field.PASSWORD)
+        assertEquals(20, generated.length)
+        assertEquals(generated, s.value(Field.REPEAT))
+        assertEquals("accounts.example.org", s.value(Field.TITLE))
+        assertEquals("Generated 20 characters and saved it as “accounts.example.org”: Cancel keeps it.", ports.said.last())
+        val id = session.vault!!.entries.single { it.title == "accounts.example.org" }.id
+        session.reveal(id)!!.use { assertEquals(generated, it.latest.secret.password) }
+        form.set(Field.TITLE, "Example")
+        form.set(Field.USERNAME, "pavel")
+        assertTrue(form.save())
+        val saved = session.vault!!.entries.filter { it.title == "Example" }
+        assertEquals(listOf(id), saved.map { it.id }, "the same entry, not a second one")
+        assertEquals("pavel", saved.single().username)
+
+        // Editing: a new version at once, the old password in the history; Cancel doesn't undo it.
+        val edit = EntryFormModel(session, saved.single(), privacy = false, generator)
+        assertTrue(edit.generate())
+        val again = edit.state.value.value(Field.PASSWORD)
+        edit.close()
+        session.reveal(id)!!.use {
+            assertEquals(again, it.latest.secret.password)
+            assertTrue(it.versions.any { v -> v.secret.password == generated })
+        }
+
         val broken = EntryFormModel(session, null, privacy = false, GeneratorSettings(lowercase = false, uppercase = false, digits = false, symbols = false))
-        broken.generate()
+        assertFalse(broken.generate())
         assertTrue(broken.state.value.hints[Row.PASSWORD]!!.endsWith("Fix it in Tools › Password generator."))
     }
 
