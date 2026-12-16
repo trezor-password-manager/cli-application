@@ -818,7 +818,7 @@ class Gui(
         when (action) {
             EntryFormModel.Action.HELP -> textFlow.value = "Help: ${formTitle(model)}" to entryHelp(model.entry != null)
             EntryFormModel.Action.SAVE -> run { model.save() }
-            EntryFormModel.Action.GENERATE -> model.generate()
+            EntryFormModel.Action.GENERATE -> run { model.generate() }
             EntryFormModel.Action.REVEAL -> run {
                 if (!model.reveal()) return@run
                 // Revealed, not changed: the secrets as they are now are the ones to compare with.
@@ -1405,7 +1405,10 @@ private fun entryHelp(editing: Boolean) = buildString {
     appendLine("Secret note: recovery codes, PINs, answers to questions…")
     appendLine()
     appendLine("F2  save (a change adds a version; nothing is overwritten)")
-    appendLine("F3  generate a password (Tools › Password generator says how)")
+    appendLine(
+        if (editing) "F3  generate a password, saved right away (the old one stays in the history): not lost if you cancel"
+        else "F3  generate a password: the entry is saved right away, so it isn't lost if you cancel; F2 saves the rest",
+    )
     if (editing) appendLine("F4  reveal the secrets (confirm, if protected); show, hide")
     appendLine("F5  copy the 2FA code (it shows next to the key)")
     if (editing) appendLine("F7  attach a file: encrypted into the vault right away")
