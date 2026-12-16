@@ -1,0 +1,42 @@
+# Builds the web page's image (deploy/Dockerfile: the page, and tpm2 packed for every platform)
+# and pushes it to the registry. Runs on the Docker runner of deploy/gitlab-runner (tag: docker),
+# which builds with the host's Docker, so its build cache stays between runs.
+#
+# CI/CD variables (Settings › CI/CD › Variables): REGISTRY_USER, REGISTRY_PASSWORD (masked);
+# optional CHROME_STORE, EDGE_STORE (the extension's store pages, linked on the downloads page).
+
+stages: [build]
+
+variables:
+  REGISTRY: docker-registry.timeless.cz
+  IMAGE: $REGISTRY/tpm2/web
+
+web:
+  stage: build
+  image: docker:29-cli
+  tags: [docker]
+  rules:
+    # The gui branch has everything (the GUI too): its image is latest. A tag v1.2.3 makes 1.2.3.
+    - if: $CI_COMMIT_TAG =~ /^v\d/
+    - if: $CI_COMMIT_BRANCH == "gui"
+    - if: $CI_COMMIT_BRANCH == "main"
+      when: manual
+      allow_failure: true
+  script:
+    - echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
+    - VERSION=${CI_COMMIT_TAG#v}
+    - VERSION=${VERSION:-$CI_COMMIT_SHORT_SHA}
+    - >
+      docker build -f deploy/Dockerfile
+      --build-arg VERSION="$VERSION"
+      --build-arg CHROME_STORE="${CHROME_STORE:-}"
+      --build-arg EDGE_STORE="${EDGE_STORE:-}"
+      -t "$IMAGE:$VERSION" .
+    - docker push "$IMAGE:$VERSION"
+    - |
+      if [ "$CI_COMMIT_BRANCH" = gui ] || [ -n "$CI_COMMIT_TAG" ]; then
+        docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+        docker push "$IMAGE:latest"
+      fi
+  after_script:
+    - docker logout "$REGISTRY" || true

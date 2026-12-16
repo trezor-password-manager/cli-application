@@ -1,0 +1,16 @@
+# The web page, as a Komodo stack (or `docker compose up -d`): the image CI pushes
+# (.gitlab-ci.yml). Plain HTTP; the HTTPS proxy in front forwards to it.
+#
+# .env: PORT (default 8080) the proxy forwards to; TAG (default latest).
+
+services:
+  web:
+    image: docker-registry.timeless.cz/tpm2/web:${TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
