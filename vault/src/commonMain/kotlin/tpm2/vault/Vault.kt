@@ -404,6 +404,17 @@ class Vault private constructor(
     private fun storedFile(id: String) = content.files.find { it.id == id && !it.removed } ?: throw EntryNotFoundException(id)
 
     /**
+     * Records that entry [id] was used now (see [Entry.readAt]) without revealing it: its username
+     * filled in or copied. Always written, even within [READ_PRECISION], so the one used last is
+     * first in the browser's list (a login page in two steps). Never fails: only logged.
+     */
+    fun markUsed(id: String) {
+        val entry = stored(id)
+        runCatching { commit(VaultContent(entries = listOf(entry.copy(versions = emptyList(), removed = emptySet(), readAt = now())))) }
+            .onFailure { vaultLog.warn { "vault ${this.id.take(8)}: couldn't record that ${Changes.ref(entry.id, entry.current.title)} was used: ${it.message}" } }
+    }
+
+    /**
      * Writes that [entry] was read now, with [updated]'s key (re-wrapped under a new name, if it
      * was), unless it was read within [READ_PRECISION] and there's no new key. Never fails the
      * reveal: a write that fails is only logged.

@@ -396,7 +396,16 @@ class AppSession(private val ports: AppPorts) {
         if (entry.username.isEmpty()) return false.also { ports.notices.info("“${entry.title}” has no username.") }
         val status = ports.clipboard.copy(entry.username)
         ports.notices.info(if (status == "Copied.") "Username copied." else status)
+        if (status == "Copied.") used(id)
         return status == "Copied."
+    }
+
+    /** Records that login [id] was used now, without the Trezor (its username filled in or copied). */
+    fun used(id: String) {
+        val v = vault ?: return
+        if (v.entries.none { it.id == id }) return
+        v.markUsed(id)
+        refresh()
     }
 
     /**

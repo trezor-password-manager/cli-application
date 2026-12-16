@@ -103,6 +103,8 @@ const actions = {
         func: fillPage,
         args: [host, username, null, null],
       });
+      // Used: first in the list on the next page, where the password is asked.
+      if (result.filled) await using(authenticated, (c) => c.request("used", { id, url: now })).catch(() => {});
       return { ...result, code: null, usernameOnly: true };
     }
     const secret = await using(authenticated, (c) => c.request("secret", { id, url: now }));
