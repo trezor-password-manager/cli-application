@@ -214,6 +214,9 @@ class BrowserProtocolTest {
         vault.add("Example", "me", "example.org", Secret("e-pw"), protected = false)
         session.refresh()
         assertEquals(listOf("Forum work", "Forum", "Example"), titles())
+        val listed = c.ask("logins") { put("url", "https://forum.example.org/") }["logins"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(listOf(true, true, false), listed.map { it["exact"]!!.jsonPrimitive.boolean }, "Example is a partial match")
+        assertEquals(listOf("example.org"), listed.last()["urls"]!!.jsonArray.map { it.jsonPrimitive.content })
     }
 
     @Test

@@ -3,6 +3,7 @@ package tpm2.app
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -191,6 +192,8 @@ class BrowserSession(
                     for (e in found) add(buildJsonObject {
                         put("id", e.id); put("title", e.title); put("username", e.username); put("used", maxOf(e.readAt, e.modified))
                         put("url", ItemText.urls(e.url))
+                        put("urls", buildJsonArray { Urls.of(e.url).forEach { add(it) } })
+                        put("exact", BrowserMatch.exact(e.url, url))
                     })
                 })
             }
@@ -223,6 +226,8 @@ class BrowserSession(
                     for (e in found.take(SEARCH_LIMIT)) add(buildJsonObject {
                         put("id", e.id); put("title", e.title); put("username", e.username); put("used", maxOf(e.readAt, e.modified))
                         put("url", ItemText.urls(e.url))
+                        put("urls", buildJsonArray { Urls.of(e.url).forEach { add(it) } })
+                        put("exact", BrowserMatch.exact(e.url, url))
                         put("forPage", BrowserMatch.matches(e.url, url))
                     })
                 })
