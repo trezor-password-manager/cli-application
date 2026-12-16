@@ -206,6 +206,14 @@ class BrowserProtocolTest {
         val forum = vault.entries.single { it.title == "Forum" }.id
         assertEquals("forum-pw", c.ask("secret") { put("id", forum); put("url", "https://forum.example.org/") }.str("password"))
         assertEquals(listOf("Forum", "Forum work"), titles(), "filled: now it's the one used last")
+        val work = vault.entries.single { it.title == "Forum work" }.id
+        assertTrue(c.ask("used") { put("id", work); put("url", "https://forum.example.org/") }.ok())
+        assertEquals(listOf("Forum work", "Forum"), titles(), "its username filled in: used last")
+        assertEquals("mismatch", c.ask("used") { put("id", work); put("url", "https://example.com/") }.str("code"))
+        // For this very site first, a site above it after, however recently used.
+        vault.add("Example", "me", "example.org", Secret("e-pw"), protected = false)
+        session.refresh()
+        assertEquals(listOf("Forum work", "Forum", "Example"), titles())
     }
 
     @Test

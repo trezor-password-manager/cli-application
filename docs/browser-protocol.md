@@ -57,11 +57,12 @@ Inside: a request `{"action": …, …}`; an answer `{"ok": true, …}` or
 | `associate` | `name` (e.g. "Firefox on thinkpad") | `id`, `token` (base64): keep both. tpm2 asks the user first; it keeps only the token's SHA-256 |
 | `authenticate` | `id`, `token` | ok: the rest may be asked on this connection |
 | `status` | | `open` (a vault is open), `vault` (its name), `device` (the Trezor in use, e.g. Trezor “Black belt”) |
-| `logins` | `url` (the page's) | `logins`: `id`, `title`, `username`, `url` (the first, "+2"), `used` (ms: last read, or else changed) of the passwords for that page, the one used last first; no secrets. A page asking only for the username can be filled from this, without the Trezor |
+| `logins` | `url` (the page's) | `logins`: `id`, `title`, `username`, `url` (the first, "+2"), `used` (ms: last read, or else changed) of the passwords for that page: those for exactly its site first, then those for a site above it, each the one used last first; no secrets. A page asking only for the username can be filled from this, without the Trezor |
 | `secret` | `id`, `url` | `username`, `password`, `code` (the 2FA code, if it has a key); only if the login is for that page; a protected one asks the Trezor first |
 | `search` | `query` (as tpm2's search: `github`, `user:pavel`, `url:google`), `url` (the page's) | `logins` as for `logins`, plus `url` (the first, "+2") and `forPage`; those for the page first, then the one used last; at most 30 (`more`: there were more) |
 | `link` | `id`, `url` | adds the page's site to the login's URLs, if the user says yes in tpm2 (`denied` if not); then `secret` works there |
 | `copy` | `id`, `what` (`username` or `password`) | tpm2 copies it to the clipboard itself (a password is cleared after a while, a protected one asks the Trezor); nothing comes back, so any login, not only the page's |
+| `used` | `id`, `url` | records that the page's login was used without its password (its username filled in, the first step of a two-step login), so it's first on the next page; `mismatch` if it isn't for the page |
 
 Codes: `bad-request`, `unknown` (not paired, or not any more: pair again), `denied` (the user
 didn't allow pairing), `unauthenticated`, `locked` (no vault open), `not-found`, `mismatch` (the

@@ -137,6 +137,7 @@ class BrowserSession(
         "search" -> authenticated { search(request) }
         "link" -> authenticated { link(request) }
         "copy" -> authenticated { copy(request) }
+        "used" -> authenticated { used(request) }
         else -> error("bad-request", "Unknown action")
     }
 
@@ -180,9 +181,10 @@ class BrowserSession(
         val host = BrowserMatch.host(url) ?: return error("bad-request", "Not a web page's address")
         return onApp {
             val vault = vault ?: return@onApp error("locked", "No vault open in tpm2")
-            // The one used last first: read (filled, shown, copied), or else changed.
+            // For this very site first, then for a site above it (google.com on accounts.google.com);
+            // in each, the one used last first: read (filled, shown, copied), or else changed.
             val found = vault.entries.filter { it.kind == ItemKind.LOGIN && !it.trashed && BrowserMatch.matches(it.url, url) }
-                .sortedByDescending { maxOf(it.readAt, it.modified) }
+                .sortedWith(compareByDescending<Entry> { BrowserMatch.exact(it.url, url) }.thenByDescending { maxOf(it.readAt, it.modified) })
             appLog.info { "browser “${link?.name}”: ${found.size} logins for $host" }
             ok {
                 put("logins", buildJsonArray {
@@ -210,7 +212,11 @@ class BrowserSession(
         return onApp {
             val vault = vault ?: return@onApp error("locked", "No vault open in tpm2")
             val found = vault.entries.filter { it.kind == ItemKind.LOGIN && !it.trashed && query.matches(it) }
-                .sortedWith(compareByDescending<Entry> { BrowserMatch.matches(it.url, url) }.thenByDescending { maxOf(it.readAt, it.modified) })
+                .sortedWith(
+                    compareByDescending<Entry> { BrowserMatch.exact(it.url, url) }
+                        .thenByDescending { BrowserMatch.matches(it.url, url) }
+                        .thenByDescending { maxOf(it.readAt, it.modified) },
+                )
             ok {
                 put("more", found.size > SEARCH_LIMIT)
                 put("logins", buildJsonArray {
@@ -267,6 +273,23 @@ class BrowserSession(
             appLog.info { "browser “${link?.name}”: copy the $what of ${id.take(8)}" }
             val copied = if (what == "username") copyUsername(id) else copySecret(id)
             if (copied) ok {} else error(if (what == "username") "failed" else "cancelled", if (what == "username") "Not copied (no username?)" else "Not copied (cancelled on the Trezor, or it failed)")
+        }
+    }
+
+    /**
+     * Records that login `id` was used on the page `url` without its password (its username filled
+     * in, on the first page of a login in two steps): it comes first on the next page.
+     */
+    private suspend fun used(request: JsonObject): JsonObject {
+        val id = request.string("id")
+        val url = request.string("url")
+        return onApp {
+            val vault = vault ?: return@onApp error("locked", "No vault open in tpm2")
+            val entry = vault.entries.find { it.id == id && it.kind == ItemKind.LOGIN && !it.trashed }
+                ?: return@onApp error("not-found", "No such login")
+            if (!BrowserMatch.matches(entry.url, url)) return@onApp error("mismatch", "That login isn't for this page")
+            used(id)
+            ok {}
         }
     }
 
@@ -361,6 +384,12 @@ object BrowserMatch {
             val entry = (if ("://" in url) host(url) else hostOf(url)) ?: return@any false
             page == entry || page.endsWith(".$entry")
         }
+    }
+
+    /** Whether one of [entryUrl]'s URLs is for exactly the site of [pageUrl] (`www.` aside), not one above it. */
+    fun exact(entryUrl: String, pageUrl: String): Boolean {
+        val page = host(pageUrl) ?: return false
+        return Urls.of(entryUrl).any { url -> ((if ("://" in url) host(url) else hostOf(url))) == page }
     }
 
     private fun hostOf(rest: String): String? {
