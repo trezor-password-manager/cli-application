@@ -818,7 +818,11 @@ class Gui(
         when (action) {
             EntryFormModel.Action.HELP -> textFlow.value = "Help: ${formTitle(model)}" to entryHelp(model.entry != null)
             EntryFormModel.Action.SAVE -> run { model.save() }
-            EntryFormModel.Action.GENERATE -> run { model.generate() }
+            EntryFormModel.Action.GENERATE -> run {
+                // Editing, it's saved right away as a new version: asked first.
+                model.generateQuestion()?.let { if (!questions.confirm("Generate a password", it)) return@run }
+                model.generate()
+            }
             EntryFormModel.Action.REVEAL -> run {
                 if (!model.reveal()) return@run
                 // Revealed, not changed: the secrets as they are now are the ones to compare with.
@@ -828,6 +832,7 @@ class Gui(
             }
             EntryFormModel.Action.HIDE, EntryFormModel.Action.SHOW -> model.toggleMask()
             EntryFormModel.Action.COPY_CODE -> model.copyCode()
+            EntryFormModel.Action.COPY_PASSWORD -> model.copyPassword()
             EntryFormModel.Action.ATTACH -> {} // the window chooses the file: see attach
             EntryFormModel.Action.DELETE -> run {
                 val entry = model.entry ?: return@run
@@ -871,6 +876,8 @@ class Gui(
                 formBase = base.copy(values = base.values + (model.secretFields + ItemFormModel.NOTE).associateWith { model.state.value.value(it) })
             }
             ItemFormModel.Action.SHOW, ItemFormModel.Action.HIDE -> model.toggleMask()
+            ItemFormModel.Action.COPY_SECRET -> model.copySecret()
+            ItemFormModel.Action.COPY_SECOND -> model.copySecond()
             ItemFormModel.Action.DELETE -> run {
                 val entry = model.entry ?: return@run
                 if (model.delete()) say("“${entry.title}” moved to the trash", error = false)
@@ -1411,6 +1418,8 @@ private fun entryHelp(editing: Boolean) = buildString {
     )
     if (editing) appendLine("F4  reveal the secrets (confirm, if protected); show, hide")
     appendLine("F5  copy the 2FA code (it shows next to the key)")
+    if (editing) appendLine("PgUp, PgDn  the older versions, read-only (select and copy; their secrets after F4 Reveal;")
+    if (editing) appendLine("            F3 copies the password); PgDn back to the latest to edit and save")
     if (editing) appendLine("F7  attach a file: encrypted into the vault right away")
     else appendLine("F7  attach a file: encrypted into the vault when you save (a click on it: don't)")
     if (editing) appendLine("F8  delete the entry with its history (asks first)")
@@ -1439,6 +1448,10 @@ private fun itemHelp(model: ItemFormModel) = buildString {
     appendLine("F2  save (hidden secrets are kept as they are)")
     if (model.entry != null) appendLine("F4  reveal the secrets to change them (confirm, if protected); then show, hide")
     else if (privacy) appendLine(if (model is CardFormModel) "F4  show or hide the number, CVC and PIN" else "F4  show or hide the passphrase")
+    if (model.entry != null) {
+        appendLine("PgUp, PgDn  the older versions, read-only (select and copy; their secrets after F4 Reveal;")
+        appendLine(if (model is CardFormModel) "            F3 copies the number, F5 the CVC); PgDn back to the latest to edit and save" else "            PgDn back to the latest to edit and save")
+    }
     if (model.entry != null) appendLine("F8  delete it (asks first)")
     append("F10, Esc  cancel")
 }

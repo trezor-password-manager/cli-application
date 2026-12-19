@@ -71,7 +71,7 @@ fun RevealWindow(gui: Gui, model: RevealModel) {
             if (event.buttons.isSecondaryPressed) menuAt = event.changes.first().position.round()
         }) {
         Column {
-        Text(model.header(::formatTime), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        VersionPager(model.version(::formatTime), model.canPage(-1), model.canPage(+1), { model.page(-1) }, { model.page(+1) })
         model.changes.takeIf { it.isNotEmpty() }?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Spacer(Modifier.height(10.dp))
         ScrollingColumn(460.dp, 4.dp) {
@@ -133,6 +133,23 @@ private fun revealKey(gui: Gui, model: RevealModel, event: KeyEvent): Boolean {
 }
 
 private val NAME_WIDTH = 120.dp
+
+/**
+ * Which version is shown ([text]), and buttons to page through them: ◀ Older (PgUp), Newer ▶ (PgDn);
+ * none with one version.
+ */
+@Composable
+internal fun VersionPager(text: String, older: Boolean, newer: Boolean, onOlder: () -> Unit, onNewer: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (older || newer) {
+            Spacer(Modifier.width(10.dp))
+            LookButton("◀ Older", onOlder, key = "PgUp", enabled = older)
+            Spacer(Modifier.width(5.dp))
+            LookButton("Newer ▶", onNewer, key = "PgDn", enabled = newer)
+        }
+    }
+}
 
 @Composable
 private fun RevealRow(row: RevealModel.Row) {

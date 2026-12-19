@@ -50,6 +50,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -65,6 +66,11 @@ import tpm2.app.EntryFormModel
 import tpm2.app.FormKey
 import tpm2.app.ItemFormModel
 import tpm2.app.SeedFormModel
+import tpm2.app.ItemText
+import tpm2.app.formatTime
+import tpm2.vault.Urls
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import tpm2.vault.ItemFields
 import tpm2.vault.PaymentCard
 import tpm2.vault.seed.SeedWords
@@ -90,7 +96,7 @@ fun EntryWindow(gui: Gui, model: EntryFormModel) {
     val colors = MaterialTheme.colorScheme
     val titleFocus = remember { FocusRequester() }
     val rowFocus = remember { EntryFormModel.Row.entries.associateWith { FocusRequester() } }
-    fun focus(row: EntryFormModel.Row) = runCatching { rowFocus.getValue(row).requestFocus() }
+    fun focus(row: EntryFormModel.Row) = rowFocus.getValue(row).requestFocus()
     fun open(row: EntryFormModel.Row) = model.open(row)
     fun press(action: EntryFormModel.Action) {
         when (action) {
@@ -99,18 +105,31 @@ fun EntryWindow(gui: Gui, model: EntryFormModel) {
         }
     }
     val save = { press(EntryFormModel.Action.SAVE) }
-    FormDialog(gui.formTitle(model), s.keys, ::press, cancel = { press(EntryFormModel.Action.CANCEL) }) {
+    val openBefore = remember(model) { androidx.compose.runtime.mutableStateOf(s.open) }
+    FormDialog(gui.formTitle(model), s.keys, ::press, cancel = { press(EntryFormModel.Action.CANCEL) }, onKey = { pageKey(it, model::page) }) {
+        model.versionLine(::formatTime).takeIf { it.isNotEmpty() }?.let { line ->
+            VersionPager(line, model.canPage(-1), model.canPage(+1), { model.page(-1) }, { model.page(+1) })
+            Spacer(Modifier.height(4.dp))
+        }
+        val older = s.older
+        if (older != null) {
+            OlderEntry(older, s.masked)
+            // Opened meanwhile (F4 Reveal here): no field to focus, nor when back.
+            androidx.compose.runtime.SideEffect { openBefore.value = s.open }
+            return@FormDialog
+        }
         FormRow("Title", colors.onSurface) {
             FormField(s.value(EntryFormModel.Field.TITLE), { model.set(EntryFormModel.Field.TITLE, it) }, Modifier.weight(1f).focusRequester(titleFocus), onEnter = save)
         }
+        // At the start, and back from an older version: the title (requested in here, where the field is).
+        LaunchedEffect(Unit) { titleFocus.requestFocus() }
         ProtectRow(s.protect, model::setProtect)
         FormRow("Username", p.username) {
             FormField(s.value(EntryFormModel.Field.USERNAME), { model.set(EntryFormModel.Field.USERNAME, it) }, Modifier.weight(1f), onEnter = save)
         }
         FormRow("URLs", p.url) {
-            FormField(s.value(EntryFormModel.Field.URL), { model.set(EntryFormModel.Field.URL, it) }, Modifier.weight(1f), lines = 2)
+            UrlFields(s.value(EntryFormModel.Field.URL), { model.set(EntryFormModel.Field.URL, it) }, save)
         }
-        Hint("One per line: the same login on several sites.")
         FormRow("Public note", p.note) {
             FormField(s.value(EntryFormModel.Field.PUBLIC_NOTE), { model.set(EntryFormModel.Field.PUBLIC_NOTE, it) }, Modifier.weight(1f), lines = 2)
         }
@@ -165,14 +184,48 @@ fun EntryWindow(gui: Gui, model: EntryFormModel) {
             }
         }
         s.error?.let { Text(it, color = colors.error) }
+        // A row just opened (Change, Add, Generate, Reveal): its field takes the focus.
+        LaunchedEffect(s.open) {
+            (s.open - openBefore.value).firstOrNull()?.let(::focus)
+            openBefore.value = s.open
+        }
     }
-    // A row just opened (Change, Add, Generate, Reveal): its field takes the focus.
-    val openBefore = remember(model) { androidx.compose.runtime.mutableStateOf(s.open) }
-    LaunchedEffect(s.open) {
-        (s.open - openBefore.value).firstOrNull()?.let(::focus)
-        openBefore.value = s.open
+}
+
+/** An older version of a password, read-only: its values as text (selectable, to copy), its secrets once revealed. */
+@Composable
+private fun OlderEntry(older: EntryFormModel.Older, masked: Boolean) {
+    val p = palette()
+    val colors = MaterialTheme.colorScheme
+    OlderView {
+        LabelRow("Title", colors.onSurface, older.value(EntryFormModel.Field.TITLE), bold = true)
+        LabelRow("Username", p.username, older.value(EntryFormModel.Field.USERNAME))
+        val urls = Urls.of(older.value(EntryFormModel.Field.URL))
+        if (urls.size <= 1) {
+            LabelRow("URL", p.url, urls.firstOrNull().orEmpty())
+        } else {
+            urls.forEachIndexed { i, url -> LabelRow(if (i == 0) "URLs" else "", p.url, url) }
+        }
+        LabelRow("Public note", p.note, older.value(EntryFormModel.Field.PUBLIC_NOTE), lines = true)
+        Spacer(Modifier.height(6.dp))
+        val password = older.value(EntryFormModel.Field.PASSWORD)
+        val totp = older.value(EntryFormModel.Field.TOTP)
+        LabelRow("Password", p.secret, secretText(older.secrets, masked, password), bold = true)
+        if (older.secrets && totp.isNotBlank()) {
+            FormRow("2FA key", p.secret) {
+                Label(secretText(true, masked, totp), p.secret, Modifier.weight(1f))
+                Spacer(Modifier.width(10.dp))
+                Row(Modifier.padding(top = 5.dp)) { TotpCode(totp) }
+            }
+        } else {
+            LabelRow("2FA key", p.secret, secretText(older.secrets, masked, totp))
+        }
+        val note = older.value(EntryFormModel.Field.NOTE)
+        LabelRow(
+            if (older.protected) "Secret note" else "Second note", p.secret,
+            secretText(older.secrets, masked && older.protected, note, keepLines = true), lines = true,
+        )
     }
-    LaunchedEffect(model) { runCatching { titleFocus.requestFocus() } }
 }
 
 /**
@@ -189,10 +242,21 @@ fun ItemWindow(gui: Gui, model: ItemFormModel) {
     val save = { gui.itemAction(ItemFormModel.Action.SAVE) }
     fun field(name: String) = s.value(name)
     val reveal = { gui.itemAction(ItemFormModel.Action.REVEAL) }
-    FormDialog(gui.formTitle(model), s.keys, gui::itemAction, cancel = { gui.itemAction(ItemFormModel.Action.CANCEL) }) {
+    FormDialog(gui.formTitle(model), s.keys, gui::itemAction, cancel = { gui.itemAction(ItemFormModel.Action.CANCEL) }, onKey = { pageKey(it, model::page) }) {
+        model.versionLine(::formatTime).takeIf { it.isNotEmpty() }?.let { line ->
+            VersionPager(line, model.canPage(-1), model.canPage(+1), { model.page(-1) }, { model.page(+1) })
+            Spacer(Modifier.height(4.dp))
+        }
+        val older = s.older
+        if (older != null) {
+            OlderItem(model, older, s.masked)
+            return@FormDialog
+        }
         FormRow("Title", colors.onSurface) {
             FormField(field(ItemFormModel.TITLE), { model.set(ItemFormModel.TITLE, it) }, Modifier.weight(1f).focusRequester(titleFocus), onEnter = save)
         }
+        // At the start, and back from an older version: the title (requested in here, where the field is).
+        LaunchedEffect(Unit) { titleFocus.requestFocus() }
         ProtectRow(s.protect, model::setProtect)
         when (model) {
             is CardFormModel -> {
@@ -269,12 +333,141 @@ fun ItemWindow(gui: Gui, model: ItemFormModel) {
             )
         }
     }
-    LaunchedEffect(model) { runCatching { titleFocus.requestFocus() } }
+}
+
+/** An older version of a card or seed, read-only: its values as text (selectable, to copy), its secrets once revealed. */
+@Composable
+private fun OlderItem(model: ItemFormModel, older: ItemFormModel.Older, masked: Boolean) {
+    val p = palette()
+    val colors = MaterialTheme.colorScheme
+    fun v(field: String) = older.value(field)
+    OlderView {
+        LabelRow("Title", colors.onSurface, v(ItemFormModel.TITLE), bold = true)
+        when (model) {
+            is CardFormModel -> {
+                val number = v(ItemFields.NUMBER)
+                LabelRow(
+                    "Number", p.secret,
+                    when {
+                        !older.secrets -> HIDDEN
+                        number.isEmpty() -> "none"
+                        masked -> "•••• •••• •••• ${number.filter { it.isDigit() }.takeLast(4)}"
+                        else -> number
+                    },
+                    bold = true,
+                )
+                LabelRow("Expires", p.username, v(ItemFields.EXPIRY))
+                LabelRow("Holder", p.username, v(ItemFields.HOLDER))
+                LabelRow("CVC", p.secret, secretText(older.secrets, masked, v(ItemFields.CVV)))
+                LabelRow("PIN", p.secret, secretText(older.secrets, masked, v(ItemFields.PIN)))
+            }
+            is SeedFormModel -> {
+                LabelRow("Wallet", p.username, v(ItemFields.WALLET))
+                val words = v(ItemFields.MNEMONIC)
+                FormRow("Words", p.secret) {
+                    when {
+                        !older.secrets -> Label(HIDDEN, colors.onSurfaceVariant)
+                        masked -> Label("Hidden: F4 shows the words.", colors.onSurfaceVariant)
+                        else -> Text(ItemText.wordGrid(words), Modifier.padding(top = 5.dp), color = p.secret, fontFamily = FontFamily.Monospace)
+                    }
+                }
+                LabelRow("Passphrase", p.secret, secretText(older.secrets, masked, v(ItemFields.PASSPHRASE)))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        LabelRow("Public note", p.note, v(ItemFormModel.PUBLIC_NOTE), lines = true)
+        LabelRow(
+            if (older.protected) "Secret note" else "Second note", p.secret,
+            secretText(older.secrets, masked && older.protected, v(ItemFormModel.NOTE), keepLines = true), lines = true,
+        )
+    }
+}
+
+/** PgUp, PgDn: the version before, or after; whether it was one of them. */
+private fun pageKey(event: KeyEvent, page: (Int) -> Unit): Boolean = when (event.key) {
+    ComposeKey.PageUp -> { page(-1); true }
+    ComposeKey.PageDown -> { page(+1); true }
+    else -> false
+}
+
+/** A secret not revealed yet, in an older version. */
+private const val HIDDEN = "hidden · F4 Reveal"
+
+/** A secret as shown: hidden until revealed, dots while [masked] ([keepLines]: a note's lines kept), "none" if empty. */
+private fun secretText(revealed: Boolean, masked: Boolean, value: String, keepLines: Boolean = false): String = when {
+    !revealed -> HIDDEN
+    value.isEmpty() -> ""
+    !masked -> value
+    keepLines -> value.lines().joinToString("\n") { "•".repeat(it.length) }
+    else -> "•".repeat(12)
+}
+
+/**
+ * An older version's rows: text, not fields (nothing to type), selectable to copy (Ctrl+C); it
+ * takes the focus, so the keys (PgUp, PgDn, the F-keys) keep working.
+ */
+@Composable
+private fun OlderView(content: @Composable ColumnScope.() -> Unit) {
+    val focus = remember { FocusRequester() }
+    androidx.compose.foundation.text.selection.SelectionContainer(Modifier.focusRequester(focus).focusable()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+    }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+}
+
+/** A read-only row: [value] as text; one line, scrolling sideways if long, unless [lines] (a note). */
+@Composable
+private fun LabelRow(name: String, color: Color, value: String, bold: Boolean = false, lines: Boolean = false) {
+    FormRow(name, color) {
+        val colors = MaterialTheme.colorScheme
+        val plain = value.isEmpty() || value == HIDDEN
+        Label(value.ifEmpty { "none" }, if (plain) colors.onSurfaceVariant else color, Modifier.weight(1f), bold = bold && !plain, lines = lines)
+    }
+}
+
+/** A value as text, in line with a row's name: one line (scrolling sideways if long), or its [lines]. */
+@Composable
+private fun Label(value: String, color: Color, modifier: Modifier = Modifier, bold: Boolean = false, lines: Boolean = false) {
+    val weight = if (bold) androidx.compose.ui.text.font.FontWeight.Bold else null
+    if (lines) {
+        Text(value, modifier.padding(top = 5.dp), color = color, fontWeight = weight)
+    } else {
+        Box(modifier.horizontalScroll(rememberScrollState())) {
+            Text(value, Modifier.padding(top = 5.dp), color = color, fontWeight = weight, maxLines = 1, softWrap = false)
+        }
+    }
+}
+
+/**
+ * The URLs, one field each (a long one scrolls sideways, not onto a second line); an empty field at
+ * the end adds another. [value]: one per line, as the model keeps them.
+ */
+@Composable
+private fun RowScope.UrlFields(value: String, onChange: (String) -> Unit, onEnter: () -> Unit) {
+    val urls = value.split("\n")
+    val shown = if (urls.last().isNotBlank()) urls + "" else urls
+    // Touching: one list.
+    Column(Modifier.weight(1f)) {
+        shown.forEachIndexed { i, url ->
+            androidx.compose.runtime.key(i) {
+                FormField(url, { text ->
+                    val all = shown.toMutableList()
+                    all[i] = text.replace("\n", " ")
+                    onChange(all.joinToString("\n").trimEnd('\n', ' '))
+                }, Modifier.fillMaxWidth(), onEnter = onEnter)
+            }
+        }
+    }
 }
 
 /** A form's dialog: its keys from the model (the F-keys, Esc cancels), the rows scrolling if they must. */
 @Composable
-private fun <A> FormDialog(title: String, keys: List<FormKey<A>>, press: (A) -> Unit, cancel: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun <A> FormDialog(
+    title: String, keys: List<FormKey<A>>, press: (A) -> Unit, cancel: () -> Unit,
+    /** The form's own keys (paging the versions), before the F-keys. */
+    onKey: (KeyEvent) -> Boolean = { false },
+    content: @Composable ColumnScope.() -> Unit,
+) {
     LookDialog(
         title,
         onDismiss = cancel,
@@ -283,7 +476,7 @@ private fun <A> FormDialog(title: String, keys: List<FormKey<A>>, press: (A) -> 
         // The keys in one line, all of them (a password's: eight, with F5 Copy code).
         maxWidth = 1000.dp,
         minWidth = 940.dp,
-        onKey = { event -> formKey(event, keys, press, cancel) },
+        onKey = { event -> onKey(event) || formKey(event, keys, press, cancel) },
     ) {
         ScrollingColumn(560.dp, 6.dp, content)
     }
@@ -305,9 +498,13 @@ internal fun <A> formKey(event: KeyEvent, keys: List<FormKey<A>>, press: (A) -> 
 internal fun FormRow(name: String, color: Color, nameWidth: androidx.compose.ui.unit.Dp = NAME_WIDTH, content: @Composable RowScope.() -> Unit) {
     Row(verticalAlignment = Alignment.Top) {
         Text(name, Modifier.width(nameWidth).padding(top = 5.dp), color = color)
-        content()
+        // Its fields' text in the row's color (a username's, a URL's…), as the list and the reveal window have it.
+        androidx.compose.runtime.CompositionLocalProvider(LocalFieldColor provides color) { content() }
     }
 }
+
+/** The color of a field's text: its row's. */
+private val LocalFieldColor = androidx.compose.runtime.compositionLocalOf { Color.Unspecified }
 
 /** A hint under a row, in line with the fields. */
 @Composable
@@ -393,7 +590,7 @@ private fun FormField(
 ) {
     val colors = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
-    val style = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface, fontFamily = if (monospace) FontFamily.Monospace else null)
+    val style = MaterialTheme.typography.bodyMedium.copy(color = LocalFieldColor.current.takeOrElse { colors.onSurface }, fontFamily = if (monospace) FontFamily.Monospace else null)
     val keys = modifier.onPreviewKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         if (onKey?.invoke(event) == true) return@onPreviewKeyEvent true

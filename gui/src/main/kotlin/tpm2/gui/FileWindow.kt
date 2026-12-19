@@ -101,8 +101,9 @@ fun FileWindow(gui: Gui, model: FileFormModel) {
             }
             s.error?.let { Text(it, color = colors.error) }
         }
+        // Requested in here, where the field is (out there, it isn't yet: Compose warns).
+        LaunchedEffect(model) { titleFocus.requestFocus() }
     }
-    LaunchedEffect(model) { runCatching { titleFocus.requestFocus() } }
 }
 
 @Composable
