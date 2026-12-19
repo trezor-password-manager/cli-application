@@ -31,7 +31,16 @@ sealed class ItemFormModel(
     protect: Boolean,
     private val already: Revealed?,
 ) {
-    enum class Action { HELP, SAVE, REVEAL, SHOW, HIDE, DELETE, CANCEL }
+    enum class Action { HELP, SAVE, REVEAL, SHOW, HIDE, COPY_SECRET, COPY_SECOND, DELETE, CANCEL }
+
+    /**
+     * An older version shown in place of the form, read-only (to look at, or copy from): the
+     * [index]th (the oldest is 0), its [values], when it was saved; [secrets]: its secrets are known
+     * (revealed), otherwise its values are the public ones only.
+     */
+    data class Older(val index: Int, val values: Map<String, String>, val modified: Long, val protected: Boolean, val secrets: Boolean) {
+        fun value(field: String) = values[field].orEmpty()
+    }
 
     data class State(
         val isNew: Boolean,
@@ -46,13 +55,22 @@ sealed class ItemFormModel(
         val error: String? = null,
         /** Saved (or deleted): the front end closes it. */
         val done: Boolean = false,
+        /** The item's kind: which keys an older version has. */
+        val kind: ItemKind = ItemKind.CARD,
+        /** How many versions there are (editing): more than one, they can be paged through. */
+        val versions: Int = 0,
+        /** An older version shown (PgUp), read-only; `null`: the form, editing. */
+        val older: Older? = null,
     ) {
         fun value(field: String) = values[field].orEmpty()
 
-        /** The note's name: secret when protected, else a second note (not secret: searchable). */
-        val noteLabel: String get() = if (protect) "Secret note" else "Second note"
+        /** What's shown in [field]: the older version's, if one is shown; else what's typed. */
+        fun shown(field: String) = older?.value(field) ?: value(field)
 
-        val keys: List<FormKey<Action>> get() = listOfNotNull(
+        /** The note's name: secret when protected, else a second note (not secret: searchable). */
+        val noteLabel: String get() = if (older?.protected ?: protect) "Secret note" else "Second note"
+
+        val keys: List<FormKey<Action>> get() = if (older != null) olderKeys else listOfNotNull(
             FormKey(Action.HELP, 1, "Help"),
             FormKey(Action.SAVE, 2, "Save"),
             when {
@@ -63,9 +81,22 @@ sealed class ItemFormModel(
             if (!isNew) FormKey(Action.DELETE, 8, "Delete", danger = true) else null,
             FormKey(Action.CANCEL, 10, "Cancel"),
         )
+
+        /** An older version shown: nothing to save there, only to copy (a seed's words are written down, not pasted). */
+        private val olderKeys: List<FormKey<Action>> get() = listOfNotNull(
+            FormKey(Action.HELP, 1, "Help"),
+            if (kind == ItemKind.CARD && older?.secrets == true) FormKey(Action.COPY_SECRET, 3, "Copy number") else null,
+            when {
+                older?.secrets != true -> FormKey(Action.REVEAL, 4, "Reveal")
+                privacy -> if (masked) FormKey(Action.SHOW, 4, "Show") else FormKey(Action.HIDE, 4, "Hide")
+                else -> null
+            },
+            if (kind == ItemKind.CARD && shown(ItemFields.CVV).isNotEmpty()) FormKey(Action.COPY_SECOND, 5, "Copy CVC") else null,
+            FormKey(Action.CANCEL, 10, "Cancel"),
+        )
     }
 
-    protected val stateFlow = MutableStateFlow(State(isNew = entry == null, protect = protect, masked = privacy, revealed = entry == null, privacy = privacy))
+    protected val stateFlow = MutableStateFlow(State(isNew = entry == null, protect = protect, masked = privacy, revealed = entry == null, privacy = privacy, kind = kind))
     val state: StateFlow<State> = stateFlow.asStateFlow()
     protected val now get() = stateFlow.value
 
@@ -88,7 +119,9 @@ sealed class ItemFormModel(
             stateFlow.value = now.copy(values = initial(emptyMap(), emptyMap(), ""))
             return true
         }
-        stateFlow.value = now.copy(values = initial(entry.fields, emptyMap(), "") + mapOf(TITLE to entry.title, PUBLIC_NOTE to entry.publicNote))
+        stateFlow.value = now.copy(
+            values = initial(entry.fields, emptyMap(), "") + mapOf(TITLE to entry.title, PUBLIC_NOTE to entry.publicNote), versions = history.size,
+        )
         if (already != null || !entry.protected) {
             if (!reveal()) return false
             // Opened without asking (unprotected): masked as before, in privacy mode.
@@ -100,11 +133,72 @@ sealed class ItemFormModel(
     /** Reveals the secrets (the Trezor confirms, if protected) and fills them in; what was typed meanwhile stays. */
     suspend fun reveal(): Boolean {
         val entry = entry ?: return false
-        val secrets = (already ?: revealed ?: session.reveal(entry.id)?.also { revealed = it }) ?: return false
+        // An older, protected version shown: all the versions (revealing an unprotected entry leaves those out).
+        val all = now.older?.protected == true
+        val had = revealed ?: already
+        val secrets = if (had != null && !(all && had.protectedLeftOut > 0)) had else {
+            val got = session.reveal(entry.id, all) ?: return false
+            revealed?.close()
+            revealed = got
+            got
+        }
         val secret = secrets.latest.secret
-        val all = initial(entry.fields, secret.fields, secret.note) + (NOTE to secret.note)
-        stateFlow.value = now.copy(values = now.values + (secretFields + NOTE).associateWith { all[it].orEmpty() }, revealed = true, masked = false)
+        val values = initial(entry.fields, secret.fields, secret.note) + (NOTE to secret.note)
+        stateFlow.value = now.copy(values = now.values + (secretFields + NOTE).associateWith { values[it].orEmpty() }, revealed = true, masked = false)
+        // An older version shown: now with its secrets.
+        now.older?.let { show(it.index) }
         return true
+    }
+
+    /** The item's versions (oldest first), their public fields: paged through without the Trezor. */
+    private val history: List<tpm2.vault.Version> get() = entry?.let { session.publicHistory(it.id) }.orEmpty()
+
+    /** The version shown: the latest (the one edited) unless an older one is ([State.older]). */
+    private val shownIndex: Int get() = now.older?.index ?: (now.versions - 1)
+
+    /** Whether there's a version before (-1) or after (+1) the one shown. */
+    fun canPage(step: Int): Boolean = shownIndex + step in 0 until now.versions
+
+    /**
+     * Shows the version before (-1) or after (+1), read-only; back at the latest, the form again
+     * (what was typed kept).
+     */
+    fun page(step: Int) {
+        if (canPage(step)) show(shownIndex + step)
+    }
+
+    /** Shows version [index] (read-only), with its secrets if they're revealed; the latest: the form. */
+    private fun show(index: Int) {
+        val versions = history
+        if (index >= versions.lastIndex) {
+            stateFlow.value = now.copy(older = null, versions = versions.size)
+            return
+        }
+        val v = versions[index]
+        val secret = revealedSecret(revealed ?: already, versions, index)
+        val all = initial(v.fields, secret?.fields.orEmpty(), secret?.note.orEmpty()) + mapOf(TITLE to v.title, PUBLIC_NOTE to v.publicNote, NOTE to secret?.note.orEmpty())
+        // Not revealed: its public values only.
+        val values = if (secret == null) all - secretFields - NOTE else all
+        stateFlow.value = now.copy(older = Older(index, values, v.modified, v.protected, secret != null), versions = versions.size, error = null)
+    }
+
+    /** "Version 2 of 5 · 2026-12-01 21:35 · read-only"; empty with one version (or before Reveal). [time] formats a time. */
+    fun versionLine(time: (Long) -> String): String {
+        val versions = history
+        if (versions.size < 2) return ""
+        return versionText(versions, now.older?.let { Triple(it.index, it.modified, it.protected) }, time)
+    }
+
+    /** Copies the card number shown (an older version's). */
+    fun copySecret() {
+        val number = now.shown(ItemFields.NUMBER).filter { it.isDigit() }
+        session.notices.info(if (number.isEmpty()) "No card number to copy." else session.clipboard.copySecret(number, "Card number"))
+    }
+
+    /** Copies the CVC shown (an older version's). */
+    fun copySecond() {
+        val cvv = now.shown(ItemFields.CVV)
+        session.notices.info(if (cvv.isEmpty()) "This version has no CVC." else session.clipboard.copySecret(cvv, "CVC"))
     }
 
     /** The values the form starts with: from the item's public and secret fields, and its note. */
@@ -123,7 +217,7 @@ sealed class ItemFormModel(
     protected abstract fun publicResult(values: State, fields: Map<String, String>): Pair<String, Map<String, String>>
 
     fun set(field: String, text: String) {
-        if (now.value(field) == text) return
+        if (now.older != null || now.value(field) == text) return
         stateFlow.value = now.copy(values = now.values + (field to text), error = null)
     }
 
@@ -138,6 +232,10 @@ sealed class ItemFormModel(
 
     /** Checks the form and saves it: a new item, or a new version. Whether it did ([State.done] then). */
     suspend fun save(): Boolean {
+        if (now.older != null) {
+            stateFlow.value = now.copy(error = "An older version is shown: PgDn back to the latest to save.")
+            return false
+        }
         val entry = entry
         // Unprotecting needs the secrets as they are: reveal them now if they aren't yet.
         if (entry != null && entry.protected && !now.protect && !now.revealed && !reveal()) {
@@ -153,7 +251,7 @@ sealed class ItemFormModel(
                 stateFlow.value = now.copy(error = e.message ?: "Check the details.")
                 return false
             }
-            val saved = session.edit(entry.id, ItemChanges(title = title, publicNote = s.value(PUBLIC_NOTE).trim(), protect = s.protect, fields = fields), already ?: revealed)
+            val saved = session.edit(entry.id, ItemChanges(title = title, publicNote = s.value(PUBLIC_NOTE).trim(), protect = s.protect, fields = fields), revealed ?: already)
             if (saved) stateFlow.value = now.copy(done = true)
             return saved
         }
@@ -171,7 +269,7 @@ sealed class ItemFormModel(
             session.edit(
                 entry.id,
                 ItemChanges(title = title, note = note, publicNote = publicNote, protect = s.protect, fields = fields, secretFields = secretFields),
-                already ?: revealed,
+                revealed ?: already,
             )
         }
         if (saved) stateFlow.value = now.copy(done = true)
@@ -241,7 +339,7 @@ class CardFormModel(
 
     /** The number's brand, and what looks wrong (only a warning: any number is kept). */
     fun numberCheck(): NumberCheck {
-        val digits = now.value(ItemFields.NUMBER).filter { it.isDigit() }
+        val digits = now.shown(ItemFields.NUMBER).filter { it.isDigit() }
         val result = if (digits.length < PaymentCard.MIN_DIGITS) null else runCatching { PaymentCard.check(digits) }.getOrNull()
         val brand = (result?.brand ?: PaymentCard.brand(digits))?.title
         val ok = result != null && result.warnings.isEmpty()
@@ -258,7 +356,7 @@ class CardFormModel(
 
     /** Under the expiry: "MM/YY" while it's empty, "expired" once it has. */
     fun expiryHint(): String {
-        val text = now.value(ItemFields.EXPIRY)
+        val text = now.shown(ItemFields.EXPIRY)
         val normalized = runCatching { PaymentCard.expiry(text) }.getOrNull()
         return when {
             text.isEmpty() -> "MM/YY"
@@ -321,7 +419,7 @@ class SeedFormModel(
     )
 
     fun seedCheck(): SeedCheck {
-        val words = now.value(ItemFields.MNEMONIC)
+        val words = now.shown(ItemFields.MNEMONIC)
         if (words.isBlank()) return SeedCheck("12, 18 or 24 words, or Shamir shares. Tab completes a word.", valid = false, empty = true)
         return runCatching { SeedPhrase.parse(words) }.fold(
             { SeedCheck("✓ ${it.summary}", valid = true, empty = false) },

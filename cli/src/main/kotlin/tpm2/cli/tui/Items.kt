@@ -158,6 +158,9 @@ internal abstract class ItemDialog(
                 rebase(*(model.secretFields + ItemFormModel.NOTE).mapNotNull { boxes[it] }.toTypedArray())
             }
             ItemFormModel.Action.SHOW, ItemFormModel.Action.HIDE -> model.toggleMask()
+            // An older version's: not paged to in the TUI yet.
+            ItemFormModel.Action.COPY_SECRET -> model.copySecret()
+            ItemFormModel.Action.COPY_SECOND -> model.copySecond()
             ItemFormModel.Action.DELETE -> model.entry?.let { entry ->
                 model.delete() // to the trash: no question
             }

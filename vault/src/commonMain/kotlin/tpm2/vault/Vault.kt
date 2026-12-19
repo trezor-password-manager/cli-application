@@ -149,6 +149,13 @@ class Vault private constructor(
         return entry.current.noteFingerprint != fingerprint(id, NOTE, "")
     }
 
+    /**
+     * The entry's versions, oldest first, with what's public in them only (title, username, URLs,
+     * notes, a card's or seed's public fields; each [Version.secret] empty): no confirmation, not
+     * recorded as read.
+     */
+    fun publicHistory(id: String): List<Version> = stored(id).versions.map { it.toVersion(Secret("")) }
+
     /** Whether the entry's latest version has a TOTP key (2-step codes), without revealing it. */
     fun hasTotp(id: String): Boolean = stored(id).current.totpFingerprint.let { it != null && it != fingerprint(id, TOTP, "") }
 

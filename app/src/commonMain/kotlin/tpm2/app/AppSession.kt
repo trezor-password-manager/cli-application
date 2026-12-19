@@ -420,6 +420,10 @@ class AppSession(private val ports: AppPorts) {
         return revealed
     }
 
+    /** Item [id]'s versions, oldest first, their public fields only (no Trezor); empty if it can't be read. */
+    fun publicHistory(id: String): List<tpm2.vault.Version> =
+        runCatching { vault?.publicHistory(id) }.getOrNull().orEmpty()
+
     /** Deletes item [id] for good (an entry with its history, or an encrypted file); asking first is the front end's. */
     fun delete(id: String): Boolean {
         val vault = vault ?: return false
