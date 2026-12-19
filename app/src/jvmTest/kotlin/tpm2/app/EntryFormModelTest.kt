@@ -224,4 +224,44 @@ class EntryFormModelTest {
         assertEquals("Prod API", entry.title, "the entry stays selected")
         assertEquals(listOf("cert.pem" to entry.id), session.vault!!.files.map { it.name to it.entryId })
     }
+
+    @Test
+    fun olderVersionsArePagedWithoutTheTrezorTheirSecretsOnceRevealed() = runBlocking {
+        val id = session.add(NewItem(tpm2.vault.ItemKind.LOGIN, "Bank", Secret("first"), url = "a.com"))!!
+        assertTrue(session.edit(id, ItemChanges(title = "My bank", password = "second"), null))
+        val form = EntryFormModel(session, session.list.value.selected, privacy = false, generator)
+        assertTrue(form.start())
+        assertEquals(2, form.state.value.versions)
+        assertTrue(form.generateQuestion()!!.startsWith("A new version of “My bank” will be saved right away, with a generated password (20 characters"))
+        form.set(Field.USERNAME, "me")
+        assertTrue(form.generateQuestion()!!.endsWith("What else you changed isn't in it: F2 Save saves that."))
+        form.set(Field.USERNAME, "")
+        assertNull(EntryFormModel(session, null, privacy = false, generator).generateQuestion(), "a new one: nothing asked")
+        assertTrue(form.canPage(-1) && !form.canPage(+1))
+
+        val before = trezor.confirmations
+        form.page(-1)
+        val older = form.state.value.older!!
+        assertEquals("Bank" to "a.com", older.value(Field.TITLE) to older.value(Field.URL))
+        assertFalse(older.secrets, "not revealed: its public fields only")
+        assertEquals("", older.value(Field.PASSWORD))
+        assertEquals(before, trezor.confirmations, "no Trezor to page")
+        assertEquals(listOf("F1 Help", "F4 Reveal", "F10 Cancel"), keys(form))
+        form.set(Field.TITLE, "typed") // read-only: nothing typed
+        assertFalse(form.save(), "nothing saved from an older version")
+
+        assertTrue(form.reveal())
+        assertEquals(before + 1, trezor.confirmations)
+        val revealed = form.state.value.older!!
+        assertTrue(revealed.secrets)
+        assertEquals("first", revealed.value(Field.PASSWORD))
+        form.copyPassword()
+        assertEquals("first", ports.copied)
+
+        form.page(+1)
+        val back = form.state.value
+        assertNull(back.older, "the latest: the form again")
+        assertEquals("My bank" to "second", back.value(Field.TITLE) to back.value(Field.PASSWORD))
+        form.close()
+    }
 }

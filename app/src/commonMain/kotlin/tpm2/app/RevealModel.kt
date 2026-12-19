@@ -81,13 +81,15 @@ class RevealModel(
     private fun anyPublic(field: String) = versions.any { it.fields[field].orEmpty().isNotEmpty() }
 
     /** "2 of 3 (latest) · 2026-12-01 21:35 · unprotected   PgUp/PgDn"; [time] formats a time for people. */
-    fun header(time: (Long) -> String): String = buildString {
+    fun header(time: (Long) -> String): String = version(time) + if (versions.size > 1) "   PgUp/PgDn" else ""
+
+    /** "2 of 3 (latest) · 2026-12-01 21:35 · unprotected": [header] without the keys (a front end with buttons for them). */
+    fun version(time: (Long) -> String): String = buildString {
         val v = current
         append("${now.index + 1} of ${versions.size}")
         if (now.index == versions.lastIndex) append(" (latest)")
         append(" · ${time(v.modified)}")
         if (!v.protected) append(" · unprotected")
-        if (versions.size > 1) append("   PgUp/PgDn")
     }
 
     /** "Changed: password, 2FA key" from the version before; empty with one version. */
@@ -171,6 +173,9 @@ class RevealModel(
         }
         return rows
     }
+
+    /** Whether there's a version before (-1) or after (+1) the one shown. */
+    fun canPage(step: Int): Boolean = now.index + step in versions.indices
 
     /** The version before (-1) or after (+1), if there's one. */
     fun page(step: Int) {

@@ -437,6 +437,7 @@ internal class EntryDialog(
             }
             EntryFormModel.Action.HIDE, EntryFormModel.Action.SHOW -> model.toggleMask()
             EntryFormModel.Action.COPY_CODE -> model.copyCode()
+            EntryFormModel.Action.COPY_PASSWORD -> model.copyPassword() // an older version's: not paged to in the TUI yet
             EntryFormModel.Action.ATTACH -> chooseAttachment()?.let { source ->
                 act { model.attach(source) }
                 draw()
