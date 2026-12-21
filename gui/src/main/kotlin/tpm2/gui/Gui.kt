@@ -78,6 +78,9 @@ sealed interface Ask {
     class Pin(val kind: PinKind, val answer: CompletableFuture<String?>) : Ask
     class Passphrase(val answer: CompletableFuture<PassphraseAnswer?>) : Ask
     class Confirm(val title: String, val text: String, val answer: CompletableFuture<Boolean>) : Ask
+
+    /** Vault › Save as: the copy's name and the (data) folder it goes in; `null`: cancelled. */
+    class SaveAs(val name: String, val folder: String, val answer: CompletableFuture<Pair<String, String>?>) : Ask
 }
 
 /** A long action running: what it is, how it goes, whether it can be stopped. */
@@ -421,6 +424,7 @@ class Gui(
             highlight = { f -> if (Path.of(f) == openIn && open != null) open else runCatching { workspace.lastVault(AppFolder(Path.of(f))) }.getOrNull() },
             trezors = { device.connectedTrezors() },
             cancelLabel = if (vault == null) "Quit" else "Cancel",
+            clearRecent = { workspace.clearRecent(AppFolder(openIn)).map { it.toAbsolutePath().normalize().toString() } },
         )
     }
 
@@ -432,6 +436,7 @@ class Gui(
             VaultChoiceModel.Action.OPEN -> model.open()
             VaultChoiceModel.Action.RESCAN -> run { model.scan() }
             VaultChoiceModel.Action.GET -> model.get()
+            VaultChoiceModel.Action.CLEAR_HISTORY -> model.clearHistory()
             VaultChoiceModel.Action.CREATE -> model.create()
             VaultChoiceModel.Action.CANCEL -> run {
                 if (chooseFlow.value !== model) return@run
@@ -711,6 +716,12 @@ class Gui(
             CommandId.SETTINGS -> showSettings(SettingsPage.COMPUTER)
             CommandId.GENERATOR_SETTINGS -> showSettings(SettingsPage.GENERATOR)
             CommandId.IMPORT -> import()
+            CommandId.SAVE_AS -> run {
+                val (name, folder) = waitFor<Pair<String, String>?> { Ask.SaveAs(copyName, dataFolder.orEmpty(), it) } ?: return@run
+                saveAs(name, folder) ?: return@run
+                // The folder among the recent ones: the vault window shows it.
+                workspace.known(AppFolder(Path.of(tpm2.app.expandHome(folder)).toAbsolutePath().normalize()))
+            }
             CommandId.SYNC_PLACES -> showSettings(SettingsPage.SYNC)
         }
     }
@@ -736,7 +747,12 @@ class Gui(
             RevealModel.Action.COPY_USER -> run { model.copyUser() }
             RevealModel.Action.EDIT -> model.then(RevealModel.Next.EDIT)
             RevealModel.Action.ALL_VERSIONS -> model.then(RevealModel.Next.ALL)
-            RevealModel.Action.DELETE -> run { if (model.delete()) say("“${model.entry.title}” moved to the trash", error = false) }
+            RevealModel.Action.DELETE -> run {
+                // To the trash: no question; in the trash, for good: asked first.
+                val question = model.deleteQuestion
+                if (question != null && !questions.confirm("Delete for good", question)) return@run
+                if (model.delete()) say(if (question != null) "“${model.entry.title}” deleted for good" else "“${model.entry.title}” moved to the trash", error = false)
+            }
             RevealModel.Action.CLOSE -> run { closeRevealed(model) }
         }
     }
@@ -867,6 +883,10 @@ class Gui(
                 model.generateQuestion()?.let { if (!questions.confirm("Generate a password", it)) return@run }
                 model.generate()
             }
+            EntryFormModel.Action.PURGE -> run {
+                val question = model.purgeQuestion() ?: return@run
+                if (questions.confirm("Purge older versions", question)) model.purge()
+            }
             EntryFormModel.Action.REVEAL -> run {
                 if (!model.reveal()) return@run
                 // Revealed, not changed: the secrets as they are now are the ones to compare with.
@@ -922,6 +942,10 @@ class Gui(
             ItemFormModel.Action.SHOW, ItemFormModel.Action.HIDE -> model.toggleMask()
             ItemFormModel.Action.COPY_SECRET -> model.copySecret()
             ItemFormModel.Action.COPY_SECOND -> model.copySecond()
+            ItemFormModel.Action.PURGE -> run {
+                val question = model.purgeQuestion() ?: return@run
+                if (questions.confirm("Purge older versions", question)) model.purge()
+            }
             ItemFormModel.Action.DELETE -> run {
                 val entry = model.entry ?: return@run
                 if (model.delete()) say("“${entry.title}” moved to the trash", error = false)
@@ -988,7 +1012,12 @@ class Gui(
             }
             FileFormModel.Action.RESTORE -> run { model.restore() }
             FileFormModel.Action.UPDATE -> run { model.reimport(null) }
-            FileFormModel.Action.DELETE -> run { if (model.delete()) say("“${file.name}” moved to the trash", error = false) }
+            FileFormModel.Action.DELETE -> run {
+                // To the trash: no question; in the trash, for good: asked first.
+                val question = model.deleteQuestion
+                if (question != null && !questions.confirm("Delete for good", question)) return@run
+                if (model.delete()) say(if (question != null) "“${file.name}” deleted for good" else "“${file.name}” moved to the trash", error = false)
+            }
             FileFormModel.Action.CANCEL -> run {
                 if (fileFlow.value !== model) return@run
                 val s = model.state.value
@@ -1332,6 +1361,7 @@ class Gui(
         is Ask.Pin -> ask.answer.complete(null)
         is Ask.Passphrase -> ask.answer.complete(null)
         is Ask.Confirm -> ask.answer.complete(false)
+        is Ask.SaveAs -> ask.answer.complete(null)
     }
 
     private companion object {
@@ -1370,6 +1400,10 @@ class Gui(
 
             A Trezor in green is unlocked (its PIN entered); in gray, locked: it asks for the PIN
             when the vault opens. F3 looks for Trezors again, after plugging one in.
+
+            The list shows the vaults in the folder shown and in the folders used recently, with
+            where each one is (Path). F6 Clear history forgets the recent folders: then only the
+            folder shown (and the one in use) are listed.
         """.trimIndent()
 
         val FILE_HELP = """
@@ -1385,7 +1419,7 @@ class Gui(
             F4  re-import: a file you choose becomes the content (saved at once, a new ID)
             F5  restore: decrypt it back to where it came from (confirm)
             F6  update: import the changed file there again
-            F8  delete it from the vault (asks first)
+            F8  move it to the trash; in the trash, delete it for good (asks first)
             F10, Esc  close
         """.trimIndent()
 
@@ -1470,9 +1504,10 @@ private fun entryHelp(editing: Boolean) = buildString {
     appendLine("F5  copy the 2FA code (it shows next to the key)")
     if (editing) appendLine("PgUp, PgDn  the older versions, read-only (select and copy; their secrets after F4 Reveal;")
     if (editing) appendLine("            F3 copies the password); PgDn back to the latest to edit and save")
+    if (editing) appendLine("F6  purge: the older versions go with the old item to the trash; a new one keeps the latest")
     if (editing) appendLine("F7  attach a file: encrypted into the vault right away")
     else appendLine("F7  attach a file: encrypted into the vault when you save (a click on it: don't)")
-    if (editing) appendLine("F8  delete the entry with its history (asks first)")
+    if (editing) appendLine("F8  move the entry, with its history, to the trash")
     append("F10, Esc  cancel")
 }
 
@@ -1501,8 +1536,9 @@ private fun itemHelp(model: ItemFormModel) = buildString {
     if (model.entry != null) {
         appendLine("PgUp, PgDn  the older versions, read-only (select and copy; their secrets after F4 Reveal;")
         appendLine(if (model is CardFormModel) "            F3 copies the number, F5 the CVC); PgDn back to the latest to edit and save" else "            PgDn back to the latest to edit and save")
+        appendLine("F6  purge: the older versions go with the old item to the trash; a new one keeps the latest")
     }
-    if (model.entry != null) appendLine("F8  delete it (asks first)")
+    if (model.entry != null) appendLine("F8  move it to the trash")
     append("F10, Esc  cancel")
 }
 

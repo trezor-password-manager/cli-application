@@ -7,6 +7,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
@@ -480,6 +481,44 @@ class GuiTest {
         assertEquals(emptyMap(), WindowPlace(file).columnWidths())
     }
 
+    @Test
+    fun theSearchFieldsCrossClearsIt() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        onNodeWithTag("clear search").assertDoesNotExist()
+        onAllNodes(androidx.compose.ui.test.hasSetTextAction())[0].performTextInput("visa")
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.search == "visa" }
+        waitForIdle()
+        onNodeWithTag("clear search").performClick()
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.search == "" }
+        waitForIdle()
+        onNodeWithTag("clear search").assertDoesNotExist()
+        gui.close()
+    }
+
+    @Test
+    fun saveAsAsksForTheCopysName() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        gui.command(tpm2.app.CommandId.SAVE_AS)
+        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.SaveAs }
+        val ask = gui.ask.value as Ask.SaveAs
+        assertEquals("Personal copy", ask.name)
+        assertEquals(dir.resolve("data").toAbsolutePath().normalize().toString(), ask.folder, "next to it, to start with")
+        waitForIdle()
+        onNodeWithText("A copy of the whole vault, opened by the same Trezors.").assertExists()
+        onNodeWithText("Choose…").assertExists()
+        // Another folder: the copy goes in its vaults/, and the folder among the recent ones.
+        val elsewhere = dir.resolve("usb stick")
+        ask.answer.complete("Archive" to elsewhere.toString())
+        waitUntil(timeoutMillis = 5_000) { gui.message.value?.text?.startsWith("Saved a copy as “Archive” in ") == true }
+        assertEquals(listOf("Archive"), AppFolder(elsewhere).vaults().map { it.info().label })
+        assertEquals(listOf("Personal"), AppFolder(dir.resolve("data")).vaults().map { it.info().label })
+        assertTrue(gui.workspace.config.recent.any { it.path == elsewhere.toAbsolutePath().normalize().toString() })
+        assertEquals(dir.resolve("data").toAbsolutePath().normalize().toString(), gui.workspace.config.recent.first().path, "the next start: as before")
+        gui.close()
+    }
+
     @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     @Test
     fun aColumnsEdgeDraggedMakesItWiderADoubleClickAsItWas() = runComposeUiTest {
@@ -736,7 +775,7 @@ class GuiTest {
         waitForIdle()
         onNodeWithText("▶ Visa").assertExists()
         onNodeWithText("▶ GitHub").assertExists()
-        onNodeWithText("Delete 2 items").assertExists() // the key bar: only that
+        onNodeWithText("Trash 2 items").assertExists() // the key bar: only that
         onNodeWithText("Reveal").assertDoesNotExist()
         gui.command(tpm2.app.CommandId.DELETE) // to the trash: no question
         waitUntil(timeoutMillis = 5_000) { gui.session.list.value.items.isEmpty() }

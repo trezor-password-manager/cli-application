@@ -90,6 +90,7 @@ fun Dialogs(gui: Gui) {
         is Ask.Pin -> PinDialog(shown)
         is Ask.Passphrase -> PassphraseDialog(shown)
         is Ask.Confirm -> ConfirmDialog(shown)
+        is Ask.SaveAs -> SaveAsDialog(shown)
         null -> busy?.let { BusyDialog(gui, it) }
     }
     if (ask == null && busy == null) {
@@ -190,6 +191,56 @@ private fun PassphraseDialog(ask: Ask.Passphrase) {
             )
             LookButton(if (shown) "Hide" else "Show", { shown = !shown })
         }
+    }
+    LaunchedEffect(ask) { runCatching { focus.requestFocus() } }
+}
+
+@Composable
+private fun SaveAsDialog(ask: Ask.SaveAs) {
+    val name = remember(ask) { TextFieldState(ask.name, androidx.compose.ui.text.TextRange(0, ask.name.length)) }
+    val folder = remember(ask) { TextFieldState(ask.folder) }
+    val focus = remember { FocusRequester() }
+    val ready = name.text.isNotBlank() && folder.text.isNotBlank()
+    val ok = { if (ready) ask.answer.complete(name.text.toString().trim() to folder.text.toString().trim()) }
+    @Composable
+    fun field(state: TextFieldState, modifier: Modifier) = androidx.compose.foundation.text.BasicTextField(
+        state,
+        lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        decorator = lookDecorator(),
+        modifier = modifier,
+    )
+    LookDialog(
+        "Save as",
+        onDismiss = { ask.answer.complete(null) },
+        keys = listOf(
+            DialogKey("Esc", "Cancel") { ask.answer.complete(null) },
+            DialogKey("Enter", "Save", primary = true, positive = true, enabled = ready, onClick = { ok() }),
+        ),
+    ) {
+        Text("A copy of the whole vault, opened by the same Trezors.")
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Name", Modifier.width(60.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            field(name, Modifier.width(420.dp).focusRequester(focus))
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Folder", Modifier.width(60.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            field(folder, Modifier.width(330.dp))
+            Spacer(Modifier.width(6.dp))
+            LookButton("Choose…", {
+                val start = java.io.File(tpm2.app.expandHome(folder.text.toString().ifBlank { "~" }))
+                chooseFolder("Folder for the copy", if (start.isDirectory) start else java.io.File(System.getProperty("user.home")))
+                    ?.let { path -> folder.edit { replace(0, length, path) } }
+            })
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "It goes in the folder's vaults/, as the vault window's Folder finds it.",
+            Modifier.padding(start = 60.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+        )
     }
     LaunchedEffect(ask) { runCatching { focus.requestFocus() } }
 }

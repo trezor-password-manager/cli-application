@@ -60,11 +60,15 @@ fun VaultWindow(gui: Gui, model: VaultChoiceModel) {
         "Open a vault",
         onDismiss = { gui.chooseAction(VaultChoiceModel.Action.CANCEL) },
         keys = model.keys.map { k ->
-            DialogKey("F${k.fKey}", k.label, enabled = k.action != VaultChoiceModel.Action.OPEN || state.row != null,
+            DialogKey("F${k.fKey}", k.label, enabled = when (k.action) {
+                VaultChoiceModel.Action.OPEN -> state.row != null
+                VaultChoiceModel.Action.CLEAR_HISTORY -> model.canClearHistory
+                else -> true
+            },
                 primary = k.action == VaultChoiceModel.Action.OPEN, positive = k.action == VaultChoiceModel.Action.OPEN) { gui.chooseAction(k.action) }
         },
-        maxWidth = 860.dp,
-        minWidth = 800.dp, // the keys in one line
+        maxWidth = 1100.dp,
+        minWidth = 940.dp, // the keys in one line
         onKey = { event -> vaultKey(gui, model, event) },
     ) {
         Text("Trezors", fontWeight = FontWeight.Bold)
@@ -146,9 +150,12 @@ private fun VaultTable(gui: Gui, model: VaultChoiceModel, state: VaultChoiceMode
     LaunchedEffect(state.selected) { if (state.rows.isNotEmpty()) listState.animateScrollToItem(state.selected) }
     Column(Modifier.fillMaxWidth().border(1.dp, colors.outlineVariant, Look.corner).padding(4.dp)) {
         Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
-            Text("Vault", Modifier.weight(1f), fontWeight = FontWeight.Bold)
-            Text("ID", Modifier.width(90.dp), fontWeight = FontWeight.Bold)
-            Text("Trezors", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+            Text("Vault", Modifier.width(200.dp), fontWeight = FontWeight.Bold)
+            Text("ID", Modifier.width(80.dp), fontWeight = FontWeight.Bold)
+            Text("Trezors", Modifier.width(140.dp), fontWeight = FontWeight.Bold)
+            Text("Created", Modifier.width(95.dp), fontWeight = FontWeight.Bold)
+            Text("Changed", Modifier.width(135.dp), fontWeight = FontWeight.Bold)
+            Text("Path", Modifier.weight(1f), fontWeight = FontWeight.Bold)
         }
         LazyColumn(Modifier.fillMaxWidth().heightIn(min = 60.dp, max = 240.dp), state = listState) {
             itemsIndexed(state.rows) { i, row ->
@@ -163,10 +170,15 @@ private fun VaultTable(gui: Gui, model: VaultChoiceModel, state: VaultChoiceMode
                         }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                 ) {
-                    Text(row.name, Modifier.weight(1f), color = if (row.available) p.available else colors.onSurface,
+                    Text(row.name, Modifier.width(200.dp).padding(end = 8.dp), color = if (row.available) p.available else colors.onSurface,
                         fontWeight = if (row.available) FontWeight.Bold else null, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(row.vault.id.take(8), Modifier.width(90.dp), color = p.date)
-                    Text(row.trezors, Modifier.weight(1f), color = p.username, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(row.vault.id.take(8), Modifier.width(80.dp), color = p.date)
+                    Text(row.trezors, Modifier.width(140.dp).padding(end = 8.dp), color = p.username, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(row.created, Modifier.width(95.dp), color = p.date, maxLines = 1)
+                    Text(row.changed, Modifier.width(135.dp), color = p.date, maxLines = 1)
+                    // The data folder: its start cut off if it's long (the end tells most).
+                    Text(shortPath(row.folder), Modifier.weight(1f), color = colors.onSurfaceVariant, maxLines = 1,
+                        overflow = TextOverflow.StartEllipsis)
                 }
             }
         }

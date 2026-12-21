@@ -210,7 +210,7 @@ fun LookDialog(
  * [multiLine]: as tall as its lines (one control's height at least).
  */
 @Composable
-fun lookDecorator(label: String? = null, multiLine: Boolean = false): TextFieldDecorator {
+fun lookDecorator(label: String? = null, multiLine: Boolean = false, trailing: (@Composable () -> Unit)? = null): TextFieldDecorator {
     val colors = MaterialTheme.colorScheme
     return TextFieldDecorator { inner ->
         Row(
@@ -222,6 +222,7 @@ fun lookDecorator(label: String? = null, multiLine: Boolean = false): TextFieldD
         ) {
             if (label != null) Text("$label ", color = colors.onSurfaceVariant)
             Box(Modifier.weight(1f)) { inner() }
+            trailing?.invoke()
         }
     }
 }

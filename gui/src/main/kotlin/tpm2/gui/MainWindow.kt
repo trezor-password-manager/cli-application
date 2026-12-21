@@ -306,7 +306,18 @@ private fun SearchField(value: String, enabled: Boolean, modifier: Modifier, foc
         textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
         cursorBrush = SolidColor(colors.primary),
         modifier = modifier.height(Look.controlHeight).focusRequester(focus),
-        decorator = lookDecorator(),
+        // Something typed: a small ✕ inside, at the end, clears it.
+        decorator = lookDecorator(trailing = if (field.text.isEmpty()) null else ({
+            Text(
+                "✕",
+                Modifier.padding(start = 6.dp)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(enabled = enabled) { field.clearText(); runCatching { focus.requestFocus() } }
+                    .padding(horizontal = 2.dp)
+                    .testTag("clear search"),
+                color = colors.onSurfaceVariant, fontSize = MaterialTheme.typography.bodySmall.fontSize,
+            )
+        })),
     )
 }
 
