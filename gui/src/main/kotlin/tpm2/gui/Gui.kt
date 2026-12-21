@@ -1247,6 +1247,7 @@ class Gui(
         clipboard.clearAfterSeconds = settings.clipboardSeconds.toLong()
         AppLog.debug(settings.debugLog)
         serveBrowsers(settings.browser)
+        session.searchWith(tpm2.app.SearchOptions(settings.searchWholeWords, settings.searchHistory))
     }
 
     /** Where browser extensions connect, while Tools › This computer › Browser extensions is on. */
@@ -1411,6 +1412,9 @@ class Gui(
             once and shown when revealed.
             Show the time: the list's Modified column to the minute.
             Show details: the selected item under the list; off, the list takes the room.
+            Search whole words only: git doesn't find github; off, parts of words match too.
+            Search previous versions: an item shows if an older version matches (its title,
+            username, URLs, public note); handy for a renamed login or an old address.
             Clear copied passwords: seconds a copied password stays in the clipboard (${Settings.MIN_CLIPBOARD_SECONDS}–${Settings.MAX_CLIPBOARD_SECONDS}).
             Debug detail: more in the log, to find a problem; never secrets.
             Browser extensions: an extension may pair (you allow it), then ask for the logins of the
