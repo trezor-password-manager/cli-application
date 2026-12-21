@@ -55,6 +55,21 @@ class RevealModelTest {
     }
 
     @Test
+    fun inTheTrashItIsDeletedForGoodAndNotEdited() = runBlocking {
+        val id = session.add(NewItem(ItemKind.LOGIN, "GitHub", Secret("pw1")))!!
+        assertTrue(session.trash(id))
+        val entry = session.vault!!.entries.single { it.id == id }
+        session.reveal(id)!!.use { revealed ->
+            val model = RevealModel(session, entry, revealed, privacy = true)
+            val keys = model.keys.map { "F${it.fKey} ${it.label}" }
+            assertTrue("F8 Delete for good" in keys && keys.none { it.startsWith("F4") }, keys.toString())
+            assertEquals("Delete “GitHub” for good, with its history?\nThis cannot be undone.", model.deleteQuestion)
+            assertTrue(model.delete())
+            assertTrue(session.vault!!.entries.none { it.id == id }, "gone for good")
+        }
+    }
+
+    @Test
     fun versionsAreShownMaskedPagedAndCopied() = runBlocking {
         val id = session.add(NewItem(ItemKind.LOGIN, "GitHub", Secret("pw1"), username = "pavel"))!!
         session.edit(id, ItemChanges(password = "pw2", totp = "JBSWY3DPEHPK3PXP"))
@@ -65,7 +80,7 @@ class RevealModelTest {
             assertEquals("Changed: password, 2FA key", model.changes)
             val rows = model.rows.associate { it.name to it.value }
             assertEquals("•".repeat(12), rows["Password"], "masked")
-            assertEquals(listOf("F2 Show", "F3 Copy password", "F4 Edit", "F5 Copy code", "F6 Copy user", "F8 Delete", "F10 Close"), model.keys.map { "F${it.fKey} ${it.label}" })
+            assertEquals(listOf("F2 Show", "F3 Copy password", "F4 Edit", "F5 Copy code", "F6 Copy user", "F8 Trash", "F10 Close"), model.keys.map { "F${it.fKey} ${it.label}" })
             model.toggleHidden()
             assertEquals("pw2", model.rows.single { it.name == "Password" }.value)
             model.page(-1)

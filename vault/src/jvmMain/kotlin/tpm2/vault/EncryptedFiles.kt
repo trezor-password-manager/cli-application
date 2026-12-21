@@ -136,3 +136,26 @@ private fun moveAtomically(from: Path, to: Path) {
         Files.move(from, to, REPLACE_EXISTING)
     }
 }
+
+/**
+ * Saves a copy of the whole vault (in [from]) as a new vault named [label] in [app] (see
+ * [Vault.copyTo]): the records, and the files' encrypted content copied as it is. No confirmation
+ * on the Trezor. The copy, open (close it when done); nothing is left of it if copying fails.
+ */
+fun Vault.saveAs(app: AppFolder, from: VaultFolder, label: String, progress: (done: Int, total: Int) -> Unit = { _, _ -> }): Vault {
+    val copy = copyTo(label) { id -> app.vault(id).storage() }
+    val to = app.vault(copy.id)
+    try {
+        val ids = files.map { it.id }.filter { Files.exists(from.encryptedFile(it)) }
+        ids.forEachIndexed { i, id ->
+            to.filesDir.createDirectories()
+            Files.copy(from.encryptedFile(id), to.encryptedFile(id), REPLACE_EXISTING)
+            progress(i + 1, ids.size)
+        }
+        return copy
+    } catch (e: Exception) {
+        copy.close()
+        to.path.toFile().deleteRecursively()
+        throw e
+    }
+}

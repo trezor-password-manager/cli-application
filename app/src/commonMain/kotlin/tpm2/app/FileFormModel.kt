@@ -38,7 +38,7 @@ class FileFormModel(private val session: AppSession, file: FileEntry) {
             FormKey(Action.REIMPORT, 4, "Re-import"),
             if (file.path != null) FormKey(Action.RESTORE, 5, "Restore") else null,
             if (status == FileStatus.CHANGED) FormKey(Action.UPDATE, 6, "Update") else null,
-            FormKey(Action.DELETE, 8, "Delete", danger = true),
+            FormKey(Action.DELETE, 8, if (file.trashed) "Delete for good" else "Trash", danger = true),
             FormKey(Action.CANCEL, 10, "Cancel"),
         )
     }
@@ -92,8 +92,14 @@ class FileFormModel(private val session: AppSession, file: FileEntry) {
     }
 
     /** Deletes it, with its encrypted content (asking first is the front end's). */
+    /** What to ask before [delete]: in the trash, it's for good; `null`: nothing (to the trash). */
+    val deleteQuestion: String? get() =
+        if (now.file.trashed) "Delete “${now.file.name}” for good?\nThis cannot be undone." else null
+
+    /** To the trash; in the trash, for good (ask [deleteQuestion] first). */
     fun delete(): Boolean {
-        if (!session.trash(now.file.id)) return false // to the trash: restored from there, or deleted for good
+        val done = if (now.file.trashed) session.delete(now.file.id) else session.trash(now.file.id) // the trash: restored from there, or deleted for good
+        if (!done) return false
         stateFlow.value = now.copy(done = true, deleted = true)
         return true
     }

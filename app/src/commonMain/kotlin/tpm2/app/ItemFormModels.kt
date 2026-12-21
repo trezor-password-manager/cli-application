@@ -31,7 +31,7 @@ sealed class ItemFormModel(
     protect: Boolean,
     private val already: Revealed?,
 ) {
-    enum class Action { HELP, SAVE, REVEAL, SHOW, HIDE, COPY_SECRET, COPY_SECOND, DELETE, CANCEL }
+    enum class Action { HELP, SAVE, REVEAL, SHOW, HIDE, COPY_SECRET, COPY_SECOND, PURGE, DELETE, CANCEL }
 
     /**
      * An older version shown in place of the form, read-only (to look at, or copy from): the
@@ -78,7 +78,8 @@ sealed class ItemFormModel(
                 privacy -> if (masked) FormKey(Action.SHOW, 4, "Show") else FormKey(Action.HIDE, 4, "Hide")
                 else -> null
             },
-            if (!isNew) FormKey(Action.DELETE, 8, "Delete", danger = true) else null,
+            purgeKey,
+            if (!isNew) FormKey(Action.DELETE, 8, "Trash", danger = true) else null,
             FormKey(Action.CANCEL, 10, "Cancel"),
         )
 
@@ -92,8 +93,12 @@ sealed class ItemFormModel(
                 else -> null
             },
             if (kind == ItemKind.CARD && shown(ItemFields.CVV).isNotEmpty()) FormKey(Action.COPY_SECOND, 5, "Copy CVC") else null,
+            purgeKey,
             FormKey(Action.CANCEL, 10, "Cancel"),
         )
+
+        /** Several versions: F6 purges the older ones (a new item from the latest, the old one to the trash). */
+        private val purgeKey: FormKey<Action>? get() = if (!isNew && versions > 1) FormKey(Action.PURGE, 6, "Purge") else null
     }
 
     protected val stateFlow = MutableStateFlow(State(isNew = entry == null, protect = protect, masked = privacy, revealed = entry == null, privacy = privacy, kind = kind))
@@ -282,6 +287,17 @@ sealed class ItemFormModel(
         val deleted = session.trash(entry.id) // to the trash: restored from there, or deleted for good
         if (deleted) stateFlow.value = now.copy(done = true)
         return deleted
+    }
+
+    /** What to ask before [purge]. */
+    fun purgeQuestion(): String? = entry?.let(session::purgeQuestion)
+
+    /** Purges the older versions ([AppSession.purgeHistory]); the form closes then. Whether it did. */
+    suspend fun purge(): Boolean {
+        val entry = entry ?: return false
+        session.purgeHistory(entry.id, revealed ?: already) ?: return false
+        stateFlow.value = now.copy(done = true)
+        return true
     }
 
     /** Done with it: wipes the secrets revealed here. */

@@ -496,6 +496,11 @@ internal class EntryDialog(
             EntryFormModel.Action.HIDE, EntryFormModel.Action.SHOW -> model.toggleMask()
             EntryFormModel.Action.COPY_CODE -> model.copyCode()
             EntryFormModel.Action.COPY_PASSWORD -> model.copyPassword() // an older version's
+            EntryFormModel.Action.PURGE -> {
+                val question = model.purgeQuestion() ?: return
+                if (!confirm(gui, "Purge older versions", question)) return
+                act { model.purge() }
+            }
             EntryFormModel.Action.ATTACH -> chooseAttachment()?.let { source ->
                 act { model.attach(source) }
                 draw()
@@ -542,8 +547,9 @@ internal class EntryDialog(
                 "F5" to "copy the 2FA code (it shows next to the key)",
                 if (editing) "F7" to "attach a file: encrypted into the vault right away, like\nNew › File in the list; Enter or a click on its name opens it"
                 else "F7" to "attach a file: encrypted into the vault when you save\n(Enter or a click on it: don't attach it after all)",
-                if (editing) "F8" to "delete the entry with its history (asks first)" else null,
+                if (editing) "F8" to "move the entry, with its history, to the trash" else null,
                 if (editing) "PgUp, PgDn" to "older and newer versions, read-only (F3 copies an\nolder password once revealed); back at the latest: the form" else null,
+                if (editing) "F6" to "purge: the older versions go to the trash with the old\nitem; a new one keeps the latest (asks first)" else null,
                 "F10, Esc" to "cancel",
             ), keys = true))
         }
@@ -661,7 +667,12 @@ internal class RevealDialog(
             RevealModel.Action.EDIT -> model.then(RevealModel.Next.EDIT)
             RevealModel.Action.COPY_SECOND -> model.copySecond()
             RevealModel.Action.COPY_USER -> model.copyUser()
-            RevealModel.Action.DELETE -> model.delete() // to the trash: no question
+            // To the trash: no question; in the trash, for good: asked first.
+            RevealModel.Action.DELETE -> {
+                val question = model.deleteQuestion
+                if (question != null && !confirmDelete(textGUI as WindowBasedTextGUI, "Delete for good", question)) return
+                model.delete()
+            }
             RevealModel.Action.ALL_VERSIONS -> model.then(RevealModel.Next.ALL)
             RevealModel.Action.CLOSE -> return cancel()
         }
@@ -820,8 +831,12 @@ internal class FileDialog(
             FileFormModel.Action.REIMPORT -> chooseSource(file)?.let { source -> act { model.reimport(source) } }
             FileFormModel.Action.RESTORE -> act { model.restore() }
             FileFormModel.Action.UPDATE -> act { model.reimport(null) }
-            FileFormModel.Action.DELETE ->
-                model.delete() // to the trash: no question
+            // To the trash: no question; in the trash, for good: asked first.
+            FileFormModel.Action.DELETE -> {
+                val question = model.deleteQuestion
+                if (question != null && !confirmDelete(textGUI as WindowBasedTextGUI, "Delete for good", question)) return
+                model.delete()
+            }
             FileFormModel.Action.CANCEL -> return cancel()
         }
         draw()
@@ -853,7 +868,7 @@ internal class FileDialog(
                 "F4" to "re-import: a file you choose becomes the content",
                 "F5" to "restore: decrypt it back to where it came from (confirm)",
                 "F6" to "update: import the changed file there again",
-                "F8" to "delete it from the vault (asks first)",
+                "F8" to "to the trash; there, delete it for good (asks first)",
                 "F10, Esc" to "close",
             ), keys = true))
         }
@@ -987,6 +1002,52 @@ internal class TextInputDialog(title: String, label: String, initial: String = "
     }
 }
 
+/**
+ * Vault › Save as: the copy's name, and the folder it goes in (a data folder: the copy is in its
+ * `vaults/`), typed or chosen (F3). The name and the folder, trimmed.
+ */
+internal class SaveAsDialog(name: String, folder: String) : ResultDialog<Pair<String, String>>("Save as") {
+    override val widthPercent = 0
+
+    init {
+        val nameField = field(name)
+        val folderField = EditField(TerminalSize(44, 1), folder)
+        val error = ErrorLabel()
+        val ok = {
+            when {
+                nameField.text.isBlank() -> error.text = "Type a name."
+                folderField.text.isBlank() -> error.text = "Type or choose a folder (F3)."
+                else -> finish(nameField.text.trim() to folderField.text.trim())
+            }
+        }
+        val browse = {
+            val start = java.nio.file.Path.of(tpm2.app.expandHome(folderField.text.ifBlank { "~" }))
+            FolderChooserDialog("Folder for the copy", if (java.nio.file.Files.isDirectory(start)) start else downloadsOrHome())
+                .showDialog(textGUI as WindowBasedTextGUI)?.let { folderField.text = it.toString(); folderField.takeFocus() }
+            Unit
+        }
+        layout(
+            Panel(LinearLayout(Direction.VERTICAL)).apply {
+                addComponent(hint("A copy of the whole vault, opened by the same Trezors."))
+                addComponent(EmptySpace())
+                addComponent(Form().apply {
+                    row("Name", Colors.title, nameField)
+                    row("Folder", null, Panel(LinearLayout(Direction.HORIZONTAL)).apply {
+                        addComponent(folderField)
+                        addComponent(KeyButton("Browse") { browse() })
+                    })
+                    note(hint("It goes in the folder's vaults/, as Open a folder with vaults finds it."))
+                }, FILL)
+                addComponent(error)
+            },
+            Key(KeyType.F2, "Save", ok),
+            Key(KeyType.F3, "Browse") { browse() },
+            cancelKey(),
+        )
+        defaultAction = ok
+    }
+}
+
 /** Read-only text, closed with F10, Enter or Esc. */
 internal class TextDialog(title: String, body: Component) : ResultDialog<Unit>(title) {
     override val widthPercent = 0
@@ -1046,7 +1107,7 @@ internal fun showHelp(gui: WindowBasedTextGUI) {
             "F4" to "edit (a password's form: F4 reveals it)",
             "F6" to "show one type: all, passwords, cards… (or click one, under Search)",
             "F7, Ins" to "new: the New menu (password, card, seed, file)",
-            "F8, Del" to "delete",
+            "F8, Del" to "move to the trash (View › Show trash: restore, delete for good)",
             "F9" to "this computer's settings (more in Tools; the vault's in Vault)",
             "F10, ^Q" to "quit",
             "/, Esc" to "search (or just type in the list); clear it",

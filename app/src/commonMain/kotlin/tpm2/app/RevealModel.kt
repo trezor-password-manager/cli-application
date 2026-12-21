@@ -65,14 +65,15 @@ class RevealModel(
             ItemKind.SEED -> null // written down, not pasted
             else -> FormKey(Action.COPY_SECRET, 3, "Copy password")
         },
-        FormKey(Action.EDIT, 4, "Edit"),
+        // In the trash: restored to be edited; deleted for good from here.
+        if (entry.trashed) null else FormKey(Action.EDIT, 4, "Edit"),
         when {
             kind == ItemKind.CARD && any(ItemFields.CVV) -> FormKey(Action.COPY_SECOND, 5, "Copy CVC")
             kind == ItemKind.LOGIN && versions.any { it.secret.totp.isNotEmpty() } -> FormKey(Action.COPY_SECOND, 5, "Copy code")
             else -> null
         },
         if (kind == ItemKind.LOGIN) FormKey(Action.COPY_USER, 6, "Copy user") else null,
-        FormKey(Action.DELETE, 8, "Delete", danger = true),
+        FormKey(Action.DELETE, 8, if (entry.trashed) "Delete for good" else "Trash", danger = true),
         if (leftOut > 0) FormKey(Action.ALL_VERSIONS, 9, "All versions") else null,
         FormKey(Action.CLOSE, 10, "Close"),
     )
@@ -222,8 +223,14 @@ class RevealModel(
     }
 
     /** Deletes the entry (asking first is the front end's). */
+    /** What to ask before [delete]: in the trash, it's for good; `null`: nothing (to the trash). */
+    val deleteQuestion: String? get() =
+        if (entry.trashed) "Delete “${entry.title}” for good, with its history?\nThis cannot be undone." else null
+
+    /** To the trash; in the trash, for good (ask [deleteQuestion] first). */
     fun delete(): Boolean {
-        if (!session.trash(entry.id)) return false // to the trash: restored from there, or deleted for good
+        val done = if (entry.trashed) session.delete(entry.id) else session.trash(entry.id) // the trash: restored from there, or deleted for good
+        if (!done) return false
         stateFlow.value = now.copy(next = Next.DELETED, closed = true)
         return true
     }

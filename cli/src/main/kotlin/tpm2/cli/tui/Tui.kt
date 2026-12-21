@@ -437,6 +437,7 @@ private class TuiApp(
                 highlight = { f -> if (Path(f) == openIn && open != null) open else workspace.lastVault(AppFolder(Path(f))) },
                 trezors = { device.connectedTrezors() },
                 cancelLabel = if (startup && vault == null) "Quit" else "Cancel",
+                clearRecent = { workspace.clearRecent(AppFolder(openIn)).map { it.toAbsolutePath().normalize().toString() } },
             )).showDialog(gui)
             if (choice == null) {
                 if (startup && vault == null) window.close()
@@ -641,6 +642,7 @@ private class TuiApp(
         when (id) {
             CommandId.OPEN_VAULT -> chooseVault()
             CommandId.IMPORT -> import()
+            CommandId.SAVE_AS -> saveAs()
             CommandId.SYNC_NOW -> session.syncNow()
             CommandId.LOCK -> lock()
             CommandId.VAULT_SETTINGS -> editSettings(SettingsPage.VAULT)
@@ -1059,6 +1061,15 @@ private class TuiApp(
     }
 
     /** Imports an export from another password manager: new entries are added, changed ones get a new version. */
+    /** Vault › Save as: a copy of the vault, under a name asked for. */
+    private fun saveAs() {
+        if (vault == null) return
+        val (name, folder) = SaveAsDialog(session.copyName, session.dataFolder.orEmpty()).showDialog(gui) ?: return
+        val saved = act { saveAs(name, folder) } ?: return
+        // The folder among the recent ones: the vault dialog shows it.
+        if (saved.isNotEmpty()) workspace.known(tpm2.vault.AppFolder(java.nio.file.Path.of(tpm2.app.expandHome(folder)).toAbsolutePath().normalize()))
+    }
+
     private fun import() {
         if (vault == null) return
         val file = files.openFile(

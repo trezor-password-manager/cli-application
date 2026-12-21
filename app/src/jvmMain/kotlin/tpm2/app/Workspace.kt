@@ -54,6 +54,15 @@ class Workspace(private val file: AppConfigFile = AppConfigFile()) {
     /** Remembers that [vaultId] in [folder] was opened (or only [folder] was chosen, if `null`). */
     fun opened(folder: AppFolder, vaultId: String?) = update(config.opened(key(folder), vaultId))
 
+    /** Remembers [folder] among the recent ones, after the one in use (see [AppConfig.known]). */
+    fun known(folder: AppFolder) = update(config.known(key(folder)))
+
+    /** Forgets the recent folders but [keep]; the ones left, as [recentFolders]. */
+    fun clearRecent(keep: AppFolder): List<Path> {
+        update(config.clearRecent(key(keep)))
+        return recentFolders
+    }
+
     fun saveSettings(settings: Settings) = update(config.copy(settings = settings))
 
     /** Where the vault in [folder] is synced to: every place, if its sync is on; else nowhere. */

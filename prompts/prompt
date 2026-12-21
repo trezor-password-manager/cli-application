@@ -1,28 +1,57 @@
-add right click action to textfields with copy, paste, clear
 
-change F6 to submenus, Record {Passwords| Files| Seeds | Cards}
+//in multiselection add deselect all, allow select range with shift
+
+//in gui allow to drag column widths, remember it as window position
+
+//remove f6 filter from gui ( we have it in menu )
+
+//in tools, this computer add checkbox "search match whole words only" and search in previous versions
+
+
+
+//in edit, add purge versions (between pgupdown) it would create new record from last version and trash current one
+//
+// rename "delete" to "trash", when in reveal in trash, rename delete to delete for good, remove edit
+
+// add small clear button inside search textfield in gui only
+
+//in vault make new menu entry save as, which would create copy of whole vault, we use same trezor here, so no re-crypting
+
+
+====================================================================
+//open vault should show date created and changed. path as last column which can stretch then
+// can be improved
+
+in vault add new entry "merge with vault" so user can select another vault and, which should show how many new items, how may updates and deletes, updates should honor timestamps, user should
+choose for each group (new, update, delete) what should be merged
+
+add "save as new" button to items (except files) only in edit dialogs, which create new item from opened, without versions
+
+if there is totp, we should show it in browser (add new "code" button with countdown timer)
+
+make context menu to work with keyboard
+
+in this computer, can we show when browser was paired?
+
+can we automate tpm2 browser install somehow?
+
+ Open in the sidebar can be removed when we are in sidebar, it can be stoppped by cross in top, there is still
+ rather big  header with only "tpm2" and then below we have
+ Trezor Password Manager
+ Trezor “Black belt 3” · black-belt2
+ i would change first line to second and remove second
+
+in this computer add "ask passphrase" checkbox
 
 
 
 
-1.when closing dialog with unsaved edits, we should show confirmation (i think we already do jus not sure if everywhere)
 
-2.when showing dialog with revealed secrets, we should use red border
 
-3.when deleting password, use red text in dialog and F2 menu
 
-4.add show time checkbox in setting, when on, we show time in main table
 
-5.add clear clipboard timeout to settings, show disappearing notification
 
-6.show footer indicator, when there is sync in progress
 
-7.change tpm2 header to Trezor Password Manager and move - "passwords" | "files" below search
-
-8.in settings general, add f1 help, move and review help texts, simplify
-  move line "files Vaults" to selected vault to the top
-
-9. General tab, add debug log checkbox (unless it breaks logic)
 
 
 

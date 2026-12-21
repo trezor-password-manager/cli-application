@@ -156,6 +156,29 @@ class AppSession(private val ports: AppPorts) {
         return true
     }
 
+    /** What Vault › Save as suggests for the copy's name. */
+    val copyName: String get() = vault?.label?.takeIf { it.isNotEmpty() }?.let { "$it copy" } ?: "Vault copy"
+
+    /**
+     * Vault › Save as: a copy of the whole open vault as a new one named [label] (its entries with
+     * their history, the trash, the files), next to it; the same Trezors open it, so nothing asks the
+     * Trezor. In the data folder [folder] (`null`: the open vault's). Not synced anywhere until set
+     * up there. The open vault stays open. The copy's ID.
+     */
+    suspend fun saveAs(label: String, folder: String? = null): String? {
+        val vault = vault ?: return null
+        val source = source ?: return null
+        val name = label.trim().ifEmpty { copyName }
+        val where = folder?.trim()?.takeIf { it.isNotEmpty() && it != source.dataFolder }
+        val id = attempt { ports.tasks.run("Saving a copy as “$name”…") { source.saveAs(vault, name, where) } } ?: return null
+        appLog.info { "vault ${vault.id.take(8)}: saved as ${id.take(8)}" + (where?.let { " in $it" } ?: "") }
+        ports.notices.info("Saved a copy as “$name”" + (where?.let { " in $it" } ?: "") + ": Vault › Open or change vault opens it")
+        return id
+    }
+
+    /** Where the open vault is: its data folder (Save as offers it); `null`: none open. */
+    val dataFolder: String? get() = source?.dataFolder
+
     /** Closes the open vault, wiping its keys (a change waiting to be synced is pushed first). */
     fun lock() {
         stopSync()
@@ -464,6 +487,38 @@ class AppSession(private val ports: AppPorts) {
     /** Item [id]'s versions, oldest first, their public fields only (no Trezor); empty if it can't be read. */
     fun publicHistory(id: String): List<tpm2.vault.Version> =
         runCatching { vault?.publicHistory(id) }.getOrNull().orEmpty()
+
+    /** What to ask before [purgeHistory] of [entry]. */
+    fun purgeQuestion(entry: tpm2.vault.Entry): String = buildString {
+        val older = entry.versions - 1
+        append("“${entry.title}” starts afresh with only its latest version: a new item, with its attached files.\n")
+        append("The old one, with its ${if (older == 1) "older version" else "$older older versions"}, goes to the trash (restore it from there, or delete it for good).")
+        if (entry.protected) append("\nThe latest secrets are copied: confirm on the Trezor if they aren't revealed yet.")
+    }
+
+    /**
+     * Purges item [id]'s history ([Vault.purgeHistory]): a new item with its latest version, the old
+     * one to the trash. [revealed]: its secrets, if revealed already (else they're revealed now: the
+     * Trezor confirms, if protected). The new item's ID, shown selected; `null` if it didn't happen.
+     */
+    suspend fun purgeHistory(id: String, revealed: Revealed?): String? {
+        val vault = vault ?: return null
+        val entry = item(id) ?: return null
+        val latest = publicHistory(id).lastOrNull() ?: return null
+        var own: Revealed? = null
+        val secrets = revealed?.takeIf { it.versions.lastOrNull()?.modified == latest.modified }
+            ?: reveal(id).also { own = it }
+            ?: return null
+        try {
+            val fresh = attempt { ports.tasks.run("Purging the history of “${entry.title}”…") { vault.purgeHistory(id, secrets) } } ?: return null
+            appLog.info { "entry ${id.take(8)}: history purged (${entry.versions} versions): now ${fresh.id.take(8)}" }
+            showItem(fresh.id)
+            ports.notices.info("“${entry.title}” starts afresh; the old one, with its history, is in the trash")
+            return fresh.id
+        } finally {
+            own?.close()
+        }
+    }
 
     /** Deletes item [id] for good (an entry with its history, or an encrypted file); asking first is the front end's. */
     fun delete(id: String): Boolean {

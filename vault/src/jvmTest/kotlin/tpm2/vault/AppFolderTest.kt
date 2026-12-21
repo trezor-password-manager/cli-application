@@ -27,6 +27,56 @@ class AppFolderTest {
     }
 
     @Test
+    fun saveAsCopiesTheWholeVaultWithoutTheTrezor() {
+        val source = dir.resolve("scan.pdf").also { it.writeText("scanned") }
+        val (originalId, copyId, entryId) = folder.createVault(device, "Personal").use { v ->
+            val e = v.add("GitHub", "pavel", "https://github.com", Secret("pw1"))
+            v.edit(e.id, password = "pw2")
+            v.importFile(folder.vault(v.id), source, entryId = e.id)
+            v.add("Old", "", "", Secret("x")).also { v.setTrashed(it.id, true) }
+            val before = device.confirmations
+            val copyId = v.saveAs(folder, folder.vault(v.id), "Personal copy").use { c ->
+                assertEquals("Personal copy", c.label)
+                c.id
+            }
+            assertEquals(before, device.confirmations, "no confirmation on the Trezor")
+            Triple(v.id, copyId, e.id)
+        }
+        assertNotEquals(originalId, copyId)
+        assertEquals("Personal copy", folder.vault(copyId).info().label)
+        assertEquals("Personal", folder.vault(originalId).info().label, "the original as it was")
+        folder.open(VaultLocation.Found(folder.vault(copyId)), device).use { c ->
+            assertEquals(listOf("GitHub", "Old"), c.entries.map { it.title }.sorted(), "the trash too")
+            assertEquals(listOf("pw1", "pw2"), c.reveal(entryId).versions.map { it.secret.password }, "with its history")
+            val file = c.files.single()
+            val out = dir.resolve("out.pdf")
+            c.exportFile(folder.vault(copyId), file.id, out)
+            assertEquals("scanned", out.readText(), "the file's content copied")
+            c.edit(entryId, title = "GitHub 2")
+        }
+        folder.open(VaultLocation.Found(folder.vault(originalId)), device).use { v ->
+            assertEquals("GitHub", v.entry(entryId).title, "a change to the copy isn't in the original")
+        }
+    }
+
+    @Test
+    fun purgingAnEntrysHistoryKeepsItsLatestVersionAndFiles() {
+        folder.createVault(device).use { v ->
+            val e = v.add("GitHub", "pavel", "https://github.com", Secret("pw1", note = "codes"), publicNote = "work")
+            v.edit(e.id, password = "pw2")
+            v.importFile(folder.vault(v.id), dir.resolve("key.txt").also { it.writeText("k") }, entryId = e.id)
+            val fresh = v.purgeHistory(e.id, v.reveal(e.id))
+            assertEquals(1, fresh.versions)
+            assertEquals("GitHub" to "work", fresh.title to fresh.publicNote)
+            assertEquals(Secret("pw2", note = "codes"), v.reveal(fresh.id).latest.secret)
+            assertEquals(listOf("key.txt"), v.attachedFiles(fresh.id).map { it.name }, "its files moved over")
+            assertTrue(v.entries.single { it.id == e.id }.trashed, "the old one in the trash")
+            assertEquals(2, v.entries.single { it.id == e.id }.versions, "with its history")
+            assertFailsWith<IllegalArgumentException> { v.purgeHistory(fresh.id, v.reveal(e.id)) }
+        }
+    }
+
+    @Test
     fun severalVaultsNeedASelector() {
         val a = folder.createVault(device).use { it.id }
         val b = folder.createVault(device).use { it.id }
