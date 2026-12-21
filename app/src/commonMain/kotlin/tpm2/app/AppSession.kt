@@ -10,6 +10,8 @@ import tpm2.vault.ImportPlan
 import tpm2.vault.importer.BitwardenImport
 import tpm2.vault.ItemFields
 import tpm2.vault.ItemKind
+import tpm2.vault.MergeGroup
+import tpm2.vault.MergePlan
 import tpm2.vault.Revealed
 import tpm2.vault.Secret
 import tpm2.vault.Vault
@@ -174,6 +176,42 @@ class AppSession(private val ports: AppPorts) {
         appLog.info { "vault ${vault.id.take(8)}: saved as ${id.take(8)}" + (where?.let { " in $it" } ?: "") }
         ports.notices.info("Saved a copy as “$name”" + (where?.let { " in $it" } ?: "") + ": Vault › Open or change vault opens it")
         return id
+    }
+
+    /**
+     * Vault › Merge with vault: the copies of the open vault (made with Save as, or copies of those)
+     * in the data folders [folders] and ([withOwn]) the open vault's own; no Trezor. `null`: none
+     * open, or failed.
+     */
+    suspend fun mergeCopies(folders: List<String>, withOwn: Boolean = true): List<VaultCopy>? {
+        val vault = vault ?: return null
+        val source = source ?: return null
+        val all = ((if (withOwn) listOfNotNull(source.dataFolder) else emptyList()) + folders).distinct()
+        return attempt { ports.tasks.run("Looking for copies of this vault…") { source.copies(vault, all) } }
+    }
+
+    /** What merging [copy] into the open vault would do (nothing changes yet); `null` if it can't be read. */
+    suspend fun previewMerge(copy: VaultCopy): MergePlan? {
+        val vault = vault ?: return null
+        val source = source ?: return null
+        val plan = attempt { ports.tasks.run("Comparing “${copy.label.ifEmpty { copy.id.take(8) }}” with this vault…") { source.planMerge(vault, copy) } } ?: return null
+        appLog.info {
+            "merge preview from ${copy.id.take(8)}: " + MergeGroup.entries.joinToString { "${plan.count(it)} ${it.name.lowercase()}" } + ", ${plan.kept} kept"
+        }
+        return plan
+    }
+
+    /** Merges the [groups] of [plan] from [copy] into the open vault (written once). Whether it did. */
+    suspend fun merge(copy: VaultCopy, plan: MergePlan, groups: Set<MergeGroup>): Boolean {
+        val vault = vault ?: return false
+        val source = source ?: return false
+        val chosen = groups.filter { plan.count(it) > 0 }.toSet()
+        if (chosen.isEmpty()) return false
+        val name = plan.fromLabel.ifEmpty { copy.id.take(8) }
+        attempt { ports.tasks.run("Merging “$name”…") { source.merge(vault, copy, plan, chosen) } } ?: return false
+        refresh()
+        ports.notices.info("Merged from “$name”: " + MergeGroup.entries.filter { it in chosen }.joinToString { "${plan.count(it)} ${it.title.lowercase()}" })
+        return true
     }
 
     /** Where the open vault is: its data folder (Save as offers it); `null`: none open. */

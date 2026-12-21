@@ -60,6 +60,59 @@ class AppFolderTest {
     }
 
     @Test
+    fun aCopyIsMergedBackByGroupsHonouringWhenThingsChanged() {
+        folder.createVault(device, "Main").use { main ->
+            val here = folder.vault(main.id)
+            val a = main.add("Bank", "", "", Secret("pw1")).id
+            val b = main.add("Old shop", "", "", Secret("x")).id
+            val c = main.add("Mail", "", "", Secret("m1")).id
+            val d = main.add("Forum", "", "", Secret("f1")).id
+            val copyId = main.saveAs(folder, here, "Laptop").use { copy ->
+                copy.edit(a, password = "pw2") // updated there
+                copy.add("New site", "", "", Secret("n"))
+                copy.importFile(folder.vault(copy.id), dir.resolve("scan.pdf").also { it.writeText("scanned") })
+                copy.setTrashed(b, true) // deleted there
+                copy.edit(c, password = "m2") // changed there, then here later: kept
+                copy.setTrashed(d, true) // trashed there, then changed here later: kept
+                copy.id
+            }
+            Thread.sleep(5)
+            main.edit(c, password = "m3")
+            main.edit(d, password = "f2")
+            val there = folder.vault(copyId)
+            val before = device.confirmations
+            val plan = main.planMerge(there)!!
+            assertEquals("Laptop", plan.fromLabel)
+            assertEquals(listOf("New site", "scan.pdf"), plan.items.getValue(MergeGroup.NEW).map { it.title })
+            assertEquals(listOf("Bank"), plan.items.getValue(MergeGroup.UPDATED).map { it.title })
+            assertEquals(listOf("Old shop"), plan.items.getValue(MergeGroup.DELETED).map { it.title })
+            assertEquals(1, plan.kept, "Mail: changed here later")
+
+            assertEquals(3, main.merge(plan, setOf(MergeGroup.NEW, MergeGroup.UPDATED), there, here))
+            assertEquals(before, device.confirmations, "no Trezor to plan or merge")
+            assertEquals(listOf("pw1", "pw2"), main.reveal(a).versions.map { it.secret.password }, "the history too")
+            assertEquals("n", main.reveal(main.entries.single { it.title == "New site" }.id).latest.secret.password)
+            val out = dir.resolve("out.pdf")
+            main.exportFile(here, main.files.single().id, out)
+            assertEquals("scanned", out.readText(), "the file's content copied")
+            assertFalse(main.entry(b).trashed, "deleted: not chosen")
+            assertEquals("m3", main.reveal(c).latest.secret.password, "the later change stays current")
+            assertFalse(main.entry(d).trashed, "changed here after it was trashed there")
+
+            val rest = main.planMerge(there)!!
+            assertEquals(listOf(0, 0, 1), MergeGroup.entries.map { rest.count(it) }, "what was merged isn't offered again")
+            assertEquals(1, main.merge(rest, setOf(MergeGroup.DELETED), there, here))
+            assertTrue(main.entry(b).trashed, "to the trash here")
+            assertTrue(main.planMerge(there)!!.empty)
+        }
+        // Not a copy: its own key.
+        val other = folder.createVault(device, "Other").use { it.id }
+        folder.open(VaultLocation.Found(folder.vaults().first { it.id != other }), device).use { main ->
+            assertNull(main.planMerge(folder.vault(other)))
+        }
+    }
+
+    @Test
     fun purgingAnEntrysHistoryKeepsItsLatestVersionAndFiles() {
         folder.createVault(device).use { v ->
             val e = v.add("GitHub", "pavel", "https://github.com", Secret("pw1", note = "codes"), publicNote = "work")

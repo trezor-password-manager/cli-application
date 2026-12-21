@@ -4,6 +4,8 @@ import tpm2.vault.DeviceCipher
 import tpm2.vault.DeviceHint
 import tpm2.vault.FileEntry
 import tpm2.vault.FileStatus
+import tpm2.vault.MergeGroup
+import tpm2.vault.MergePlan
 import tpm2.vault.Vault
 import tpm2.vault.VaultInfo
 
@@ -160,7 +162,29 @@ interface VaultSource {
      * confirmation. The copy's ID.
      */
     fun saveAs(vault: Vault, label: String, folder: String? = null): String = throw UnsupportedOperationException("Can't save a copy of this vault")
+
+    /**
+     * The vaults in the data folders [folders] that are copies of the open [vault] (Save as made
+     * them, or copies of those), but not the open one itself: what Vault › Merge offers. No Trezor.
+     */
+    fun copies(vault: Vault, folders: List<String>): List<VaultCopy> = emptyList()
+
+    /** What merging [copy] into the open [vault] would do; no confirmation. */
+    fun planMerge(vault: Vault, copy: VaultCopy): MergePlan = throw UnsupportedOperationException("Can't merge into this vault")
+
+    /** Merges the [groups] of [plan] from [copy] into the open [vault] (copying new files' content); how many items. */
+    fun merge(vault: Vault, copy: VaultCopy, plan: MergePlan, groups: Set<MergeGroup>): Int =
+        throw UnsupportedOperationException("Can't merge into this vault")
 }
+
+/** A copy of the open vault, in the data folder [folder], to merge into it (Vault › Merge). */
+data class VaultCopy(
+    val folder: String,
+    val id: String,
+    val label: String,
+    /** When it was last changed (epoch millis); `null`: not known. */
+    val changed: Long? = null,
+)
 
 /** Makes a vault where the platform keeps them; it's open (and its source) afterwards. */
 fun interface VaultMaker {

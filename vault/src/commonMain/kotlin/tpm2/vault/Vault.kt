@@ -378,6 +378,66 @@ class Vault private constructor(
         return copy
     }
 
+    /**
+     * Opens the vault in [storage] to read it, if it's a copy of this one (see [copyTo]): it has the
+     * same vault key, so no confirmation on the Trezor. `null` if it isn't (another vault, opened by
+     * its own key). Nothing is written to it. Close it when done.
+     */
+    fun openCopy(storage: VaultStorage): Vault? {
+        val other = copyHeader(storage) ?: return null
+        val copy = Vault(storage, device, other.id, other, fingerprintSlot, vaultKey.copyOf())
+        copy.fingerprintKey = fingerprintKey?.copyOf()
+        copy.refresh()
+        return copy
+    }
+
+    /** Whether the vault in [storage] is a copy of this one (see [openCopy]), told by its header alone. */
+    fun isCopy(storage: VaultStorage): Boolean = copyHeader(storage) != null
+
+    /** The header in [storage] if it's a copy's: it has this vault key (its check value says so). */
+    private fun copyHeader(storage: VaultStorage): VaultHeader? = runCatching {
+        val (version, root) = parseHeader(storage)
+        if (version != VERSION) return null
+        decode(VaultHeader.serializer(), root).takeIf { it.check == checkValue(vaultKey, it.id) }
+    }.getOrNull()
+
+    /**
+     * What merging [other] (a copy of this vault: [openCopy]) into this one would do: its new,
+     * updated and deleted items (see VaultMerge.kt). Changes nothing; no confirmation.
+     */
+    fun planMerge(other: Vault): MergePlan {
+        refresh()
+        other.refresh()
+        return planMerge(content, other.content, other.id, other.label)
+    }
+
+    /**
+     * Merges the [groups] of [plan] into this vault, written once: new items as they are there,
+     * updated ones' versions (the latest is the current one), deleted ones to the trash here. The
+     * encrypted content of new files ([MergePlan.filesToCopy]) must be here first. No confirmation.
+     * How many items were merged.
+     */
+    fun applyMerge(plan: MergePlan, groups: Set<MergeGroup>): Int {
+        clock = maxOf(clock, plan.latest)
+        val now = now()
+        fun entries(g: MergeGroup) = if (g in groups) plan.entries[g].orEmpty() else emptyList()
+        fun files(g: MergeGroup) = if (g in groups) plan.files[g].orEmpty() else emptyList()
+        val trashed = entries(MergeGroup.DELETED).map { it.copy(versions = emptyList(), removed = emptySet(), trashed = true, trashedAt = now) }
+        val delta = VaultContent(
+            entries = entries(MergeGroup.NEW) + entries(MergeGroup.UPDATED) + trashed,
+            files = files(MergeGroup.NEW) + files(MergeGroup.UPDATED) + files(MergeGroup.DELETED).map { it.copy(trashed = true, at = now) },
+        )
+        val count = delta.entries.size + delta.files.size
+        if (count == 0) return 0
+        commit(delta)
+        clock = maxOf(clock, content.latest())
+        vaultLog.info {
+            "vault ${id.take(8)}: merged from ${plan.fromId.take(8)}: " +
+                groups.sorted().joinToString { "${plan.count(it)} ${it.name.lowercase()}" }
+        }
+        return count
+    }
+
     /** Moves file [id] to the trash ([trash] `false`: out of it again); its content stays. */
     fun setFileTrashed(id: String, trash: Boolean) {
         val old = storedFile(id)

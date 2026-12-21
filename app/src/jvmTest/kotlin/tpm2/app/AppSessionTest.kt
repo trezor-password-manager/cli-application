@@ -139,6 +139,42 @@ class AppSessionTest {
     }
 
     @Test
+    fun aCopyIsFoundAndMergedByTheGroupsTicked() = runBlocking {
+        val vault = opened()
+        val usb = dir.resolve("usb/tpm2")
+        val copyId = session.saveAs("Laptop", usb.toString())!!
+        // Changed on the laptop: a new password, GitHub's changed, the seed in its trash.
+        Vault.open(AppFolder(usb).vault(copyId).storage(), trezor).use { copy ->
+            copy.add("Shop", "", "", Secret("s"))
+            copy.edit(id("GitHub"), password = "pw2")
+            copy.setTrashed(id("Safe"), true)
+        }
+        // Not offered: the open vault itself, and a vault that isn't a copy.
+        Vault.create(trezor, "Other") { AppFolder(usb).vault(it).storage() }.close()
+        val before = trezor.confirmations
+        val copies = session.mergeCopies(listOf(usb.toString()))!!
+        assertEquals(listOf("Laptop"), copies.map { it.label })
+        // A vault's own folder, or its vaults/, chosen instead of the data folder: the same.
+        assertEquals(copies, session.mergeCopies(listOf(usb.resolve("vaults").toString()), withOwn = false))
+        assertEquals(copies, session.mergeCopies(listOf(usb.resolve("vaults/$copyId").toString()), withOwn = false))
+
+        val plan = session.previewMerge(copies.single())!!
+        val model = MergeModel(copies.single(), plan)
+        assertEquals(
+            listOf("New 1 added here: Shop", "Updated 1 the newer versions added: GitHub", "Deleted 1 moved to the trash here: Safe"),
+            model.rows.map { "${it.group.title} ${it.count} ${it.does}: ${it.names}" },
+        )
+        assertEquals(setOf(tpm2.vault.MergeGroup.NEW, tpm2.vault.MergeGroup.UPDATED), model.chosen, "deleted isn't ticked to start with")
+        model.toggle(tpm2.vault.MergeGroup.UPDATED)
+        assertTrue(session.merge(copies.single(), plan, model.chosen))
+        assertEquals(before, trezor.confirmations, "no Trezor")
+        assertEquals("Merged from “Laptop”: 1 new", ports.said.last())
+        assertTrue(session.list.value.items.any { it.title == "Shop" }, "shown")
+        assertEquals(1, vault.entry(id("GitHub")).versions, "not ticked: not merged")
+        assertFalse(vault.entry(id("Safe")).trashed)
+    }
+
+    @Test
     fun theSearchMatchesPartsOfWordsAndOlderVersionsWhenAsked() = runBlocking {
         val vault = opened()
         vault.edit(id("GitHub"), title = "Codeberg")

@@ -22,6 +22,7 @@ import tpm2.vault.Secret
 import tpm2.vault.SyncTarget
 import tpm2.vault.Vault
 import tpm2.vault.importFile
+import tpm2.vault.saveAs
 import tpm2.sync.syncVault
 import java.nio.file.Files
 import java.nio.file.Path
@@ -165,6 +166,30 @@ class TuiTest {
         val row = if (last) lines.indexOfLast { text in it } else lines.indexOfFirst { text in it }
         val col = (if (last) lines[row].lastIndexOf(text) else lines[row].indexOf(text)) + offset
         return terminal.getBufferCharacter(TerminalPosition(col, row))
+    }
+
+    @Test
+    fun aCopyIsMergedFromTheVaultMenu() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val folder = AppFolder(dir.resolve("data"))
+        val personal = folder.createVault(trezor, "Personal").use { v ->
+            v.add("GitHub", "pavel", "", Secret("pw"))
+            v.saveAs(folder, folder.vault(v.id), "Laptop").use { copy -> copy.add("Shop", "", "", Secret("s")) }
+            v.id
+        }
+        val workspace = Workspace(AppConfigFile(dir.resolve("config.json")))
+        val terminal = DefaultVirtualTerminal(TerminalSize(100, 30))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(folder, personal, workspace)) { trezor } }
+        waitFor(terminal) { "GitHub" in it }
+        terminal.addInput(KeyStroke('v', false, true)); terminal.addInput(KeyStroke('m', false, false)) // Vault › Merge with vault
+        waitFor(terminal) { "Merge which copy" in it && "Laptop" in it && "Another folder…" in it }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val dialog = waitFor(terminal) { "Merge with “Laptop”" in it }
+        assertTrue("added here: Shop" in dialog && "F2 Merge" in dialog, dialog)
+        terminal.addInput(KeyStroke(KeyType.F2))
+        waitFor(terminal) { "Shop" in it && "Merge with" !in it }
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
     }
 
     @Test
