@@ -266,6 +266,16 @@ class AppSession(private val ports: AppPorts) {
 
     fun search(text: String) = update(search = text)
 
+    /** How the search matches (Settings › This computer). */
+    private var searchOptions = SearchOptions()
+
+    /** The search to match as [options] say from now on (the list again, if they changed). */
+    fun searchWith(options: SearchOptions) {
+        if (options == searchOptions) return
+        searchOptions = options
+        update()
+    }
+
     /** Marks or unmarks item [id] (Ins, Ctrl+click), to be done with others at once. */
     fun toggleMark(id: String) {
         endRange()
@@ -647,6 +657,9 @@ class AppSession(private val ports: AppPorts) {
     ) {
         val vault = vault
         val items = vault?.let { v -> v.entries + v.files.map { it.asItem() } }.orEmpty()
-        listState.value = ItemList.of(vault != null, items, search, typeFilter, selectedId, orSearch, sort, marked, trash)
+        listState.value = ItemList.of(
+            vault != null, items, search, typeFilter, selectedId, orSearch, sort, marked, trash, searchOptions,
+            older = { e -> vault?.let { v -> runCatching { v.publicHistory(e.id).dropLast(1) }.getOrNull() }.orEmpty() },
+        )
     }
 }
