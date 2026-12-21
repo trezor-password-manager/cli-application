@@ -152,6 +152,8 @@ internal class ComputerSettingsDialog(private val model: ComputerSettingsModel, 
                 row("Privacy mode", null, box(ComputerSettingsModel.Switch.PRIVACY))
                 row("Show the time in the list", null, box(ComputerSettingsModel.Switch.SHOW_TIME))
                 row("Show details under the list", null, box(ComputerSettingsModel.Switch.SHOW_DETAILS))
+                row("Search whole words only", null, box(ComputerSettingsModel.Switch.SEARCH_WHOLE_WORDS))
+                row("Search previous versions too", null, box(ComputerSettingsModel.Switch.SEARCH_HISTORY))
                 row("Clear copied passwords after", null, Panel(LinearLayout(Direction.HORIZONTAL).setSpacing(1)).apply {
                     addComponent(seconds)
                     addComponent(Label("s"))
@@ -200,6 +202,8 @@ internal class ComputerSettingsDialog(private val model: ComputerSettingsModel, 
                 "Privacy mode" to "on: passwords masked, typed twice, shown on request\noff: typed once, shown when revealed",
                 "Show the time" to "the list's Modified column to the minute",
                 "Show details" to "the selected item under the list; off: the list\ntakes the room",
+                "Whole words" to "git doesn't find github; off: parts of words match too",
+                "Prev. versions" to "an item shows if an older version matches (title,\nusername, URLs, public note): a renamed login, an old address",
                 "Clear copied" to "seconds a copied password stays in the clipboard\n(${Settings.MIN_CLIPBOARD_SECONDS}–${Settings.MAX_CLIPBOARD_SECONDS})",
                 "Debug detail" to "more in the log, to find a problem; never secrets",
                 "Browser ext." to "a browser extension may pair (you allow it here), then\nask for the logins of the page shown; a password goes\nonly to its own site, through the Trezor if protected",

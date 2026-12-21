@@ -26,6 +26,28 @@ class EntryQueryTest {
     }
 
     @Test
+    fun partsOfWordsMatchWithoutWholeWords() {
+        fun parts(query: String) = all.filter { EntryQuery.parse(query, wholeWords = false).matches(it) }.map { it.id }
+        assertEquals(listOf("1", "2", "3"), parts("git"))
+        assertEquals(listOf("1", "2"), parts("pav"))
+        assertEquals(listOf("1"), parts("hub.co"), "the first word's end, the last's start")
+        assertEquals(emptyList(), parts("hub.om"))
+        assertEquals(listOf("1"), parts("url:hub user:av"))
+    }
+
+    @Test
+    fun olderVersionsMatchWhenGiven() {
+        val renamed = Entry("4", "Codeberg", "pavel", "https://codeberg.org", "", 0, 0)
+        val before = listOf(Version("Gitea", "pn", "https://old.example/git", "moved", 0, Secret("")))
+        val query = EntryQuery.parse("gitea")
+        assertFalse(query.matches(renamed))
+        assertTrue(query.matches(renamed, before))
+        assertTrue(EntryQuery.parse("url:old").matches(renamed, before))
+        assertTrue(EntryQuery.parse("pn").matches(renamed, before))
+        assertFalse(EntryQuery.parse("title:moved").matches(renamed, before))
+    }
+
+    @Test
     fun fieldTerms() {
         assertEquals(listOf("1"), search("username:pavel url:github"))
         assertEquals(listOf("1"), search("url:github"))

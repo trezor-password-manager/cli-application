@@ -23,13 +23,19 @@ package tpm2.vault
  * Matching is by whole words and ignores case. Text is split into words at every character that
  * isn't a letter or a digit, so `https://github.com/pavel` has the words `https`, `github`, `com`
  * and `pavel`; `git` doesn't match it. A term of several words (such as `github.com` or a quoted
- * phrase) must appear as consecutive words in one field.
+ * phrase) must appear as consecutive words in one field. Without whole words ([parse]'s
+ * `wholeWords` off) a word matches inside one too (`git` matches `github`); in a term of several
+ * words, the first may end a word and the last begin one (`hub.co` matches `github.com`).
+ *
+ * The words can match an entry's older versions too ([matches] with its `older` versions): their
+ * title, username, URLs, public note and public fields.
  */
 class EntryQuery private constructor(private val terms: List<Term>) {
 
     val isEmpty: Boolean get() = terms.isEmpty()
 
-    fun matches(entry: Entry): Boolean = terms.all { it.matches(entry) }
+    /** Whether [entry] matches; with [older] (its earlier versions), the words may match one of those instead. */
+    fun matches(entry: Entry, older: List<Version> = emptyList()): Boolean = terms.all { it.matches(entry, older) }
 
     enum class Field(vararg val names: String) {
         TITLE("title"), USERNAME("username", "user"), URL("url"), NOTE("note");
@@ -40,26 +46,36 @@ class EntryQuery private constructor(private val terms: List<Term>) {
             URL -> entry.urls
             NOTE -> listOf(entry.publicNote, entry.openNote)
         }
+
+        /** An older version's (its public fields only: no secret note). */
+        fun of(version: Version): List<String> = when (this) {
+            TITLE -> listOf(version.title)
+            USERNAME -> listOf(version.username)
+            URL -> Urls.of(version.url)
+            NOTE -> listOf(version.publicNote)
+        }
     }
 
     private interface Term {
-        fun matches(entry: Entry): Boolean
+        fun matches(entry: Entry, older: List<Version>): Boolean
     }
 
     private class TypeTerm(val kind: ItemKind) : Term {
-        override fun matches(entry: Entry) = entry.kind == kind
+        override fun matches(entry: Entry, older: List<Version>) = entry.kind == kind
     }
 
     /** Neither read nor changed since [cutoff]. */
     private class UnusedTerm(val cutoff: Long) : Term {
-        override fun matches(entry: Entry) = maxOf(entry.readAt, entry.modified) < cutoff
+        override fun matches(entry: Entry, older: List<Version>) = maxOf(entry.readAt, entry.modified) < cutoff
     }
 
-    private class WordTerm(val field: Field?, val words: List<String>) : Term {
-        override fun matches(entry: Entry): Boolean {
+    private class WordTerm(val field: Field?, val words: List<String>, val wholeWords: Boolean) : Term {
+        override fun matches(entry: Entry, older: List<Version>): Boolean {
             val fields = field?.let { listOf(it) } ?: Field.entries
-            return fields.any { f -> f.of(entry).any { containsSequence(words(it), words) } } ||
-                (field == null && entry.fields.values.any { containsSequence(words(it), words) })
+            fun has(text: String) = containsSequence(words(text), words, wholeWords)
+            return fields.any { f -> f.of(entry).any(::has) } ||
+                (field == null && entry.fields.values.any(::has)) ||
+                older.any { v -> fields.any { f -> f.of(v).any(::has) } || (field == null && v.fields.values.any(::has)) }
         }
     }
 
@@ -72,10 +88,10 @@ class EntryQuery private constructor(private val terms: List<Term>) {
          * Parses [query] (`unused:` counts back from [now]); throws [IllegalArgumentException] with a
          * readable message if it's malformed.
          */
-        fun parse(query: String, now: Long = currentTimeMillis()): EntryQuery =
-            EntryQuery(tokenize(query).map { parseTerm(it, now) })
+        fun parse(query: String, now: Long = currentTimeMillis(), wholeWords: Boolean = true): EntryQuery =
+            EntryQuery(tokenize(query).map { parseTerm(it, now, wholeWords) })
 
-        private fun parseTerm(token: String, now: Long): Term {
+        private fun parseTerm(token: String, now: Long, wholeWords: Boolean): Term {
             val colon = token.indexOf(':')
             val prefix = if (colon > 0) token.substring(0, colon) else null
             if (prefix?.lowercase() == UNUSED) {
@@ -98,7 +114,7 @@ class EntryQuery private constructor(private val terms: List<Term>) {
             val value = if (field != null) token.substring(colon + 1) else token
             val words = words(value)
             require(words.isNotEmpty()) { "Search term \"$token\" has no letters or digits" }
-            return WordTerm(field, words)
+            return WordTerm(field, words, wholeWords)
         }
 
         /** Splits at whitespace outside double quotes; the quotes themselves are dropped. */
@@ -138,7 +154,23 @@ class EntryQuery private constructor(private val terms: List<Term>) {
             return words
         }
 
-        private fun containsSequence(haystack: List<String>, needle: List<String>): Boolean =
-            (0..haystack.size - needle.size).any { start -> needle.indices.all { haystack[start + it] == needle[it] } }
+        /**
+         * Whether [needle]'s words are in [haystack] one after another; not [whole]: the first may
+         * end a word and the last begin one (a single word: anywhere in one).
+         */
+        private fun containsSequence(haystack: List<String>, needle: List<String>, whole: Boolean = true): Boolean {
+            if (!whole && needle.size == 1) return haystack.any { needle[0] in it }
+            return (0..haystack.size - needle.size).any { start ->
+                needle.indices.all { i ->
+                    val word = haystack[start + i]
+                    when {
+                        whole -> word == needle[i]
+                        i == 0 -> word.endsWith(needle[i])
+                        i == needle.lastIndex -> word.startsWith(needle[i])
+                        else -> word == needle[i]
+                    }
+                }
+            }
+        }
     }
 }

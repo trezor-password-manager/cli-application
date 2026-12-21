@@ -879,6 +879,8 @@ private class TuiApp(
 
     private fun applySettings() {
         serveBrowsers(settings.browser)
+        session.searchWith(tpm2.app.SearchOptions(settings.searchWholeWords, settings.searchHistory))
+        if (vault != null) drawList()
         clipboard.clearAfterSeconds = settings.clipboardSeconds.toLong()
         // The F-key bar at the bottom, or (View › Show the F-key bar) the list in its room too.
         val main = window.component as Panel

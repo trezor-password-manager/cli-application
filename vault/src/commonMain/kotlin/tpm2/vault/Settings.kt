@@ -23,6 +23,10 @@ data class Settings(
     val showDetails: Boolean = true,
     /** The F-key bar shows at the bottom; off: the keys still work, the menus name them. */
     val showKeyBar: Boolean = true,
+    /** The search matches whole words only (`git` doesn't find `github`); off: parts of words too. */
+    val searchWholeWords: Boolean = true,
+    /** The search looks in the items' previous versions too (their public fields). */
+    val searchHistory: Boolean = false,
     /** Browser extensions may connect (pair, then ask for the logins of the page shown); off: none can. */
     val browser: Boolean = false,
 ) {

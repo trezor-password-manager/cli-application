@@ -76,23 +76,35 @@ fun formatSize(bytes: Long): String {
     }
 }
 
+/**
+ * How the search matches (Settings › This computer): [wholeWords] only (`git` doesn't find
+ * `github`), and in the items' previous versions too ([history]).
+ */
+data class SearchOptions(val wholeWords: Boolean = true, val history: Boolean = false)
+
 /** The list's rules: which items show, in what order, and which is selected. */
 internal object ItemList {
     /** The list for [items] (all the vault's, files as items), keeping the selection if it's still shown. */
     fun of(
         vaultOpen: Boolean, items: List<Entry>, search: String, typeFilter: ItemKind?, selectedId: String?,
         orSearch: String? = null, sort: ListSort = ListSort(), marked: Set<String> = emptySet(), trash: Boolean = false,
+        options: SearchOptions = SearchOptions(), older: (Entry) -> List<tpm2.vault.Version> = { emptyList() },
     ): ListState {
         if (!vaultOpen) return ListState(search = search, orSearch = orSearch, typeFilter = typeFilter, sort = sort, trash = trash)
         // The trash, or everything else: what's in the trash shows nowhere else, search included.
         val ofType = items.filter { it.trashed == trash && (typeFilter == null || it.kind == typeFilter) }
         // Each search that's filled in; an item shows if it matches any ("or"). None: all show.
         val queries = try {
-            listOfNotNull(search, orSearch).filter { it.isNotBlank() }.map(EntryQuery::parse)
+            listOfNotNull(search, orSearch).filter { it.isNotBlank() }.map { EntryQuery.parse(it, wholeWords = options.wholeWords) }
         } catch (e: IllegalArgumentException) {
             return ListState(true, emptyList(), ofType.size, search, orSearch, e.message ?: "Can't read the search", typeFilter, null, sort, trash = trash)
         }
-        val shown = ofType.filter { e -> queries.isEmpty() || queries.any { it.matches(e) } }.sortedWith(ListColumns.order(sort.column, sort.descending))
+        // Previous versions too, if asked (Settings › This computer): got only when there's a search.
+        val shown = ofType.filter { e ->
+            if (queries.isEmpty()) return@filter true
+            val versions = if (options.history && e.versions > 1) older(e) else emptyList()
+            queries.any { it.matches(e, versions) }
+        }.sortedWith(ListColumns.order(sort.column, sort.descending))
         // The selection stays if it's still shown; else the first item.
         val selected = selectedId?.takeIf { id -> shown.any { it.id == id } } ?: shown.firstOrNull()?.id
         // Marks stay only on what's shown: nothing hidden is done along unseen.

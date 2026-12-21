@@ -121,6 +121,24 @@ class AppSessionTest {
     }
 
     @Test
+    fun theSearchMatchesPartsOfWordsAndOlderVersionsWhenAsked() = runBlocking {
+        val vault = opened()
+        vault.edit(id("GitHub"), title = "Codeberg")
+        session.refresh()
+        session.search("git")
+        assertTrue(session.list.value.items.isEmpty(), "whole words, the latest version: nothing")
+        session.searchWith(SearchOptions(wholeWords = false))
+        assertTrue(session.list.value.items.isEmpty(), "Codeberg has no git in it")
+        session.searchWith(SearchOptions(wholeWords = false, history = true))
+        assertEquals(listOf("Codeberg"), session.list.value.items.map { it.title }, "it was GitHub")
+        session.search("github")
+        session.searchWith(SearchOptions(history = true))
+        assertEquals(listOf("Codeberg"), session.list.value.items.map { it.title })
+        session.searchWith(SearchOptions())
+        assertTrue(session.list.value.items.isEmpty())
+    }
+
+    @Test
     fun shiftMarksARangeThatGrowsAndShrinksAndSelectNoneClearsIt() = runBlocking {
         opened()
         val ids = session.list.value.items.map { it.id } // three, in the list's order
