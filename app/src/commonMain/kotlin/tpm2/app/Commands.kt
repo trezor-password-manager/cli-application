@@ -9,7 +9,7 @@ import tpm2.vault.ItemKind
  */
 enum class CommandId {
     // Vault
-    OPEN_VAULT, SAVE_AS, IMPORT, SYNC_NOW, LOCK, VAULT_SETTINGS, QUIT,
+    OPEN_VAULT, SAVE_AS, MERGE, IMPORT, SYNC_NOW, LOCK, VAULT_SETTINGS, QUIT,
 
     // New: an item of each kind; NEW (F7) opens the menu, or adds the kind the list shows
     NEW, NEW_PASSWORD, NEW_CARD, NEW_SEED, NEW_FILE,
@@ -124,6 +124,7 @@ object Commands {
     val all: List<Command> = listOf(
         Command(CommandId.OPEN_VAULT, MenuId.VAULT, 0, { "Open or change vault…" }),
         Command(CommandId.SAVE_AS, MenuId.VAULT, 0, { "Save as…" }, enabled = { it.vaultOpen }),
+        Command(CommandId.MERGE, MenuId.VAULT, 1, { "Merge with vault…" }, enabled = { it.vaultOpen }),
         Command(CommandId.IMPORT, MenuId.VAULT, 1, { "Import from Bitwarden…" }, enabled = { it.vaultOpen }),
         Command(CommandId.SYNC_NOW, MenuId.VAULT, 1, { "Sync now" }, enabled = { it.vaultOpen && it.syncOn }),
         Command(CommandId.LOCK, MenuId.VAULT, 2, { "Lock" }, enabled = { it.vaultOpen }),

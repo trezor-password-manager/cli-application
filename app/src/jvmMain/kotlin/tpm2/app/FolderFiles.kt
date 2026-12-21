@@ -11,6 +11,11 @@ import tpm2.vault.FileEntry
 import tpm2.vault.deleteFile
 import tpm2.vault.exportFile
 import tpm2.vault.saveAs
+import tpm2.vault.merge
+import tpm2.vault.planMerge
+import tpm2.vault.MergeGroup
+import tpm2.vault.MergePlan
+import tpm2.vault.VaultException
 import tpm2.vault.fileStatus
 import tpm2.vault.importFile
 import tpm2.vault.reimportFile
@@ -59,6 +64,32 @@ class FolderVault(
         java.nio.file.Files.createDirectories(target.path)
         return vault.saveAs(target, this.folder, label).use { it.id }
     }
+
+    override fun copies(vault: Vault, folders: List<String>): List<VaultCopy> {
+        val here = folder.path.toAbsolutePath().normalize()
+        return folders.map { dataFolderOf(java.nio.file.Path.of(expandHome(it)).toAbsolutePath().normalize()) }.distinct().flatMap { dir ->
+            val app = AppFolder(dir)
+            FolderLocations().vaults(dir.toString())
+                .filter { v -> app.vault(v.id).path.toAbsolutePath().normalize() != here }
+                .filter { v -> runCatching { vault.isCopy(app.vault(v.id).storage()) }.getOrDefault(false) }
+                .map { v -> VaultCopy(dir.toString(), v.id, v.label, v.changed) }
+        }
+    }
+
+    override fun planMerge(vault: Vault, copy: VaultCopy): MergePlan =
+        vault.planMerge(copyFolder(copy)) ?: throw VaultException("“${copy.label.ifEmpty { copy.id.take(8) }}” isn't a copy of this vault: only copies (Vault › Save as) can be merged")
+
+    override fun merge(vault: Vault, copy: VaultCopy, plan: MergePlan, groups: Set<MergeGroup>): Int =
+        vault.merge(plan, groups, copyFolder(copy), folder)
+
+    /** The data folder [dir] is, or is in: a vault's folder, or its `vaults/`, chosen instead. */
+    private fun dataFolderOf(dir: java.nio.file.Path): java.nio.file.Path = when {
+        java.nio.file.Files.exists(dir.resolve(VaultFolder.VAULT_FILE)) && dir.parent?.fileName?.toString() == AppFolder.VAULTS_DIR -> dir.parent.parent
+        dir.fileName?.toString() == AppFolder.VAULTS_DIR -> dir.parent
+        else -> dir
+    }
+
+    private fun copyFolder(copy: VaultCopy) = AppFolder(java.nio.file.Path.of(copy.folder)).vault(copy.id)
 
     companion object {
         /** Makes vaults in [data], synced with what [targets] gives for each. */

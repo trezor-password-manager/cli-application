@@ -643,6 +643,7 @@ private class TuiApp(
             CommandId.OPEN_VAULT -> chooseVault()
             CommandId.IMPORT -> import()
             CommandId.SAVE_AS -> saveAs()
+            CommandId.MERGE -> merge()
             CommandId.SYNC_NOW -> session.syncNow()
             CommandId.LOCK -> lock()
             CommandId.VAULT_SETTINGS -> editSettings(SettingsPage.VAULT)
@@ -1068,6 +1069,48 @@ private class TuiApp(
         val saved = act { saveAs(name, folder) } ?: return
         // The folder among the recent ones: the vault dialog shows it.
         if (saved.isNotEmpty()) workspace.known(tpm2.vault.AppFolder(java.nio.file.Path.of(tpm2.app.expandHome(folder)).toAbsolutePath().normalize()))
+    }
+
+    /**
+     * Vault › Merge with vault: chooses a copy of the open vault (in its folder and the recent ones,
+     * or another folder), shows what merging it would do by group, and merges the groups ticked.
+     */
+    private fun merge() {
+        if (vault == null) return
+        val recent = workspace.recentFolders.map { it.toAbsolutePath().normalize().toString() }
+        val copies = act { mergeCopies(recent) } ?: return
+        val choice = ChooseDialog(
+            "Merge with vault",
+            if (copies.isEmpty()) "No copy of this vault (Vault › Save as) in the recent folders." else "Merge which copy of this vault into it?",
+            listOf("Vault", "Changed", "Folder"),
+            copies.map { MergeSourceChoice.Copy(it) } + MergeSourceChoice.Elsewhere,
+            cells = { c ->
+                when (c) {
+                    is MergeSourceChoice.Copy -> listOf(c.copy.label.ifEmpty { c.copy.id.take(8) }, c.copy.changed?.let { tpm2.app.formatTime(it) }.orEmpty(), shortPath(Path(c.copy.folder), 40))
+                    MergeSourceChoice.Elsewhere -> listOf("Another folder…", "", "")
+                }
+            },
+        ).showDialog(gui) ?: return
+        val copy = when (choice) {
+            is MergeSourceChoice.Copy -> choice.copy
+            MergeSourceChoice.Elsewhere -> {
+                val dir = files.folder("Folder with a copy of this vault", folder.path.toString()) ?: return
+                val found = act { mergeCopies(listOf(dir), withOwn = false) } ?: return
+                when (found.size) {
+                    0 -> return showError(gui, Exception("No copy of this vault in $dir.\n\nOnly copies made with Vault › Save as (or copies of those) can be merged."))
+                    1 -> found.single()
+                    else -> ChooseDialog(
+                        "Merge with vault", "Merge which copy of this vault into it?", listOf("Vault", "Changed"), found,
+                        cells = { listOf(it.label.ifEmpty { it.id.take(8) }, it.changed?.let { t -> tpm2.app.formatTime(t) }.orEmpty()) },
+                    ).showDialog(gui) ?: return
+                }
+            }
+        }
+        val plan = act { previewMerge(copy) } ?: return
+        val model = tpm2.app.MergeModel(copy, plan)
+        if (MergeDialog(model).showDialog(gui) != true) return appLog.info { "merge cancelled" }
+        act { merge(copy, plan, model.chosen) }
+        drawList()
     }
 
     private fun import() {

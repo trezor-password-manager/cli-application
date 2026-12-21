@@ -159,3 +159,23 @@ fun Vault.saveAs(app: AppFolder, from: VaultFolder, label: String, progress: (do
         throw e
     }
 }
+
+/**
+ * What merging the vault in [from] (a copy of this one, as Save as makes) into this one would do
+ * (see [Vault.planMerge]); no confirmation on the Trezor. `null` if it isn't a copy of this vault.
+ */
+fun Vault.planMerge(from: VaultFolder): MergePlan? = openCopy(from.storage())?.use { planMerge(it) }
+
+/**
+ * Merges the [groups] of [plan] from the vault in [from] into this one, in [to] (see
+ * [Vault.applyMerge]): the new files' encrypted content is copied first. How many items were merged.
+ */
+fun Vault.merge(plan: MergePlan, groups: Set<MergeGroup>, from: VaultFolder, to: VaultFolder): Int {
+    for (id in plan.filesToCopy(groups)) {
+        val source = from.encryptedFile(id)
+        if (!Files.exists(source)) continue // not there either (not synced yet): the record says what it was
+        to.filesDir.createDirectories()
+        if (!Files.exists(to.encryptedFile(id))) Files.copy(source, to.encryptedFile(id))
+    }
+    return applyMerge(plan, groups)
+}
