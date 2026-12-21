@@ -39,6 +39,7 @@ import tpm2.vault.Revealed
 import tpm2.vault.Secret
 import tpm2.vault.Settings
 import tpm2.vault.Vault
+import tpm2.vault.Urls
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -286,6 +287,7 @@ internal class EntryDialog(
     private val totpCode = TotpCode(width = 16) { fields.getValue(EntryFormModel.Field.TOTP).text }
     private val error = ErrorLabel()
     private val form = Form()
+    private val versionLabel = VersionLabel()
     private var fileButtons = listOf<KeyButton>()
     /** What the form was last built for: it's built again when that changes. */
     private var builtFor: Any? = null
@@ -324,15 +326,65 @@ internal class EntryDialog(
         showError()
         showsSecrets = s.revealed
         totpCode.update()
+        versionLabel.show(model.versionLine(::formatTime), s.older != null)
         // The keys first: refitting makes room for them.
         setKeys(*s.keys.map { key -> Key(KeyType.entries[KeyType.F1.ordinal + key.fKey - 1], key.label) { press(key.action) }.apply { if (key.danger) danger() } }.toTypedArray())
-        val shape = listOf(s.open, s.repeatShown, s.hasNote, s.hasTotp, s.files.map { it.id }, s.pending)
+        val older = s.older?.let { listOf(it.index, it.secrets, s.masked) }
+        val shape = listOf(s.open, s.repeatShown, s.hasNote, s.hasTotp, s.files.map { it.id }, s.pending, s.versions > 1, older)
         if (shape != builtFor) {
+            val wasOlder = (builtFor as? List<*>)?.last() != null
             builtFor = shape
-            build(s)
+            if (s.older != null) {
+                buildOlder(s.older!!, s.masked, s.versions > 1)
+                setFocusedInteractable(null) // nothing to type: the keys go to the window
+            } else {
+                build(s)
+            }
             refit()
+            if (wasOlder && s.older == null) fields.getValue(EntryFormModel.Field.TITLE).takeFocus()
         }
     }
+
+    /** An older version, read-only: its values as text (F3 copies the password, F5 the code). */
+    private fun buildOlder(o: EntryFormModel.Older, masked: Boolean, paged: Boolean) = form.apply {
+        removeAllComponents()
+        if (paged) versionRow(versionLabel)
+        olderRow("Title", Colors.title, o.value(EntryFormModel.Field.TITLE), bold = true)
+        olderRow("Username", Colors.username, o.value(EntryFormModel.Field.USERNAME))
+        val urls = Urls.of(o.value(EntryFormModel.Field.URL))
+        if (urls.size <= 1) olderRow("URL", Colors.url, urls.firstOrNull().orEmpty())
+        else urls.forEachIndexed { i, url -> olderRow(if (i == 0) "URLs" else "", Colors.url, url) }
+        olderRow("Public note", Colors.note, o.value(EntryFormModel.Field.PUBLIC_NOTE))
+        note(EmptySpace())
+        olderRow("Password", Colors.secret, olderSecret(o.secrets, masked, o.value(EntryFormModel.Field.PASSWORD)), bold = true)
+        val totp = o.value(EntryFormModel.Field.TOTP)
+        if (o.secrets && totp.isNotBlank()) {
+            row("2FA key", Colors.secret, Panel(BorderLayout()).apply {
+                addComponent(Label(olderSecret(true, masked, totp)).setForegroundColor(Colors.secret), BorderLayout.Location.CENTER)
+                addComponent(TotpCode(width = 16) { totp }, BorderLayout.Location.RIGHT)
+            })
+        } else {
+            olderRow("2FA key", Colors.secret, olderSecret(o.secrets, masked, totp))
+        }
+        olderRow(
+            if (o.protected) "Secret note" else "Second note", Colors.secret,
+            olderSecret(o.secrets, masked && o.protected, o.value(EntryFormModel.Field.NOTE), keepLines = true),
+        )
+    }
+
+    /** PgUp, PgDn: the version before or after, wherever the cursor is. */
+    override fun handleInput(key: KeyStroke): Boolean {
+        val step = pageStep(key)
+        if (step == 0 || model.state.value.versions < 2) return super.handleInput(key)
+        if (model.canPage(step)) {
+            model.page(step)
+            draw()
+        }
+        return true
+    }
+
+    /** The fields, wherever they are (an older version shown in their place). */
+    override fun formParts(): List<Component> = listOf(component) + fields.values + protect
 
     private fun showError() {
         error.text = model.state.value.error.orEmpty()
@@ -354,6 +406,7 @@ internal class EntryDialog(
                 else -> row(name, closed("none", "Add") { openRow(row) })
             }
         }
+        if (s.versions > 1) versionRow(versionLabel)
         row("Title", Colors.title, fields.getValue(EntryFormModel.Field.TITLE))
         row("Protect", null, protect)
         row("Username", Colors.username, fields.getValue(EntryFormModel.Field.USERNAME))
@@ -428,7 +481,12 @@ internal class EntryDialog(
         when (action) {
             EntryFormModel.Action.HELP -> help(model.entry != null)
             EntryFormModel.Action.SAVE -> act { model.save() }
-            EntryFormModel.Action.GENERATE -> act { model.generate() }
+            EntryFormModel.Action.GENERATE -> {
+                // Editing: a new version is saved right away; it asks first.
+                val question = model.generateQuestion()
+                if (question != null && !confirm(gui, "Generate a password", question)) return
+                act { model.generate() }
+            }
             EntryFormModel.Action.REVEAL -> {
                 act { model.reveal() }
                 val secrets = listOf(EntryFormModel.Field.PASSWORD, EntryFormModel.Field.REPEAT, EntryFormModel.Field.NOTE, EntryFormModel.Field.TOTP)
@@ -437,7 +495,7 @@ internal class EntryDialog(
             }
             EntryFormModel.Action.HIDE, EntryFormModel.Action.SHOW -> model.toggleMask()
             EntryFormModel.Action.COPY_CODE -> model.copyCode()
-            EntryFormModel.Action.COPY_PASSWORD -> model.copyPassword() // an older version's: not paged to in the TUI yet
+            EntryFormModel.Action.COPY_PASSWORD -> model.copyPassword() // an older version's
             EntryFormModel.Action.ATTACH -> chooseAttachment()?.let { source ->
                 act { model.attach(source) }
                 draw()
@@ -452,7 +510,7 @@ internal class EntryDialog(
         draw()
         when (action) {
             EntryFormModel.Action.GENERATE, EntryFormModel.Action.REVEAL, EntryFormModel.Action.HIDE, EntryFormModel.Action.SHOW ->
-                if (model.state.value.done.not()) focus(EntryFormModel.Row.PASSWORD)
+                if (model.state.value.done.not() && model.state.value.older == null) focus(EntryFormModel.Row.PASSWORD)
             else -> {}
         }
         if (model.state.value.done) finish(Unit)
@@ -478,13 +536,14 @@ internal class EntryDialog(
             addComponent(heading("Keys"))
             addComponent(table(listOfNotNull(
                 "F2" to "save (a change adds a version; nothing is overwritten)",
-                if (editing) "F3" to "generate a password, saved right away (the old one stays\nin the history): not lost if you cancel" else
+                if (editing) "F3" to "generate a password, saved right away after asking (the\nold one stays in the history): not lost if you cancel" else
                     "F3" to "generate a password: the entry is saved right away,\nso it isn't lost if you cancel; F2 saves the rest",
                 if (editing) "F4" to "reveal the secrets (confirm, if protected); show, hide" else null,
                 "F5" to "copy the 2FA code (it shows next to the key)",
                 if (editing) "F7" to "attach a file: encrypted into the vault right away, like\nNew › File in the list; Enter or a click on its name opens it"
                 else "F7" to "attach a file: encrypted into the vault when you save\n(Enter or a click on it: don't attach it after all)",
                 if (editing) "F8" to "delete the entry with its history (asks first)" else null,
+                if (editing) "PgUp, PgDn" to "older and newer versions, read-only (F3 copies an\nolder password once revealed); back at the latest: the form" else null,
                 "F10, Esc" to "cancel",
             ), keys = true))
         }
@@ -1026,12 +1085,23 @@ internal fun showError(gui: WindowBasedTextGUI, e: Throwable) {
         return
     }
     tpm2.cli.appLog.warn(e) { "error shown: ${e.message ?: e.javaClass.simpleName}" }
+    // Another tpm2 holds the Trezor: it can be stopped from here.
+    if (e is tpm2.app.TrezorInUseException) return stopOther(gui, e)
     val text = when (e) {
         is tpm2.trezor.TrezorException, is tpm2.vault.VaultException, is IllegalArgumentException ->
             e.message ?: e.toString()
         else -> e.message ?: e.toString()
     }
     TextDialog("Error", Label(wrap(text, 60)).addStyle(SGR.BOLD)).showDialog(gui)
+}
+
+/** Says which tpm2 holds the Trezor, and stops it if asked (F2); then the action can be tried again. */
+private fun stopOther(gui: WindowBasedTextGUI, e: tpm2.app.TrezorInUseException) {
+    val text = wrap(e.message.orEmpty(), 60) + "\n\nStop it now? Whatever it hasn't saved is lost."
+    if (!ConfirmDialog("Trezor in use", text, yes = "Stop it").showDialog(gui).let { it == true }) return
+    val stopped = tpm2.app.OtherTpm2.stop(e.others)
+    val said = if (stopped) "Stopped. Try again: the Trezor is free now." else "It didn't stop: close it yourself, or end its process (${e.others.joinToString { it.pid.toString() }})."
+    TextDialog(if (stopped) "Stopped" else "Error", Label(wrap(said, 60)).addStyle(SGR.BOLD)).showDialog(gui)
 }
 
 private fun wrap(text: String, width: Int): String = text.lines().joinToString("\n") { line ->

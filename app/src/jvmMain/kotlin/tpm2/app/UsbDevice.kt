@@ -42,7 +42,7 @@ class UsbDevice(private val prompts: DevicePrompts, private val progress: Progre
             // One that was just plugged in may still be starting: a second try a moment later.
             val features = client?.features?.takeIf { it.device_id == id } ?: (1..2).firstNotNullOfOrNull { attempt ->
                 if (attempt > 1) Thread.sleep(400)
-                runCatching { TrezorClient(UsbLink.open(listOf(id)), this).use { it.initialize() } }
+                runCatching { TrezorClient(open(listOf(id)), this).use { it.initialize() } }
                     .onFailure { e -> problem = e; appLog.warn { "can't read Trezor $id (attempt $attempt): ${e.message ?: e.javaClass.simpleName}" } }
                     .getOrNull()
             }
@@ -79,7 +79,7 @@ class UsbDevice(private val prompts: DevicePrompts, private val progress: Progre
         val deadline = System.currentTimeMillis() + CONNECT_TIMEOUT_MS
         while (true) {
             try {
-                val link = UsbLink.open(preferred)
+                val link = open(preferred)
                 progress.status("")
                 val client = TrezorClient(link, this)
                 try {
@@ -98,6 +98,15 @@ class UsbDevice(private val prompts: DevicePrompts, private val progress: Progre
                 Thread.sleep(500)
             }
         }
+    }
+
+    /** Opens a Trezor; one held by another tpm2: says so ([TrezorInUseException]). */
+    private fun open(ids: Collection<String>): UsbLink = try {
+        UsbLink.open(ids)
+    } catch (e: TrezorNotFoundException) {
+        throw e
+    } catch (e: TrezorException) {
+        throw inUseOr(e)
     }
 
     /** Ends the session; the next call reconnects (and the device may ask for the passphrase again). */

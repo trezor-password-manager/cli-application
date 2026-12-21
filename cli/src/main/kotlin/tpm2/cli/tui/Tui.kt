@@ -538,6 +538,11 @@ private class TuiApp(
             itemMenu(key.position.withRelativeRow(1))
             return true
         }
+        // Shift+arrows (Home, End, PgUp, PgDn): the rows passed marked, from where the selection was.
+        if (tableFocused && key !is MouseAction && key.isShiftDown && key.keyType in RANGE_KEYS) {
+            markRange(key.keyType)
+            return true
+        }
         val commandKey = commandKey(key)
         val command = commandKey?.let { Commands.forKey(it, commandState(), inList = tableFocused) }
         val refusal = if (command == null) commandKey?.let { Commands.refusal(it, commandState(), inList = tableFocused) } else null
@@ -664,6 +669,10 @@ private class TuiApp(
                 session.markAll()
                 drawList()
             }
+            CommandId.SELECT_NONE -> {
+                session.clearMarks()
+                drawList()
+            }
             CommandId.NEW -> add()
             CommandId.NEW_PASSWORD -> add(ItemKind.LOGIN)
             CommandId.NEW_CARD -> add(ItemKind.CARD)
@@ -755,8 +764,29 @@ private class TuiApp(
 
     /** The list's selection moved (keys, the mouse): the session follows, then the details. */
     private fun moved() {
+        session.endRange() // without Shift: the next range starts here
         session.select(shown.getOrNull(table.selectedRow)?.id)
         showDetails()
+    }
+
+    /** Shift+[key]: the selection moves, marking the rows from where the range started to it. */
+    private fun markRange(key: KeyType) {
+        val rows = table.tableModel.rowCount
+        if (rows == 0) return
+        val at = table.selectedRow.coerceAtLeast(0)
+        val page = (table.size.rows - 2).coerceAtLeast(1)
+        val to = when (key) {
+            KeyType.ArrowUp -> at - 1
+            KeyType.ArrowDown -> at + 1
+            KeyType.PageUp -> at - page
+            KeyType.PageDown -> at + page
+            KeyType.Home -> 0
+            else -> rows - 1
+        }.coerceIn(0, rows - 1)
+        val id = shown.getOrNull(to)?.id ?: return
+        session.markRange(selected()?.id, id)
+        session.select(id)
+        drawList()
     }
 
     private fun selectedFile(): FileEntry? =
@@ -1179,3 +1209,6 @@ private class TuiApp(
         const val PROTECTED_WIDTH = 1
     }
 }
+
+/** The keys that, with Shift, mark a range of rows. */
+private val RANGE_KEYS = setOf(KeyType.ArrowUp, KeyType.ArrowDown, KeyType.PageUp, KeyType.PageDown, KeyType.Home, KeyType.End)

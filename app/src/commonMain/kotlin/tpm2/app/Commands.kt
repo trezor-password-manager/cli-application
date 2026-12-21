@@ -17,7 +17,7 @@ enum class CommandId {
     // Item: the selected one (also its context menu)
     REVEAL, COPY_PASSWORD, COPY_USERNAME, EDIT, DELETE,
     // Several items at once: Ins (or Ctrl+click) toggles one, Ctrl+A all those shown
-    SELECT, SELECT_ALL,
+    SELECT, SELECT_ALL, SELECT_NONE,
     // The trash: shown instead of the items; restoring, deleting for good, all of it
     SHOW_TRASH, RESTORE, EMPTY_TRASH,
 
@@ -185,9 +185,10 @@ object Commands {
             enabled = { it.selected != null },
         ),
         Command(
-            CommandId.SELECT_ALL, MenuId.ITEM, 2, { if (it.allMarked) "Select none" else "Select all shown" }, listOf(Shortcut(Key.Ctrl('a'), listOnly = true)),
-            enabled = { it.vaultOpen },
+            CommandId.SELECT_ALL, MenuId.ITEM, 2, { "Select all shown" }, listOf(Shortcut(Key.Ctrl('a'), listOnly = true)),
+            enabled = { it.vaultOpen }, // all marked already: Ctrl+A unmarks them
         ),
+        Command(CommandId.SELECT_NONE, MenuId.ITEM, 2, { "Select none" }, enabled = { it.marked > 0 }),
 
         kindChoice(CommandId.SHOW_ALL, null, "All items"),
         kindChoice(CommandId.SHOW_PASSWORDS, ItemKind.LOGIN, "Passwords"),
@@ -235,7 +236,7 @@ object Commands {
         .sortedBy { it.key.n }
 
     /** What the item menu offers while items are marked. */
-    private val FOR_MARKED = setOf(CommandId.DELETE, CommandId.RESTORE, CommandId.EMPTY_TRASH, CommandId.SELECT_ALL)
+    private val FOR_MARKED = setOf(CommandId.DELETE, CommandId.RESTORE, CommandId.EMPTY_TRASH, CommandId.SELECT_ALL, CommandId.SELECT_NONE)
 
     /** Commands of the trash, in the menus only while it's shown. */
     private val TRASH_ONLY = setOf(CommandId.RESTORE, CommandId.EMPTY_TRASH)
