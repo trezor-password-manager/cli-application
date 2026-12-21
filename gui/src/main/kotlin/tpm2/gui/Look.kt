@@ -161,7 +161,7 @@ fun LookDialog(
     val colors = MaterialTheme.colorScheme
     val focus = remember { FocusRequester() }
     // Its own width (up to [maxWidth]), not the platform's narrow default.
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) { Scaled {
         Surface(
             shape = Look.corner,
             color = colors.surfaceContainer,
@@ -202,7 +202,7 @@ fun LookDialog(
                 }
             }
         }
-    }
+    } }
 }
 
 /**
@@ -243,4 +243,37 @@ fun ScrollingColumn(maxHeight: Dp, spacing: Dp = 0.dp, content: @Composable Colu
             )
         }
     }
+}
+
+/** The text sizes Tools › Text size offers: how much larger everything is drawn (1: as the system draws it). */
+internal val TEXT_SCALES = listOf(0.8f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 1.75f, 2f)
+
+/** "125%". */
+internal fun percent(scale: Float) = "${kotlin.math.round(scale * 100).toInt()}%"
+
+/** The text size chosen (Tools › Text size); it reaches into dialogs and popups too. */
+internal val LocalTextScale = androidx.compose.runtime.compositionLocalOf { 1f }
+
+/** The density [Scaled] gave, so it isn't scaled twice. */
+private val LocalScaledDensity = androidx.compose.runtime.compositionLocalOf<androidx.compose.ui.unit.Density?> { null }
+
+/**
+ * [content] at the text size chosen: everything larger (text, fields, buttons, gaps), as a zoom, so
+ * nothing gets cut off. Each window, dialog and popup starts from the screen's own density, so each
+ * one's content is wrapped in it.
+ */
+@Composable
+internal fun Scaled(content: @Composable () -> Unit) {
+    val scale = LocalTextScale.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    if (scale == 1f || density === LocalScaledDensity.current) {
+        content()
+        return
+    }
+    val scaled = androidx.compose.ui.unit.Density(density.density * scale, density.fontScale)
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalDensity provides scaled,
+        LocalScaledDensity provides scaled,
+        content = content,
+    )
 }

@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.layout.onGloballyPositioned
 import tpm2.app.CommandState
 import tpm2.app.Commands
 import tpm2.app.MenuId
@@ -88,17 +89,52 @@ fun MenuBar(gui: Gui, state: CommandState) {
                         // menu's title opens that menu); the window's keys move through it (see Gui.menuKey).
                         properties = PopupProperties(focusable = false),
                         shape = Look.corner,
-                    ) {
+                    ) { Scaled { Column {
                         for ((index, line) in Commands.menu(menu, state).withIndex()) {
                             MenuLineItem(line, highlighted = index == highlight) { id ->
                                 gui.openMenu(null)
                                 gui.command(id)
                             }
                         }
-                    }
+                        // The GUI's own: how large it's drawn (the TUI's size is the terminal's).
+                        if (menu == MenuId.TOOLS) {
+                            HorizontalDivider()
+                            TextSizeItem(gui)
+                        }
+                    } } }
                 }
             }
         }
+    }
+}
+
+/**
+ * Tools › Text size: the sizes in a menu beside it, the one chosen ticked; Ctrl+plus, Ctrl+minus
+ * and Ctrl+0 too.
+ */
+@Composable
+private fun TextSizeItem(gui: Gui) {
+    val scale by gui.textScale.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    var width by remember { mutableStateOf(0) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Box(Modifier.onGloballyPositioned { width = it.size.width }) {
+        LookMenuItem("Text size", { open = !open }, shortcut = "${percent(scale)}  ▸", checked = false)
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            // Beside the item, its top in line with it.
+            offset = with(density) { androidx.compose.ui.unit.DpOffset(width.toDp(), (-32).dp) },
+            properties = PopupProperties(focusable = false),
+            shape = Look.corner,
+        ) { Scaled { Column {
+            for (size in TEXT_SCALES) {
+                LookMenuItem(
+                    percent(size), { open = false; gui.openMenu(null); gui.setTextScale(size) },
+                    checked = size == scale, shortcut = if (size == 1f) "Ctrl+0" else "",
+                )
+            }
+        } } }
     }
 }
 
@@ -150,13 +186,15 @@ internal fun PointMenu(at: IntOffset, onDismiss: () -> Unit, content: @Composabl
             event.key == ComposeKey.Escape
         },
     ) {
-        Surface(
-            shape = Look.corner,
-            color = MenuDefaults.containerColor,
-            tonalElevation = MenuDefaults.TonalElevation,
-            shadowElevation = MenuDefaults.ShadowElevation,
-        ) {
-            Column(Modifier.width(IntrinsicSize.Max).padding(vertical = 8.dp), content = content)
+        Scaled {
+            Surface(
+                shape = Look.corner,
+                color = MenuDefaults.containerColor,
+                tonalElevation = MenuDefaults.TonalElevation,
+                shadowElevation = MenuDefaults.ShadowElevation,
+            ) {
+                Column(Modifier.width(IntrinsicSize.Max).padding(vertical = 8.dp), content = content)
+            }
         }
     }
 }

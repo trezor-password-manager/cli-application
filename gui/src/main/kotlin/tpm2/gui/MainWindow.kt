@@ -61,9 +61,16 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.unit.IntOffset
@@ -98,6 +105,17 @@ fun ApplicationScope.MainWindow(gui: Gui) {
     // Where the window was, and how big: it opens there again.
     val place = remember { WindowPlace(gui.workspace.configPath.resolveSibling("window.properties")) }
     val windowState = remember { place.load() }
+    // The text size chosen, kept there too.
+    remember { gui.setTextScale(place.textScale()) }
+    val textScale by gui.textScale.collectAsState()
+    LaunchedEffect(textScale) { if (textScale != place.textScale()) place.saveTextScale(textScale) }
+    // The list's column widths, dragged: kept there too (once the dragging pauses).
+    remember { gui.setColumnWidths(place.columnWidths()) }
+    val columnWidths by gui.columnWidths.collectAsState()
+    LaunchedEffect(columnWidths) {
+        kotlinx.coroutines.delay(400)
+        if (columnWidths != place.columnWidths()) place.saveColumnWidths(columnWidths)
+    }
     // Closing the window (✕, F10, Vault › Quit) ends the app; main() then lets the Trezor go and exits.
     val quit = {
         place.save(windowState)
@@ -139,9 +157,11 @@ fun MainContent(gui: Gui, listFocused: (Boolean) -> Unit = {}) {
     val state = remember(opened, list, settings) { gui.commandState() }
     val dark = isSystemInDarkTheme()
     darkSystem = { dark } // the file choosers follow it
+    val textScale by gui.textScale.collectAsState()
     MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
         // Text fields' right-click menu in the menus' look.
         androidx.compose.runtime.CompositionLocalProvider(
+            LocalTextScale provides textScale,
             androidx.compose.foundation.LocalContextMenuRepresentation provides LookContextMenu,
             // Scroll bars in the theme's colors, rounded as the rest.
             androidx.compose.foundation.LocalScrollbarStyle provides androidx.compose.foundation.ScrollbarStyle(
@@ -150,6 +170,7 @@ fun MainContent(gui: Gui, listFocused: (Boolean) -> Unit = {}) {
                 hoverColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
             ),
         ) {
+        Scaled {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 MenuBar(gui, state)
@@ -160,6 +181,7 @@ fun MainContent(gui: Gui, listFocused: (Boolean) -> Unit = {}) {
                 KeyBar(gui, state, keysShown = settings.showKeyBar)
             }
             Dialogs(gui)
+        }
         }
         }
     }
@@ -194,6 +216,15 @@ private fun handleKey(gui: Gui, event: KeyEvent, state: CommandState, inList: Bo
         }
         // The menu's keys; others (Alt+letter: another menu) go on.
         if (menuKey != null) return gui.menuKey(menuKey)
+    }
+    // The text size, as in a browser: Ctrl+plus, Ctrl+minus, Ctrl+0.
+    if (event.isCtrlPressed && !event.isAltPressed) {
+        when (event.key) {
+            ComposeKey.Equals, ComposeKey.Plus, ComposeKey.NumPadAdd -> return true.also { gui.stepTextScale(+1) }
+            ComposeKey.Minus, ComposeKey.NumPadSubtract -> return true.also { gui.stepTextScale(-1) }
+            ComposeKey.Zero, ComposeKey.NumPad0 -> return true.also { gui.setTextScale(1f) }
+            else -> {}
+        }
     }
     if (event.isAltPressed && !event.isCtrlPressed) {
         val menu = MenuId.entries.firstOrNull { LETTER_KEYS[it.mnemonic.lowercaseChar()] == event.key } ?: return false
@@ -279,19 +310,15 @@ private fun SearchField(value: String, enabled: Boolean, modifier: Modifier, foc
     )
 }
 
-/** F6's types, a button each; the one shown is selected. */
+/**
+ * The trash shown: said above the list, a click on it shows the items again. (The types are in the
+ * View menu, F6 the next one.)
+ */
 @Composable
 private fun TypeRow(gui: Gui, list: ListState) {
+    if (!list.trash) return
     Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        // The trash shown: said first; a click on it shows the items again.
-        if (list.trash) {
-            LookButton("Trash ✕", { gui.command(tpm2.app.CommandId.SHOW_TRASH) }, selected = true, labelColor = MaterialTheme.colorScheme.error)
-            Spacer(Modifier.width(6.dp))
-        }
-        Text("F6", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-        for (kind in listOf(null, ItemKind.LOGIN, ItemKind.CARD, ItemKind.SEED, ItemKind.FILE)) {
-            LookButton(kind?.plural ?: "All", { gui.run { showType(kind) } }, selected = list.typeFilter == kind, enabled = list.vaultOpen)
-        }
+        LookButton("Trash ✕", { gui.command(tpm2.app.CommandId.SHOW_TRASH) }, selected = true, labelColor = MaterialTheme.colorScheme.error)
     }
 }
 
@@ -335,12 +362,15 @@ private fun columnColors(): List<Color> {
 }
 
 @Composable
+private fun RowScope.widthOf(width: Width): Modifier = when (width) {
+    is Width.Fixed -> Modifier.width(width.dp)
+    is Width.Share -> Modifier.weight(width.weight)
+}
+
+@Composable
 private fun RowScope.Cell(text: String, width: Width, color: Color, bold: Boolean = false, end: Boolean = false, modifier: Modifier = Modifier) = Text(
     text,
-    when (width) {
-        is Width.Fixed -> Modifier.width(width.dp)
-        is Width.Share -> Modifier.weight(width.weight)
-    }.then(modifier).padding(horizontal = CELL_PADDING),
+    widthOf(width).then(modifier).padding(horizontal = CELL_PADDING),
     color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
     fontWeight = if (bold) FontWeight.Bold else null,
     textAlign = if (end) TextAlign.End else null,
@@ -354,7 +384,11 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
     val focus = remember { FocusRequester() }
     val items = list.items
     val selected = list.selectedIndex
-    val widths = widths(showTime)
+    val dragged by gui.columnWidths.collectAsState()
+    val widths = widths(showTime).mapIndexed { i, w -> dragged[i]?.takeIf { i != ListColumns.names.lastIndex }?.let { Width.Fixed(it.dp) } ?: w }
+    /** Each heading's width as laid out (px): where a drag starts from. */
+    val laidOut = remember { IntArray(ListColumns.names.size) }
+    val density = LocalDensity.current
     val colors = columnColors()
     /** A row's menu open: the row, and where (in the row). */
     var context by remember { mutableStateOf<Pair<String, IntOffset>?>(null) }
@@ -369,10 +403,15 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
             }
         }
     }
-    fun select(index: Int) {
+    /** Selects the row at [index]; with [range] (Shift), marking the rows from where the range started. */
+    fun select(index: Int, range: Boolean = false) {
         if (items.isEmpty()) return
         val id = items[index.coerceIn(0, items.lastIndex)].id
-        gui.run { select(id) }
+        val from = list.selectedId
+        gui.run {
+            if (range) markRange(from, id) else endRange()
+            select(id)
+        }
     }
     Column(
         modifier
@@ -382,13 +421,15 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val page = (scroll.layoutInfo.visibleItemsInfo.size - 1).coerceAtLeast(1)
+                // With Shift: the rows passed marked, from where the selection was.
+                val range = event.isShiftPressed
                 when (event.key) {
-                    ComposeKey.DirectionDown -> select(selected + 1)
-                    ComposeKey.DirectionUp -> select(selected - 1)
-                    ComposeKey.PageDown -> select(selected + page)
-                    ComposeKey.PageUp -> select(selected - page)
-                    ComposeKey.MoveHome -> select(0)
-                    ComposeKey.MoveEnd -> select(items.lastIndex)
+                    ComposeKey.DirectionDown -> select(selected + 1, range)
+                    ComposeKey.DirectionUp -> select(selected - 1, range)
+                    ComposeKey.PageDown -> select(selected + page, range)
+                    ComposeKey.PageUp -> select(selected - page, range)
+                    ComposeKey.MoveHome -> select(0, range)
+                    ComposeKey.MoveEnd -> select(items.lastIndex, range)
                     // Shift+F10: the selected row's menu, as a right-click on it.
                     ComposeKey.F10 -> {
                         if (!event.isShiftPressed) return@onPreviewKeyEvent false
@@ -401,12 +442,35 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
     ) {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).padding(end = SCROLLBAR_WIDTH)) {
             // A click on a heading sorts by that column; another, the other way round (▲ ▼ say which).
+            // Its right edge dragged: the column wider or narrower (a double click: as it was); the
+            // last one takes what's left.
             ListColumns.names.forEachIndexed { i, name ->
                 val arrow = if (i != list.sort.column) "" else if (list.sort.descending) " ▼" else " ▲"
-                Cell(
-                    name + arrow, widths[i], MaterialTheme.colorScheme.onSurface, bold = true, end = i == ListColumns.VERSIONS,
-                    modifier = Modifier.clickable(enabled = list.vaultOpen) { gui.run { sortBy(i) } },
-                )
+                Box(widthOf(widths[i]).onSizeChanged { laidOut[i] = it.width }) {
+                    Text(
+                        name + arrow,
+                        Modifier.fillMaxWidth().clickable(enabled = list.vaultOpen) { gui.run { sortBy(i) } }.padding(horizontal = CELL_PADDING),
+                        color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.Bold, textAlign = if (i == ListColumns.VERSIONS) TextAlign.End else null,
+                    )
+                    if (i < ListColumns.names.lastIndex) {
+                        var width by remember { mutableStateOf(0f) }
+                        Box(
+                            Modifier.align(Alignment.CenterEnd).width(8.dp).height(22.dp).testTag("edge $i")
+                                .pointerHoverIcon(PointerIcon(java.awt.Cursor(java.awt.Cursor.E_RESIZE_CURSOR)))
+                                .pointerInput(i) {
+                                    detectHorizontalDragGestures(onDragStart = { width = laidOut[i].toFloat() }) { change, dx ->
+                                        change.consume()
+                                        width += dx
+                                        gui.setColumnWidth(i, (width / density.density).coerceIn(MIN_COLUMN, MAX_COLUMN))
+                                    }
+                                }
+                                .pointerInput(i) { detectTapGestures(onDoubleTap = { gui.setColumnWidth(i, null) }) },
+                        ) {
+                            VerticalDivider(Modifier.align(Alignment.Center).height(14.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
             }
         }
         HorizontalDivider()
@@ -427,10 +491,16 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
                             },
                         )
                         // A right-click: the row selected, and its menu (the Item menu) where the mouse is.
-                        // Ctrl+click: the row marked or unmarked (as Ins).
+                        // Ctrl+click: the row marked or unmarked (as Ins); Shift+click: the rows from
+                        // the one selected (or where the range started) to this one marked.
                         .onPointerEvent(PointerEventType.Press) { event ->
-                            if (event.buttons.isPrimaryPressed && event.keyboardModifiers.isCtrlPressed) {
-                                gui.run { toggleMark(e.id) }
+                            if (event.buttons.isPrimaryPressed) {
+                                val from = list.selectedId
+                                when {
+                                    event.keyboardModifiers.isCtrlPressed -> gui.run { toggleMark(e.id) }
+                                    event.keyboardModifiers.isShiftPressed -> gui.run { markRange(from, e.id) }
+                                    else -> gui.run { endRange() }
+                                }
                             }
                             if (event.buttons.isSecondaryPressed) {
                                 focus.requestFocus()

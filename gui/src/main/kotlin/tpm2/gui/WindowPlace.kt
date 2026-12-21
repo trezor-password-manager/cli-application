@@ -36,9 +36,44 @@ internal class WindowPlace(private val file: Path) {
         )
     }
 
+    /** The text size chosen (Tools › Text size); 1 if none was. */
+    fun textScale(): Float = read()?.getProperty("textScale")?.toFloatOrNull()?.coerceIn(TEXT_SCALES.first(), TEXT_SCALES.last()) ?: 1f
+
+    /** Keeps the text size chosen. */
+    fun saveTextScale(scale: Float) {
+        val p = read() ?: Properties()
+        p["textScale"] = scale.toString()
+        write(p)
+    }
+
+    /** The list's columns dragged to a width (column → dp); none: as they start. */
+    fun columnWidths(): Map<Int, Float> = read()?.getProperty("columns").orEmpty().split(',').mapNotNull { part ->
+        val (column, width) = part.split(':').takeIf { it.size == 2 } ?: return@mapNotNull null
+        val c = column.toIntOrNull() ?: return@mapNotNull null
+        val w = width.toFloatOrNull()?.takeIf { it in MIN_COLUMN..MAX_COLUMN } ?: return@mapNotNull null
+        c to w
+    }.toMap()
+
+    /** Keeps the columns' widths. */
+    fun saveColumnWidths(widths: Map<Int, Float>) {
+        val p = read() ?: Properties()
+        if (widths.isEmpty()) p.remove("columns") else p["columns"] = widths.entries.sortedBy { it.key }.joinToString(",") { "${it.key}:${it.value}" }
+        write(p)
+    }
+
+    private fun read(): Properties? = runCatching { Files.newInputStream(file).use { Properties().apply { load(it) } } }.getOrNull()
+
+    private fun write(p: Properties) {
+        runCatching {
+            Files.createDirectories(file.parent)
+            Files.newOutputStream(file).use { p.store(it, "tpm2's window: where it was, how big, its text size, the list's column widths") }
+        }.onFailure { log.warn(it) { "couldn't keep the window's place" } }
+    }
+
     /** Keeps where [state] is now (its size and place before it was maximized, if it is). */
     fun save(state: WindowState) {
         val p = Properties()
+        read()?.let { old -> listOf("textScale", "columns").forEach { k -> old.getProperty(k)?.let { p[k] = it } } }
         p["maximized"] = (state.placement == WindowPlacement.Maximized).toString()
         if (state.placement == WindowPlacement.Floating) {
             p["width"] = state.size.width.value.toString()
@@ -53,9 +88,10 @@ internal class WindowPlace(private val file: Path) {
                 listOf("width", "height", "x", "y").forEach { k -> old.getProperty(k)?.let { p[k] = it } }
             }
         }
-        runCatching {
-            Files.createDirectories(file.parent)
-            Files.newOutputStream(file).use { p.store(it, "tpm2's window: where it was, how big") }
-        }.onFailure { log.warn(it) { "couldn't keep the window's place" } }
+        write(p)
     }
 }
+
+/** How narrow and how wide a column can be dragged (dp). */
+internal const val MIN_COLUMN = 24f
+internal const val MAX_COLUMN = 2000f

@@ -119,6 +119,36 @@ class Gui(
     private val settingsFlow = MutableStateFlow(workspace.settings)
     val settings: StateFlow<Settings> = settingsFlow.asStateFlow()
 
+    /** Tools › Text size: how much larger everything is drawn (1: as the system draws it); kept with the window's place. */
+    private val textScaleFlow = MutableStateFlow(1f)
+    val textScale: StateFlow<Float> = textScaleFlow.asStateFlow()
+
+    fun setTextScale(scale: Float) {
+        textScaleFlow.value = scale.coerceIn(TEXT_SCALES.first(), TEXT_SCALES.last())
+    }
+
+    /**
+     * The list's columns dragged to a width (by column, in dp); the others as wide as they start.
+     * Kept with the window's place.
+     */
+    private val columnWidthsFlow = MutableStateFlow<Map<Int, Float>>(emptyMap())
+    val columnWidths: StateFlow<Map<Int, Float>> = columnWidthsFlow.asStateFlow()
+
+    fun setColumnWidths(widths: Map<Int, Float>) {
+        columnWidthsFlow.value = widths
+    }
+
+    /** Column [column] dragged to [dp] wide; `null`: back to its own width (a double click on its edge). */
+    fun setColumnWidth(column: Int, dp: Float?) {
+        columnWidthsFlow.value = if (dp == null) columnWidthsFlow.value - column else columnWidthsFlow.value + (column to dp)
+    }
+
+    /** Ctrl+plus, Ctrl+minus: the next size up or down. */
+    fun stepTextScale(step: Int) {
+        val now = TEXT_SCALES.indexOfFirst { it >= textScaleFlow.value - 0.001f }.takeIf { it >= 0 } ?: TEXT_SCALES.lastIndex
+        setTextScale(TEXT_SCALES[(now + step).coerceIn(TEXT_SCALES.indices)])
+    }
+
     /** Help or About, shown until closed: its title and text. */
     private val textFlow = MutableStateFlow<Pair<String, String>?>(null)
     val text: StateFlow<Pair<String, String>?> = textFlow.asStateFlow()
@@ -275,6 +305,11 @@ class Gui(
         override fun problem(error: Throwable) {
             if (error is tpm2.app.CancelledException) return // the user knows
             log.warn(error) { "error shown: ${error.message ?: error.javaClass.simpleName}" }
+            // Another tpm2 holds the Trezor: it can be stopped from here (on the app thread, after what runs now).
+            if (error is tpm2.app.TrezorInUseException) {
+                scope.launch { stopOther(error) }
+                return
+            }
             problemFlow.value = error.message ?: error.javaClass.simpleName
         }
     }
@@ -329,6 +364,14 @@ class Gui(
 
     fun dismissMessage(id: Long) {
         messageFlow.compareAndSet(messageFlow.value?.takeIf { it.id == id }, null)
+    }
+
+    /** Says which tpm2 holds the Trezor, and stops it if asked; then the action can be tried again. */
+    private suspend fun stopOther(e: tpm2.app.TrezorInUseException) {
+        if (!questions.confirm("Trezor in use", "${e.message}\n\nStop it now? Whatever it hasn't saved is lost.")) return
+        val stopped = tasks.run("Stopping the other tpm2…") { tpm2.app.OtherTpm2.stop(e.others) }
+        if (stopped) say("Stopped. Try again: the Trezor is free now.", error = false)
+        else problemFlow.value = "It didn't stop: close it yourself, or end its process (${e.others.joinToString { it.pid.toString() }})."
     }
 
     /** Shows [text] as an error (until dismissed). */
@@ -662,6 +705,7 @@ class Gui(
                 items.getOrNull(items.indexOfFirst { it.id == id } + 1)?.let { select(it.id) }
             }
             CommandId.SELECT_ALL -> run { markAll() }
+            CommandId.SELECT_NONE -> run { clearMarks() }
             CommandId.NEW_FILE -> add(ItemKind.FILE)
             CommandId.VAULT_SETTINGS -> showSettings(SettingsPage.VAULT)
             CommandId.SETTINGS -> showSettings(SettingsPage.COMPUTER)
@@ -1292,9 +1336,11 @@ class Gui(
     private companion object {
         val HELP = """
             The list: ↑ ↓ choose, Enter reveals, Ctrl+C (F3) copies the password, Del (F8) moves it to
-            the trash. Ins or Ctrl+click marks items, Ctrl+A all shown: F8 then acts on all of them.
+            the trash. Ins or Ctrl+click marks items, Shift+click or Shift+↑ ↓ a range, Ctrl+A all
+            shown: F8 then acts on all of them; Item › Select none unmarks them.
             View › Show trash: F5 restores, F8 deletes for good.
-            F6 shows one type at a time: all, passwords, cards, seeds, files.
+            View shows one type at a time: all, passwords, cards, seeds, files (F6 the next).
+            A heading's right edge dragged: the column wider or narrower; a double click there: as it was.
 
             Search: words match the title, username, URL and notes; type:card shows one type,
             unused:12 what hasn't been read in 12 months. "or" beside it adds a second search: what

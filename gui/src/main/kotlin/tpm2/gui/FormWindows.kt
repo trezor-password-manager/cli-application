@@ -716,7 +716,7 @@ private fun RowScope.SeedWordsField(state: TextFieldState) {
         if (shown) {
             // Not focusable: the typing stays in the field.
             Popup(offset = IntOffset(0, height), properties = PopupProperties(focusable = false)) {
-                WordList(candidates, highlight.coerceIn(candidates.indices), ::pick)
+                Scaled { WordList(candidates, highlight.coerceIn(candidates.indices), ::pick) }
             }
         }
     }

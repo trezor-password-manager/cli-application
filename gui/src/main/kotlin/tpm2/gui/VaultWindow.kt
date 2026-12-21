@@ -115,7 +115,7 @@ private fun FolderChooser(gui: Gui, model: VaultChoiceModel, folder: String) {
     var open by remember { mutableStateOf(false) }
     Box {
         LookButton(shortPath(folder), { open = true })
-        DropdownMenu(open, onDismissRequest = { open = false }, shape = Look.corner) {
+        DropdownMenu(open, onDismissRequest = { open = false }, shape = Look.corner) { Scaled { androidx.compose.foundation.layout.Column {
             for (path in model.folders) {
                 DropdownMenuItem(text = { Text(shortPath(path)) }, onClick = { open = false; gui.chooseFolder(path) }, modifier = Modifier.height(32.dp))
             }
@@ -127,7 +127,7 @@ private fun FolderChooser(gui: Gui, model: VaultChoiceModel, folder: String) {
                 },
                 modifier = Modifier.height(32.dp),
             )
-        }
+        } } }
     }
 }
 

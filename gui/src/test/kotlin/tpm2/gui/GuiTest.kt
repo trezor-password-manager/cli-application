@@ -6,11 +6,15 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlinx.coroutines.runBlocking
 import tpm2.app.ConnectedTrezor
@@ -30,6 +34,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.assertTrue
@@ -192,7 +197,9 @@ class GuiTest {
         onNodeWithText("2 of 2").assertExists()
         // The details: what's selected (the first, the newest), with its kind's rows.
         onNodeWithText("Holder").assertExists()
-        // A type's chip shows that type only.
+        // View › Passwords shows that type only (no row of types above the list).
+        onNodeWithText("F6").assertDoesNotExist()
+        onNodeWithText("View").performClick()
         onNodeWithText("Passwords").performClick()
         waitUntil(timeoutMillis = 5_000) { gui.session.list.value.typeFilter == ItemKind.LOGIN }
         waitForIdle()
@@ -465,6 +472,34 @@ class GuiTest {
         val again = WindowPlace(file).load()
         assertEquals(androidx.compose.ui.window.WindowPlacement.Maximized, again.placement)
         assertEquals(androidx.compose.ui.unit.DpSize(900.dp, 600.dp), again.size)
+        // The list's column widths, kept with it (and through saving the place again).
+        place.saveColumnWidths(mapOf(2 to 240f, 5 to 90f))
+        place.save(state)
+        assertEquals(mapOf(2 to 240f, 5 to 90f), WindowPlace(file).columnWidths())
+        place.saveColumnWidths(emptyMap())
+        assertEquals(emptyMap(), WindowPlace(file).columnWidths())
+    }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test
+    fun aColumnsEdgeDraggedMakesItWiderADoubleClickAsItWas() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        waitForIdle()
+        val title = onAllNodesWithText("Title")[0].fetchSemanticsNode().boundsInRoot.width
+        onNodeWithTag("edge 2").performMouseInput {
+            moveTo(center); press()
+            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(8f, 0f)) }
+            release()
+        }
+        waitForIdle()
+        val dragged = assertNotNull(gui.columnWidths.value[2], "the title column dragged")
+        assertTrue(onAllNodesWithText("Title")[0].fetchSemanticsNode().boundsInRoot.width > title + 40, "wider")
+        assertTrue(dragged > 0)
+        onNodeWithTag("edge 2").performMouseInput { doubleClick() }
+        waitForIdle()
+        assertEquals(null, gui.columnWidths.value[2], "as it was")
+        gui.close()
     }
 
     @Test
@@ -980,5 +1015,29 @@ class GuiTest {
         runBlocking { opening.join() }
         assertEquals("Personal", asking.session.opened.value.label, "opened after the passphrase")
         asking.close()
+    }
+
+    @Test
+    fun theTextSizeReachesIntoDialogs() = runComposeUiTest {
+        var outside = 0
+        var inDialog = 0
+        setContent {
+            androidx.compose.runtime.CompositionLocalProvider(LocalTextScale provides 2f) {
+                Scaled {
+                    androidx.compose.foundation.layout.Box(
+                        androidx.compose.ui.Modifier.size(100.dp).onSizeChanged { outside = it.width },
+                    )
+                    LookDialog("Sized", onDismiss = {}, keys = emptyList()) {
+                        androidx.compose.foundation.layout.Box(
+                            androidx.compose.ui.Modifier.size(100.dp).onSizeChanged { inDialog = it.width },
+                        )
+                    }
+                }
+            }
+        }
+        waitForIdle()
+        val plain = (100 * density.density).toInt()
+        assertEquals(2 * plain, outside, "the window's content: twice as large")
+        assertEquals(2 * plain, inDialog, "a dialog's too, once (not twice)")
     }
 }
