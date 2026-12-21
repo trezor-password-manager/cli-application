@@ -56,6 +56,17 @@ data class AppConfig(
     fun opened(folder: String, vault: String?): AppConfig =
         copy(recent = (listOf(RecentFolder(folder, vault ?: lastVault(folder))) + recent.filter { it.path != folder }).take(MAX_RECENT))
 
+    /**
+     * Remembers [folder] among the recent ones (e.g. a vault was saved there), after the one in use:
+     * the next start still opens that one. Known already: as it was.
+     */
+    fun known(folder: String): AppConfig =
+        if (recent.any { it.path == folder }) this
+        else copy(recent = (recent.take(1) + RecentFolder(folder, null) + recent.drop(1)).take(MAX_RECENT))
+
+    /** Forgets the recent folders but [keep] (the one in use: the next start still opens it). */
+    fun clearRecent(keep: String): AppConfig = copy(recent = recent.filter { it.path == keep })
+
     fun forget(folder: String): AppConfig = copy(recent = recent.filter { it.path != folder })
 
     fun encode(): String = json.encodeToString(serializer(), this)

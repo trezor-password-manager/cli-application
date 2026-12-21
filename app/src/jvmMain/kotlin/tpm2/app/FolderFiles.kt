@@ -10,6 +10,7 @@ import tpm2.vault.VaultLocation
 import tpm2.vault.FileEntry
 import tpm2.vault.deleteFile
 import tpm2.vault.exportFile
+import tpm2.vault.saveAs
 import tpm2.vault.fileStatus
 import tpm2.vault.importFile
 import tpm2.vault.reimportFile
@@ -52,6 +53,12 @@ class FolderVault(
     override fun open(device: DeviceCipher) = data.open(VaultLocation.Found(folder), device)
     override fun files(vault: Vault): ItemFiles = FolderFiles(vault, folder)
     override fun sync(): VaultSyncer? = if (targets().isEmpty()) null else FolderSync(folder, targets)
+    override val dataFolder: String? get() = data.path.toAbsolutePath().normalize().toString()
+    override fun saveAs(vault: Vault, label: String, folder: String?): String {
+        val target = folder?.let { AppFolder(java.nio.file.Path.of(expandHome(it)).toAbsolutePath().normalize()) } ?: data
+        java.nio.file.Files.createDirectories(target.path)
+        return vault.saveAs(target, this.folder, label).use { it.id }
+    }
 
     companion object {
         /** Makes vaults in [data], synced with what [targets] gives for each. */
@@ -96,4 +103,10 @@ class FolderSync(private val folder: VaultFolder, private val targets: () -> Lis
     override fun close() {
         service?.close()
     }
+}
+
+/** A path as typed: `~` or `~/…` is the home folder. */
+fun expandHome(path: String): String {
+    val p = path.trim()
+    return if (p == "~" || p.startsWith("~/") || p.startsWith("~\\")) System.getProperty("user.home") + p.drop(1) else p
 }

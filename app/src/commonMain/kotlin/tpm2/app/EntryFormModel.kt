@@ -41,7 +41,7 @@ class EntryFormModel(
     /** The secrets' rows, closed while editing until opened. */
     enum class Row { PASSWORD, TOTP, NOTE }
 
-    enum class Action { HELP, SAVE, GENERATE, REVEAL, HIDE, SHOW, COPY_PASSWORD, COPY_CODE, ATTACH, DELETE, CANCEL }
+    enum class Action { HELP, SAVE, GENERATE, REVEAL, HIDE, SHOW, COPY_PASSWORD, COPY_CODE, PURGE, ATTACH, DELETE, CANCEL }
 
     /**
      * An older version shown in place of the form, read-only (to look at, or copy from): the
@@ -108,8 +108,9 @@ class EntryFormModel(
                 else -> null
             },
             if (Row.TOTP in open) FormKey(Action.COPY_CODE, 5, "Copy code") else null,
+            purgeKey,
             FormKey(Action.ATTACH, 7, "Attach"),
-            if (!isNew) FormKey(Action.DELETE, 8, "Delete", danger = true) else null,
+            if (!isNew) FormKey(Action.DELETE, 8, "Trash", danger = true) else null,
             FormKey(Action.CANCEL, 10, "Cancel"),
         )
 
@@ -123,8 +124,12 @@ class EntryFormModel(
                 else -> null
             },
             if (older?.value(Field.TOTP).orEmpty().isNotBlank()) FormKey(Action.COPY_CODE, 5, "Copy code") else null,
+            purgeKey,
             FormKey(Action.CANCEL, 10, "Cancel"),
         )
+
+        /** Several versions: F6 purges the older ones (a new item from the latest, the old one to the trash). */
+        private val purgeKey: FormKey<Action>? get() = if (!isNew && versions > 1) FormKey(Action.PURGE, 6, "Purge") else null
     }
 
     private val stateFlow = MutableStateFlow(
@@ -423,6 +428,21 @@ class EntryFormModel(
         val deleted = session.trash(entry.id) // to the trash: restored from there, or deleted for good
         if (deleted) stateFlow.value = now.copy(done = true)
         return deleted
+    }
+
+    /** What to ask before [purge]. */
+    fun purgeQuestion(): String? {
+        val entry = entry ?: return null
+        val q = session.purgeQuestion(entry)
+        return if (changedOtherThanPassword()) "$q\nWhat you changed here and haven't saved is lost." else q
+    }
+
+    /** Purges the older versions ([AppSession.purgeHistory]); the form closes then. Whether it did. */
+    suspend fun purge(): Boolean {
+        val entry = entry ?: return false
+        session.purgeHistory(entry.id, revealed ?: already) ?: return false
+        stateFlow.value = now.copy(done = true)
+        return true
     }
 
     /** Done with it: wipes the secrets revealed here. */

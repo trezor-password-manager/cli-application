@@ -83,7 +83,7 @@ class ItemFormModelTest {
         assertFalse(edit.state.value.revealed)
         assertEquals("", edit.state.value.value(ItemFields.NUMBER))
         assertEquals("Visa •••• 1111", edit.hiddenText(ItemFields.NUMBER))
-        assertEquals(listOf("F1 Help", "F2 Save", "F4 Reveal", "F8 Delete", "F10 Cancel"), edit.state.value.keys.map { "F${it.fKey} ${it.label}" })
+        assertEquals(listOf("F1 Help", "F2 Save", "F4 Reveal", "F8 Trash", "F10 Cancel"), edit.state.value.keys.map { "F${it.fKey} ${it.label}" })
         edit.set(ItemFields.HOLDER, "PAVEL")
         edit.set(ItemFields.EXPIRY, "09/31")
         assertTrue(edit.save())

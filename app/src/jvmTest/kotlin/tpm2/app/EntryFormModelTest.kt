@@ -135,7 +135,7 @@ class EntryFormModelTest {
         val closed = form.state.value
         assertEquals(emptySet(), closed.open)
         assertTrue(closed.hasNote && !closed.hasTotp, "the note is saved, a 2FA key isn't")
-        assertEquals(listOf("F1 Help", "F2 Save", "F3 Generate", "F4 Reveal", "F7 Attach", "F8 Delete", "F10 Cancel"), keys(form))
+        assertEquals(listOf("F1 Help", "F2 Save", "F3 Generate", "F4 Reveal", "F7 Attach", "F8 Trash", "F10 Cancel"), keys(form))
         form.open(Row.NOTE)
         assertEquals("Leave empty to keep the current note.", form.state.value.hints[Row.NOTE])
 
@@ -246,7 +246,7 @@ class EntryFormModelTest {
         assertFalse(older.secrets, "not revealed: its public fields only")
         assertEquals("", older.value(Field.PASSWORD))
         assertEquals(before, trezor.confirmations, "no Trezor to page")
-        assertEquals(listOf("F1 Help", "F4 Reveal", "F10 Cancel"), keys(form))
+        assertEquals(listOf("F1 Help", "F4 Reveal", "F6 Purge", "F10 Cancel"), keys(form))
         form.set(Field.TITLE, "typed") // read-only: nothing typed
         assertFalse(form.save(), "nothing saved from an older version")
 
@@ -262,6 +262,19 @@ class EntryFormModelTest {
         val back = form.state.value
         assertNull(back.older, "the latest: the form again")
         assertEquals("My bank" to "second", back.value(Field.TITLE) to back.value(Field.PASSWORD))
+
+        // Purged: a new item with the latest version, the old one (and its history) in the trash.
+        assertTrue("F6 Purge" in keys(form))
+        assertTrue(form.purgeQuestion()!!.startsWith("“My bank” starts afresh with only its latest version"), form.purgeQuestion())
+        val confirmations = trezor.confirmations
+        assertTrue(form.purge())
+        assertEquals(confirmations, trezor.confirmations, "revealed already: no second confirmation")
+        assertTrue(form.state.value.done)
+        val fresh = session.list.value.selected!!
+        assertTrue(fresh.id != id)
+        assertEquals("My bank" to 1, fresh.title to fresh.versions)
+        assertTrue(session.vault!!.entries.single { it.id == id }.trashed)
+        assertEquals("second", session.vault!!.reveal(fresh.id).latest.secret.password)
         form.close()
     }
 }

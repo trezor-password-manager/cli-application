@@ -121,6 +121,24 @@ class AppSessionTest {
     }
 
     @Test
+    fun saveAsCopiesTheVaultNextToItAndKeepsItOpen() = runBlocking {
+        val vault = opened()
+        assertEquals("One copy", session.copyName)
+        val before = trezor.confirmations
+        val id = session.saveAs("Two")!!
+        assertEquals(before, trezor.confirmations, "no Trezor")
+        assertEquals("Two", data.vault(id).info().label)
+        assertEquals(vault.id, session.opened.value.id, "the original stays open")
+        assertEquals("Saved a copy as “Two”: Vault › Open or change vault opens it", ports.said.last())
+        // In another folder (made if it isn't there): in its vaults/.
+        val usb = dir.resolve("usb/tpm2")
+        val there = session.saveAs("Three", usb.toString())!!
+        assertEquals("Three", AppFolder(usb).vault(there).info().label)
+        assertEquals("Saved a copy as “Three” in $usb: Vault › Open or change vault opens it", ports.said.last())
+        assertEquals(data.path.toAbsolutePath().normalize().toString(), session.dataFolder)
+    }
+
+    @Test
     fun theSearchMatchesPartsOfWordsAndOlderVersionsWhenAsked() = runBlocking {
         val vault = opened()
         vault.edit(id("GitHub"), title = "Codeberg")

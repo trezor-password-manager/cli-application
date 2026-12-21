@@ -150,6 +150,16 @@ interface VaultSource {
 
     /** Its sync with the places it's synced to, not started; `null`: not synced (or nowhere to). */
     fun sync(): VaultSyncer?
+
+    /** Where it is: the folder holding it with other vaults (a data folder); `null`: not in a folder. */
+    val dataFolder: String? get() = null
+
+    /**
+     * Saves a copy of the open [vault] (of this source) as a new vault named [label], in the data
+     * folder [folder] (made if it isn't there; `null`: next to it): the same Trezors open it, no
+     * confirmation. The copy's ID.
+     */
+    fun saveAs(vault: Vault, label: String, folder: String? = null): String = throw UnsupportedOperationException("Can't save a copy of this vault")
 }
 
 /** Makes a vault where the platform keeps them; it's open (and its source) afterwards. */

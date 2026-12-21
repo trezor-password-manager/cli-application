@@ -327,6 +327,57 @@ class Vault private constructor(
         commit(VaultContent(entries = listOf(old.copy(versions = emptyList(), removed = emptySet(), trashed = trash, trashedAt = now()))))
     }
 
+    /**
+     * A fresh start for entry [id], its history purged: a new entry holding only its latest version
+     * (its secrets from [revealed], so no confirmation: they're sealed to the new entry's own key),
+     * its attached files moved over, and the old entry, history and all, to the trash (where it can
+     * be restored, or deleted for good). The new entry.
+     */
+    fun purgeHistory(id: String, revealed: Revealed): Entry {
+        val old = stored(id)
+        val current = old.current
+        require(revealed.entryId == id && revealed.versions.lastOrNull()?.modified == current.modified) { "Reveal the entry first" }
+        val now = now()
+        val new = newEntry(
+            NewEntry(
+                current.title, current.username, current.url, revealed.latest.secret, current.publicNote, old.importId,
+                protected = current.open == null, kind = ItemKind.of(old.kind), fields = current.fields,
+                created = old.created, modified = current.modified,
+            ),
+            now,
+        ).copy(readAt = old.readAt)
+        val files = content.files.filter { it.entryId == id && !it.removed }.map { it.copy(entryId = new.id, at = now) }
+        val trashed = old.copy(versions = emptyList(), removed = emptySet(), trashed = true, trashedAt = now)
+        commit(VaultContent(entries = listOf(new, trashed), files = files))
+        vaultLog.info { "vault ${this.id.take(8)}: entry ${id.take(8)}'s history purged: now ${new.id.take(8)}, the old one in the trash" }
+        return entry(new.id)
+    }
+
+    /**
+     * Saves a copy of the whole vault as a new one named [label], in the storage [target] gives for
+     * its new ID: every entry with its history, the trash, the files' records. It has the same vault
+     * key and key slots (the same Trezors open it), so nothing is encrypted again by a Trezor: no
+     * confirmation. The records are sealed for the new ID. The files' encrypted content is the
+     * caller's to copy. The copy, open (close it when done).
+     */
+    fun copyTo(label: String, target: (id: String) -> VaultStorage): Vault {
+        refresh()
+        val newId = secureRandomBytes(ID_SIZE).toHexString()
+        val now = maxOf(now(), content.latest() + 1)
+        val name = label.trim()
+        val copyHeader = header.copy(id = newId, label = name, labelAt = now, check = checkValue(vaultKey, newId))
+        val copy = Vault(target(newId), device, newId, copyHeader, fingerprintSlot, vaultKey.copyOf())
+        copy.fingerprintKey = fingerprintKey?.copyOf()
+        copy.clock = now
+        val snapshot = "$SNAPSHOTS/${recordId()}$SNAPSHOT_SUFFIX"
+        copy.storage.write(snapshot, copy.seal(snapshot, content.copy(label = name, labelAt = now)))
+        copy.loaded += snapshot
+        copy.content = content.copy(label = name, labelAt = now)
+        copy.storage.write(HEADER, encodeHeader(copyHeader))
+        vaultLog.info { "vault ${id.take(8)}: saved as ${newId.take(8)} “$name” (${content.entries.count { it.visible }} entries, ${content.files.count { !it.removed }} files)" }
+        return copy
+    }
+
     /** Moves file [id] to the trash ([trash] `false`: out of it again); its content stays. */
     fun setFileTrashed(id: String, trash: Boolean) {
         val old = storedFile(id)

@@ -37,7 +37,7 @@ internal class VaultDialog(private val model: VaultChoiceModel) : ResultDialog<V
     private val trezorList = Panel(LinearLayout(Direction.VERTICAL).setSpacing(0))
     private val hint = hint("")
     private var builtFor = 0
-    private val table: ClickableTable = object : ClickableTable("Vault", "ID", "Trezors", onMove = { moved() }) {
+    private val table: ClickableTable = object : ClickableTable("Vault", "ID", "Trezors", "Created", "Changed", "Path", onMove = { moved() }) {
         override fun onBeforeDrawing() {
             super.onBeforeDrawing()
             if (size.columns > 0 && size.columns != builtFor) fill(size.columns)
@@ -78,6 +78,7 @@ internal class VaultDialog(private val model: VaultChoiceModel) : ResultDialog<V
             VaultChoiceModel.Action.OPEN -> model.open()
             VaultChoiceModel.Action.RESCAN -> model.scan()
             VaultChoiceModel.Action.GET -> model.get()
+            VaultChoiceModel.Action.CLEAR_HISTORY -> model.clearHistory()
             VaultChoiceModel.Action.CREATE -> model.create()
             VaultChoiceModel.Action.CANCEL -> return cancel()
         }
@@ -126,22 +127,29 @@ internal class VaultDialog(private val model: VaultChoiceModel) : ResultDialog<V
         // As many rows as there are vaults (there are few).
         val rows = s.rows.size.coerceIn(2, 12)
         table.setVisibleRows(rows)
-        table.preferredSize = TerminalSize(72, rows + 1)
+        table.preferredSize = TerminalSize(110, rows + 1)
         fill(builtFor.takeIf { it > 0 } ?: table.preferredSize.columns)
         table.selectedRow = s.selected
         hint.text = s.hint
         refit()
     }
 
-    /** The rows, padded to the columns: the name takes what the others leave. */
+    /** The rows, padded to the columns: the path takes what the others leave (its start cut off). */
     private fun fill(width: Int) {
         builtFor = width
-        val rows = model.state.value.rows.map { r -> listOf(r.name, r.vault.id.take(8), r.trezors) }
-        val trezorsWidth = (listOf("Trezors".length) + rows.map { it[2].length }).max().coerceAtMost(30)
-        val widths = listOf((width - 8 - trezorsWidth - 2).coerceAtLeast(12), 8, trezorsWidth)
+        val rows = model.state.value.rows.map { r ->
+            listOf(r.name, r.vault.id.take(8), r.trezors, r.created, r.changed, shortPath(Path(r.folder), 200))
+        }
+        fun widest(i: Int, title: String, max: Int) = (listOf(title.length) + rows.map { it[i].length }).max().coerceAtMost(max)
+        val name = widest(0, "Vault", 24)
+        val trezors = widest(2, "Trezors", 16)
+        val fixed = name + 8 + trezors + 10 + 16 + 5 // the gaps between the columns
+        val widths = listOf(name, 8, trezors, 10, 16, (width - fixed).coerceAtLeast(8))
         fun fit(text: String, w: Int) = if (text.length <= w) text.padEnd(w) else text.take(w - 1) + "…"
-        val tableModel = TableModel<String>(*listOf("Vault", "ID", "Trezors").mapIndexed { i, c -> fit(c, widths[i]) }.toTypedArray())
-        for (row in rows) tableModel.addRow(row.mapIndexed { i, c -> fit(c, widths[i]) })
+        fun fitStart(text: String, w: Int) = if (text.length <= w) text.padEnd(w) else "…" + text.takeLast(w - 1)
+        val headings = listOf("Vault", "ID", "Trezors", "Created", "Changed", "Path")
+        val tableModel = TableModel<String>(*headings.mapIndexed { i, c -> fit(c, widths[i]) }.toTypedArray())
+        for (row in rows) tableModel.addRow(row.mapIndexed { i, c -> if (i == 5) fitStart(c, widths[i]) else fit(c, widths[i]) })
         table.tableModel = tableModel
         table.selectedRow = model.state.value.selected.coerceIn(0, (rows.size - 1).coerceAtLeast(0))
     }
@@ -176,6 +184,8 @@ internal class VaultDialog(private val model: VaultChoiceModel) : ResultDialog<V
                     "F5         get a vault from a sync place (Google Drive, a folder)\n" +
                     "F7         create a vault here\n" +
                     "F10, Esc   quit at the start; otherwise back to the open vault\n" +
+                    "F6         Clear history: forget the recent folders (the list shows\n" +
+                    "           the vaults in the folder shown and the recent ones)\n" +
                     "Folder     a recent one, or Open another folder…",
             ))
         }

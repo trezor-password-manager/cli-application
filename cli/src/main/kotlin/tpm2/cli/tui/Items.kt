@@ -198,6 +198,11 @@ internal abstract class ItemDialog(
             // An older version's.
             ItemFormModel.Action.COPY_SECRET -> model.copySecret()
             ItemFormModel.Action.COPY_SECOND -> model.copySecond()
+            ItemFormModel.Action.PURGE -> {
+                val question = model.purgeQuestion() ?: return
+                if (!confirm(textGUI as WindowBasedTextGUI, "Purge older versions", question)) return
+                act { model.purge() }
+            }
             ItemFormModel.Action.DELETE -> model.entry?.let { entry ->
                 model.delete() // to the trash: no question
             }
@@ -342,8 +347,9 @@ internal class CardDialog(private val card: CardFormModel, act: (suspend () -> U
                 model.state.value.privacy -> "F4" to "show or hide the number, CVC and PIN"
                 else -> null
             },
-            if (model.entry != null) "F8" to "delete the card (asks first)" else null,
+            if (model.entry != null) "F8" to "move the card to the trash (View › Show trash restores it)" else null,
             if (model.entry != null) "PgUp, PgDn" to "older and newer versions, read-only; back at the\nlatest: the form" else null,
+            if (model.entry != null) "F6" to "purge: the older versions go to the trash with the old\nitem; a new one keeps the latest (asks first)" else null,
             "F10, Esc" to "cancel",
         ),
     )
@@ -470,8 +476,9 @@ internal class SeedDialog(private val seed: SeedFormModel, act: (suspend () -> U
                 model.state.value.privacy -> "F4" to "show or hide the passphrase"
                 else -> null
             },
-            if (model.entry != null) "F8" to "delete the seed (asks first)" else null,
+            if (model.entry != null) "F8" to "move the seed to the trash (View › Show trash restores it)" else null,
             if (model.entry != null) "PgUp, PgDn" to "older and newer versions, read-only; back at the\nlatest: the form" else null,
+            if (model.entry != null) "F6" to "purge: the older versions go to the trash with the old\nitem; a new one keeps the latest (asks first)" else null,
             "F10, Esc" to "cancel",
         ),
         BACKUP_ADVICE,

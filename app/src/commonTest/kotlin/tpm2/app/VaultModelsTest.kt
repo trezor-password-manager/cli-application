@@ -33,6 +33,29 @@ class VaultModelsTest {
     }
 
     @Test
+    fun clearHistoryForgetsTheRecentFolders() {
+        val plain = choice(emptyList())
+        assertFalse(plain.canClearHistory, "not offered by the front end")
+        var cleared = 0
+        val places = folders + ("/usb" to listOf(VaultEntry("v9", "Archive", emptyList(), created = 0, changed = 0)))
+        val model = VaultChoiceModel({ places[it].orEmpty() }, "/home", listOf("/usb", "/home"), { null }, { emptyList() },
+            clearRecent = { cleared++; listOf("/home") })
+        assertTrue(model.canClearHistory)
+        assertTrue("F6 Clear history" in model.keys.map { "F${it.fKey} ${it.label}" })
+        val archive = model.state.value.rows.single { it.vault.id == "v9" }
+        assertEquals("/usb", archive.folder, "a recent folder's vault, with its path")
+        assertTrue(archive.created.isNotEmpty() && archive.changed.isNotEmpty())
+        model.select(model.state.value.rows.indexOf(archive))
+        model.open()
+        assertEquals(VaultChoiceModel.Choice.Open("/usb", "v9"), model.state.value.choice, "opened where it is")
+        model.clearHistory()
+        assertEquals(1, cleared)
+        assertEquals(listOf("/home"), model.folders)
+        assertFalse(model.state.value.rows.any { it.vault.id == "v9" }, "the recent folder's vaults gone")
+        assertFalse(model.canClearHistory, "nothing left to clear")
+    }
+
+    @Test
     fun hintsSayWhatToDo() {
         val none = choice(emptyList(), highlight = "v1")
         assertEquals(VaultChoiceModel.TrezorLook.NONE, none.state.value.trezors.single().look)

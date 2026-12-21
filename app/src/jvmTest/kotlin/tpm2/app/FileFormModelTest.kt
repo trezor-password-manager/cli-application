@@ -69,7 +69,7 @@ class FileFormModelTest {
         model.start()
         assertEquals(FileStatus.SAME, model.state.value.status)
         assertEquals("Prod API", model.state.value.owner)
-        assertEquals(listOf("F1 Help", "F2 Save", "F3 Export", "F4 Re-import", "F5 Restore", "F8 Delete", "F10 Cancel"), keys(model))
+        assertEquals(listOf("F1 Help", "F2 Save", "F3 Export", "F4 Re-import", "F5 Restore", "F8 Trash", "F10 Cancel"), keys(model))
         assertFalse(model.restore())
         assertEquals("The file there is the same as in the vault.", ports.said.last())
 

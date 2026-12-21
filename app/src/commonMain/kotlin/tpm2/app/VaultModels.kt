@@ -7,7 +7,15 @@ import tpm2.vault.DeviceHint
 import tpm2.vault.Vault
 
 /** A vault as found in a folder (or a sync place), before it's unlocked. */
-data class VaultEntry(val id: String, val label: String, val devices: List<DeviceHint>, val size: Long? = null)
+data class VaultEntry(
+    val id: String,
+    val label: String,
+    val devices: List<DeviceHint>,
+    val size: Long? = null,
+    /** When it was made, and last changed (epoch millis); `null` if not known. */
+    val created: Long? = null,
+    val changed: Long? = null,
+)
 
 /** The vaults in folders on this computer, as the platform finds them. */
 fun interface VaultLocations {
@@ -26,14 +34,16 @@ private fun trezorNames(devices: List<DeviceHint>) = devices.joinToString { it.l
 class VaultChoiceModel(
     private val locations: VaultLocations,
     start: String,
-    private val recent: List<String>,
+    private var recent: List<String>,
     /** The vault to highlight in a folder (the open one, or the one opened last). */
     private val highlight: (String) -> String?,
     private val trezors: () -> List<ConnectedTrezor>,
     /** What F10 says: Quit at the start, else Cancel. */
     private val cancelLabel: String = "Cancel",
+    /** Forgets the recent folders (but the one in use); gives the ones left. `null`: not offered. */
+    private val clearRecent: (() -> List<String>)? = null,
 ) {
-    enum class Action { HELP, OPEN, RESCAN, GET, CREATE, CANCEL }
+    enum class Action { HELP, OPEN, RESCAN, GET, CLEAR_HISTORY, CREATE, CANCEL }
 
     /** What was chosen, in [folder]. */
     sealed interface Choice {
@@ -48,7 +58,16 @@ class VaultChoiceModel(
 
     data class TrezorLine(val text: String, val look: TrezorLook)
 
-    data class Row(val vault: VaultEntry, val name: String, val trezors: String, val available: Boolean)
+    /** A vault in [folder] (the one shown, or a recent one); its dates as the list shows them. */
+    data class Row(
+        val vault: VaultEntry,
+        val name: String,
+        val trezors: String,
+        val available: Boolean,
+        val folder: String = "",
+        val created: String = "",
+        val changed: String = "",
+    )
 
     data class State(
         val folder: String,
@@ -66,17 +85,29 @@ class VaultChoiceModel(
     val state: StateFlow<State> = stateFlow.asStateFlow()
     private val now get() = stateFlow.value
 
-    val keys: List<FormKey<Action>> = listOf(
+    val keys: List<FormKey<Action>> get() = listOfNotNull(
         FormKey(Action.HELP, 1, "Help"),
         FormKey(Action.OPEN, 2, "Open"),
         FormKey(Action.RESCAN, 3, "Rescan"),
         FormKey(Action.GET, 5, "Get from sync"),
+        FormKey(Action.CLEAR_HISTORY, 6, "Clear history").takeIf { clearRecent != null },
         FormKey(Action.CREATE, 7, "New vault"),
         FormKey(Action.CANCEL, 10, cancelLabel),
     )
 
     /** The folders to choose from: this one, then the recent ones. */
     val folders: List<String> get() = (listOf(now.folder) + recent).distinct()
+
+    /** Whether "Clear history" does something: there are recent folders besides the one shown. */
+    val canClearHistory: Boolean get() = clearRecent != null && folders.size > 1
+
+    /** Forgets the recent folders: the list keeps only the vaults in the one shown (and the one in use). */
+    fun clearHistory() {
+        val clear = clearRecent ?: return
+        appLog.info { "vault dialog: history cleared" }
+        recent = clear()
+        show()
+    }
 
     init {
         scan()
@@ -102,20 +133,27 @@ class VaultChoiceModel(
 
     fun open() {
         val row = now.row ?: return
-        stateFlow.value = now.copy(choice = Choice.Open(now.folder, row.vault.id))
+        stateFlow.value = now.copy(choice = Choice.Open(row.folder, row.vault.id))
     }
 
     fun create() { stateFlow.value = now.copy(choice = Choice.Create(now.folder)) }
 
     fun get() { stateFlow.value = now.copy(choice = Choice.Get(now.folder)) }
 
-    private fun show(keep: String? = now.row?.vault?.id) {
+    /** Shows the vaults in the folder shown and the recent ones; keeps [keep] (folder and ID) selected. */
+    private fun show(keep: Pair<String, String>? = now.row?.let { it.folder to it.vault.id }) {
         val folder = now.folder
         val ids = connected.map { it.hint.id }.toSet()
-        val vaults = try { locations.vaults(folder) } catch (e: Exception) { emptyList() }
-        val rows = vaults.map { v ->
-            Row(v, v.label.ifEmpty { "Unnamed ${v.id.take(8)}" }, trezorNames(v.devices), v.devices.any { it.id in ids })
-        }.sortedWith(compareByDescending<Row> { it.available }.thenBy { it.name.lowercase() })
+        val found = folders.map { f -> f to (try { locations.vaults(f) } catch (e: Exception) { emptyList() }) }
+        val vaults = found.flatMap { (_, vs) -> vs }
+        val rows = found.flatMap { (f, vs) ->
+            vs.map { v ->
+                Row(
+                    v, v.label.ifEmpty { "Unnamed ${v.id.take(8)}" }, trezorNames(v.devices), v.devices.any { it.id in ids }, f,
+                    v.created?.let(::formatDate).orEmpty(), v.changed?.let(::formatTime).orEmpty(),
+                )
+            }
+        }.sortedWith(compareByDescending<Row> { it.available }.thenBy { it.name.lowercase() }.thenBy { it.folder != folder })
         // A connected Trezor's label; the one the vaults remember if it gave none; else its ID.
         fun name(d: DeviceHint) = d.label.trim().ifEmpty {
             vaults.flatMap { it.devices }.firstOrNull { it.id == d.id && it.label.isNotBlank() }?.label?.trim() ?: d.id
@@ -133,13 +171,13 @@ class VaultChoiceModel(
                 else -> TrezorLook.UNKNOWN
             })
         }.ifEmpty { listOf(TrezorLine("  None connected: plug one in and unlock it (enter the PIN), then F3", TrezorLook.NONE)) }
-        val wanted = keep ?: highlight(folder)
+        val wanted = keep ?: highlight(folder)?.let { folder to it }
         stateFlow.value = now.copy(
             trezors = lines,
             rows = rows,
-            selected = rows.indexOfFirst { it.vault.id == wanted }.coerceAtLeast(0),
+            selected = rows.indexOfFirst { (it.folder to it.vault.id) == wanted }.coerceAtLeast(0),
             hint = when {
-                rows.isEmpty() -> "No vault in this folder: F7 creates one, F5 gets one from a sync place."
+                rows.none { it.folder == folder } -> "No vault in this folder: F7 creates one, F5 gets one from a sync place."
                 rows.none { it.available } && connected.isNotEmpty() -> "None is known to open with the connected Trezor; it may still (F1 tells why)."
                 else -> ""
             },
