@@ -121,6 +121,36 @@ class AppSessionTest {
     }
 
     @Test
+    fun shiftMarksARangeThatGrowsAndShrinksAndSelectNoneClearsIt() = runBlocking {
+        opened()
+        val ids = session.list.value.items.map { it.id } // three, in the list's order
+        session.toggleMark(ids[2]) // marked before: it stays
+        session.select(ids[0])
+        session.markRange(ids[0], ids[1])
+        assertEquals(setOf(ids[0], ids[1], ids[2]), session.list.value.marked)
+        session.toggleMark(ids[2]) // a new start
+        session.select(ids[2])
+        session.markRange(ids[2], ids[1])
+        assertEquals(setOf(ids[0], ids[1], ids[2]), session.list.value.marked)
+        // Shift+click further on, then back: from the same start, the range shrinks again.
+        session.clearMarks()
+        session.select(ids[0])
+        session.markRange(ids[0], ids[2])
+        assertEquals(ids.toSet(), session.list.value.marked)
+        session.markRange(ids[2], ids[1]) // the start stays where it was (ids[0])
+        assertEquals(setOf(ids[0], ids[1]), session.list.value.marked)
+        // A move without Shift: the next range starts there.
+        session.endRange()
+        session.markRange(ids[2], ids[2])
+        assertEquals(ids.toSet(), session.list.value.marked)
+        // Select none.
+        val none = Commands.menu(MenuId.ITEM, CommandState(vaultOpen = true, marked = 3)).filterIsInstance<MenuLine.Item>().single { it.command.id == CommandId.SELECT_NONE }
+        assertTrue(none.enabled && none.label == "Select none")
+        session.clearMarks()
+        assertTrue(session.list.value.marked.isEmpty())
+    }
+
+    @Test
     fun copyingRevealsThroughTheTrezorAndRefusesSeeds() = runBlocking {
         opened()
         val before = trezor.confirmations

@@ -1380,6 +1380,48 @@ class TuiTest {
     /** The reveal window is open: its "Version  1 of 1" row (the details say "Versions"). */
     private fun revealed(screen: String) = Regex("""Version +\d+ of \d+""").containsMatchIn(screen)
 
+    @Test
+    fun theEditFormPagesThroughOlderVersionsAndGenerateAsksFirst() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val folder = AppFolder(dir.resolve("data"))
+        val vaultId = folder.createVault(trezor, "Personal").use { v ->
+            val e = v.add("GitHub", "old-name", "https://github.com", Secret("first-pw"))
+            v.edit(e.id, username = "new-name", password = "second-pw")
+            v.id
+        }
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), vaultId))
+        val terminal = DefaultVirtualTerminal(TerminalSize(110, 40))
+        thread(isDaemon = true) { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
+        waitFor(terminal) { "Open a vault" in it }
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        waitFor(terminal) { "GitHub" in it && "Open a vault" !in it }
+        terminal.addInput(KeyStroke(KeyType.F4)) // Edit
+
+        val form = waitFor(terminal) { "Edit entry" in it && "Version 2 of 2" in it }
+        assertTrue("PgUp/PgDn" in form && "new-name" in form, form)
+        terminal.addInput(KeyStroke(KeyType.PageUp))
+        val older = waitFor(terminal) { "Version 1 of 2" in it }
+        assertTrue("read-only" in older && "old-name" in older && "hidden · F4 Reveal" in older, older)
+        assertTrue("F2 Save" !in older && "F4 Reveal" in older, older)
+        terminal.addInput(KeyStroke(KeyType.F4)) // reveals: the older version's secrets
+        val revealed = waitFor(terminal) { "Version 1 of 2" in it && "hidden · F4 Reveal" !in it }
+        assertTrue("F3 Copy password" in revealed, revealed)
+        assertTrue("first-pw" in revealed || "************" in revealed, revealed)
+        terminal.addInput(KeyStroke(KeyType.PageDown))
+        val latest = waitFor(terminal) { "Version 2 of 2" in it && "F2 Save" in it }
+        assertTrue("old-name" !in latest, latest)
+
+        // Generate asks first: a new version is saved right away.
+        terminal.addInput(KeyStroke(KeyType.F3))
+        val asked = waitFor(terminal) { "Generate a password" in it }
+        assertTrue("A new version of “GitHub”" in asked, asked)
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Generate a password" !in it && "Version 2 of 2" in it }
+        Thread.sleep(300)
+        assertTrue("Generated" !in waitFor(terminal) { true }, "nothing saved")
+    }
+
     private fun waitFor(terminal: DefaultVirtualTerminal, condition: (String) -> Boolean): String {
         val deadline = System.currentTimeMillis() + 10_000
         while (true) {

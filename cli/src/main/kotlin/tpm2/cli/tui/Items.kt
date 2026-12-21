@@ -18,6 +18,8 @@ import tpm2.vault.seed.SeedScheme
 import tpm2.app.CardFormModel
 import tpm2.app.ItemFormModel
 import tpm2.app.SeedFormModel
+import tpm2.app.ItemText
+import tpm2.app.formatTime
 import java.time.LocalDate
 
 /**
@@ -90,10 +92,20 @@ internal abstract class ItemDialog(
 
     /** The rows: laid out again when the secrets are revealed (hidden, a row says so, with Reveal). */
     protected val form = Form()
-    private var builtRevealed: Boolean? = null
+    private val versionLabel = VersionLabel()
+    private var builtFor: Any? = null
 
     /** Lays out the rows: the secrets' fields if [revealed], else [hidden] in their place. */
     protected abstract fun Form.rows(revealed: Boolean)
+
+    /** Lays out an older version's rows, read-only: its values as text ([older] says what's shown). */
+    protected abstract fun Form.olderRows(older: ItemFormModel.Older, masked: Boolean)
+
+    /** A note's row of an older version: secret (masked with the rest) while it was protected. */
+    protected fun Form.olderNote(older: ItemFormModel.Older, masked: Boolean) = olderRow(
+        noteLabel(older.protected), Colors.secret,
+        olderSecret(older.secrets, masked && older.protected, older.value(ItemFormModel.NOTE), keepLines = true),
+    )
 
     /** A hidden secret's row: what it says (e.g. a card's last digits), and Reveal. */
     protected fun hidden(field: String): Component = Panel(LinearLayout(Direction.HORIZONTAL)).apply {
@@ -136,14 +148,39 @@ internal abstract class ItemDialog(
         if (model.entry != null) showsSecrets = s.revealed
         // The keys first: refitting makes room for them.
         setKeys(*s.keys.map { key -> Key(KeyType.entries[KeyType.F1.ordinal + key.fKey - 1], key.label) { press(key.action) }.apply { if (key.danger) danger() } }.toTypedArray())
-        if (s.revealed != builtRevealed) {
-            builtRevealed = s.revealed
+        versionLabel.show(model.versionLine(::formatTime), s.older != null)
+        val older = s.older
+        val shape = listOf(s.revealed, s.versions > 1, older?.let { listOf(it.index, it.secrets, s.masked) })
+        if (shape != builtFor) {
+            val wasOlder = (builtFor as? List<*>)?.last() != null
+            builtFor = shape
             form.removeAllComponents()
-            form.rows(s.revealed)
+            if (s.versions > 1) form.versionRow(versionLabel)
+            if (older != null) {
+                form.olderRows(older, s.masked)
+                setFocusedInteractable(null) // nothing to type: the keys go to the window
+            } else {
+                form.rows(s.revealed)
+            }
             refit()
+            if (wasOlder && older == null) boxes[ItemFormModel.TITLE]?.takeFocus()
         }
         typed()
     }
+
+    /** PgUp, PgDn: the version before or after, wherever the cursor is. */
+    override fun handleInput(key: KeyStroke): Boolean {
+        val step = pageStep(key)
+        if (step == 0 || model.state.value.versions < 2) return super.handleInput(key)
+        if (model.canPage(step)) {
+            model.page(step)
+            draw()
+        }
+        return true
+    }
+
+    /** The fields, wherever they are (an older version shown in their place). */
+    override fun formParts(): List<Component> = listOf(component) + boxes.values + protect
 
     protected abstract fun help()
 
@@ -158,7 +195,7 @@ internal abstract class ItemDialog(
                 rebase(*(model.secretFields + ItemFormModel.NOTE).mapNotNull { boxes[it] }.toTypedArray())
             }
             ItemFormModel.Action.SHOW, ItemFormModel.Action.HIDE -> model.toggleMask()
-            // An older version's: not paged to in the TUI yet.
+            // An older version's.
             ItemFormModel.Action.COPY_SECRET -> model.copySecret()
             ItemFormModel.Action.COPY_SECOND -> model.copySecond()
             ItemFormModel.Action.DELETE -> model.entry?.let { entry ->
@@ -237,6 +274,29 @@ internal class CardDialog(private val card: CardFormModel, act: (suspend () -> U
         row(noteName, if (revealed) secretNote else hint("hidden"))
     }
 
+    override fun Form.olderRows(older: ItemFormModel.Older, masked: Boolean) {
+        fun v(field: String) = older.value(field)
+        olderRow("Title", Colors.title, v(ItemFormModel.TITLE), bold = true)
+        val number = v(ItemFields.NUMBER)
+        olderRow(
+            "Number", Colors.secret,
+            when {
+                !older.secrets -> HIDDEN
+                number.isEmpty() -> ""
+                masked -> "**** **** **** ${number.filter { it.isDigit() }.takeLast(4)}"
+                else -> number
+            },
+            bold = true,
+        )
+        olderRow("Expires", Colors.username, v(ItemFields.EXPIRY))
+        olderRow("Holder", Colors.username, v(ItemFields.HOLDER))
+        olderRow("CVC", Colors.secret, olderSecret(older.secrets, masked, v(ItemFields.CVV)))
+        olderRow("PIN", Colors.secret, olderSecret(older.secrets, masked, v(ItemFields.PIN)))
+        note(EmptySpace())
+        olderRow("Public note", Colors.note, v(ItemFormModel.PUBLIC_NOTE))
+        olderNote(older, masked)
+    }
+
     init {
         // As it's typed: the number in groups of four, the expiry as MM/YY.
         bind(ItemFields.NUMBER, number) { changed -> formatDigits(number, PaymentCard.MAX_DIGITS, PaymentCard::grouped, changed) }
@@ -283,6 +343,7 @@ internal class CardDialog(private val card: CardFormModel, act: (suspend () -> U
                 else -> null
             },
             if (model.entry != null) "F8" to "delete the card (asks first)" else null,
+            if (model.entry != null) "PgUp, PgDn" to "older and newer versions, read-only; back at the\nlatest: the form" else null,
             "F10, Esc" to "cancel",
         ),
     )
@@ -331,6 +392,25 @@ internal class SeedDialog(private val seed: SeedFormModel, act: (suspend () -> U
         }
         row("Public note", Colors.note, publicNote)
         row(noteName, if (revealed) secretNote else hint("hidden"))
+    }
+
+    override fun Form.olderRows(older: ItemFormModel.Older, masked: Boolean) {
+        fun v(field: String) = older.value(field)
+        olderRow("Title", Colors.title, v(ItemFormModel.TITLE), bold = true)
+        olderRow("Wallet", Colors.username, v(ItemFields.WALLET))
+        val words = v(ItemFields.MNEMONIC)
+        olderRow(
+            "Words", Colors.secret,
+            when {
+                !older.secrets -> HIDDEN
+                words.isBlank() -> ""
+                masked -> "Hidden: F4 shows the words."
+                else -> ItemText.wordGrid(words)
+            },
+        )
+        olderRow("Passphrase", Colors.secret, olderSecret(older.secrets, masked, v(ItemFields.PASSPHRASE)))
+        olderRow("Public note", Colors.note, v(ItemFormModel.PUBLIC_NOTE))
+        olderNote(older, masked)
     }
 
     init {
@@ -391,6 +471,7 @@ internal class SeedDialog(private val seed: SeedFormModel, act: (suspend () -> U
                 else -> null
             },
             if (model.entry != null) "F8" to "delete the seed (asks first)" else null,
+            if (model.entry != null) "PgUp, PgDn" to "older and newer versions, read-only; back at the\nlatest: the form" else null,
             "F10, Esc" to "cancel",
         ),
         BACKUP_ADVICE,

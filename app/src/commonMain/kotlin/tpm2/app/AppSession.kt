@@ -268,18 +268,49 @@ class AppSession(private val ports: AppPorts) {
 
     /** Marks or unmarks item [id] (Ins, Ctrl+click), to be done with others at once. */
     fun toggleMark(id: String) {
+        endRange()
         val marked = list.value.marked
         update(marked = if (id in marked) marked - id else marked + id)
     }
 
+    /** Where a Shift range started ([markRange]), and what was marked before it; `null`: none started. */
+    private var rangeAnchor: String? = null
+    private var rangeBase: Set<String> = emptySet()
+
+    /**
+     * Shift+click, Shift+arrow: marks the items shown from where the range started to [to]; the
+     * first time, it starts at [from] (the item selected before). Moving on with Shift grows or
+     * shrinks it (what was marked before it stays); [endRange] starts the next one afresh.
+     */
+    fun markRange(from: String?, to: String) {
+        val l = list.value
+        val ids = l.items.map { it.id }
+        val anchor = rangeAnchor?.takeIf { it in ids } ?: (from?.takeIf { it in ids } ?: to).also {
+            rangeAnchor = it
+            rangeBase = l.marked
+        }
+        val a = ids.indexOf(anchor)
+        val b = ids.indexOf(to).takeIf { it >= 0 } ?: return
+        update(marked = rangeBase + ids.subList(minOf(a, b), maxOf(a, b) + 1))
+    }
+
+    /** A move without Shift: the next range starts afresh, where the selection is then. */
+    fun endRange() {
+        rangeAnchor = null
+    }
+
     /** Marks every item shown (Ctrl+A); all marked already: none. */
     fun markAll() {
+        endRange()
         val shown = list.value.items.map { it.id }.toSet()
         update(marked = if (shown.isNotEmpty() && list.value.marked == shown) emptySet() else shown)
     }
 
     /** No item marked. */
-    fun clearMarks() = update(marked = emptySet())
+    fun clearMarks() {
+        endRange()
+        update(marked = emptySet())
+    }
 
     /** The trash shown instead of the items ([on] `false`: the items again); nothing marked. */
     fun showTrash(on: Boolean) = update(trash = on, marked = emptySet(), selectedId = null)
