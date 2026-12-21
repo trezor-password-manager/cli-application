@@ -497,6 +497,36 @@ class GuiTest {
     }
 
     @Test
+    fun aCopyIsMergedByTheGroupsTicked() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        // A copy, with an item of its own.
+        gui.command(tpm2.app.CommandId.SAVE_AS)
+        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.SaveAs }
+        (gui.ask.value as Ask.SaveAs).let { it.answer.complete("Laptop" to it.folder) }
+        waitUntil(timeoutMillis = 5_000) { gui.message.value?.text?.startsWith("Saved a copy as “Laptop”") == true }
+        val data = AppFolder(dir.resolve("data"))
+        val copy = data.vaults().single { it.info().label == "Laptop" }
+        tpm2.vault.Vault.open(copy.storage(), trezor).use { it.add("Shop", "", "", tpm2.vault.Secret("s")) }
+
+        gui.command(tpm2.app.CommandId.MERGE)
+        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.MergeFrom }
+        val from = gui.ask.value as Ask.MergeFrom
+        assertEquals(listOf("Laptop"), from.copies.map { it.label })
+        waitForIdle()
+        onNodeWithText("Another folder…").assertExists()
+        from.answer.complete(MergePick.Copy(from.copies.single()))
+        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.Merge }
+        waitForIdle()
+        onNodeWithText("Merge with “Laptop”").assertExists()
+        onNodeWithText("added here: Shop").assertExists()
+        (gui.ask.value as Ask.Merge).answer.complete(true)
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.items.any { it.title == "Shop" } }
+        assertEquals("Merged from “Laptop”: 1 new", gui.message.value?.text)
+        gui.close()
+    }
+
+    @Test
     fun saveAsAsksForTheCopysName() = runComposeUiTest {
         val gui = started()
         setContent { MainContent(gui) }

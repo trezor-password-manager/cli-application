@@ -34,6 +34,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import tpm2.app.PassphraseAnswer
 import androidx.compose.ui.input.key.Key as ComposeKey
 
@@ -91,6 +94,8 @@ fun Dialogs(gui: Gui) {
         is Ask.Passphrase -> PassphraseDialog(shown)
         is Ask.Confirm -> ConfirmDialog(shown)
         is Ask.SaveAs -> SaveAsDialog(shown)
+        is Ask.MergeFrom -> MergeFromDialog(shown)
+        is Ask.Merge -> MergeDialog(shown)
         null -> busy?.let { BusyDialog(gui, it) }
     }
     if (ask == null && busy == null) {
@@ -243,6 +248,102 @@ private fun SaveAsDialog(ask: Ask.SaveAs) {
         )
     }
     LaunchedEffect(ask) { runCatching { focus.requestFocus() } }
+}
+
+/** Vault › Merge with vault: the copies of the open vault found (a click or Enter merges one), or another folder. */
+@Composable
+private fun MergeFromDialog(ask: Ask.MergeFrom) {
+    val colors = MaterialTheme.colorScheme
+    var selected by remember(ask) { mutableStateOf(0) }
+    val choose = { ask.copies.getOrNull(selected)?.let { ask.answer.complete(MergePick.Copy(it)) } }
+    val elsewhere = {
+        chooseFolder("Folder with a copy of this vault", java.io.File(System.getProperty("user.home")))
+            ?.let { ask.answer.complete(MergePick.Folder(it)) }
+    }
+    LookDialog(
+        "Merge with vault",
+        onDismiss = { ask.answer.complete(null) },
+        keys = listOfNotNull(
+            if (ask.elsewhere) DialogKey(null, "Another folder…") { elsewhere() } else null,
+            DialogKey("Esc", "Cancel") { ask.answer.complete(null) },
+            DialogKey("Enter", "Choose", primary = true, positive = true, enabled = ask.copies.isNotEmpty()) { choose() },
+        ),
+        minWidth = 560.dp,
+        maxWidth = 820.dp,
+        onKey = { event ->
+            when (event.key) {
+                ComposeKey.DirectionDown -> selected = (selected + 1).coerceAtMost(ask.copies.lastIndex.coerceAtLeast(0))
+                ComposeKey.DirectionUp -> selected = (selected - 1).coerceAtLeast(0)
+                else -> return@LookDialog false
+            }
+            true
+        },
+    ) {
+        Text(if (ask.copies.isEmpty()) "No copy of this vault (Vault › Save as) in the recent folders." else "Merge which copy of this vault into it?")
+        Spacer(Modifier.height(10.dp))
+        ask.copies.forEachIndexed { i, copy ->
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(if (i == selected) colors.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                    .clickable { selected = i; choose() }
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+            ) {
+                Text(copy.label.ifEmpty { copy.id.take(8) }, Modifier.width(200.dp), color = colors.onSurface)
+                Text(copy.changed?.let { tpm2.app.formatTime(it) }.orEmpty(), Modifier.width(150.dp), color = colors.onSurfaceVariant)
+                Text(homeShort(copy.folder), color = palette().url, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** Vault › Merge with vault, a copy chosen (see [tpm2.app.MergeModel]): a box per group to merge or not. */
+@Composable
+private fun MergeDialog(ask: Ask.Merge) {
+    val model = ask.model
+    val chosen by model.state.collectAsState()
+    var help by remember(ask) { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val merge = { if (model.canMerge) ask.answer.complete(true) }
+    LookDialog(
+        "Merge with “${model.name}”",
+        onDismiss = { ask.answer.complete(false) },
+        keys = listOf(
+            DialogKey("F1", "Help") { help = !help },
+            DialogKey("Esc", "Cancel") { ask.answer.complete(false) },
+            DialogKey("Enter", "Merge", primary = true, positive = true, enabled = chosen.isNotEmpty()) { merge() },
+        ),
+        minWidth = 620.dp,
+        maxWidth = 860.dp,
+        onKey = { event ->
+            when (event.key) {
+                ComposeKey.F1 -> help = !help
+                ComposeKey.F2 -> merge()
+                ComposeKey.F10 -> ask.answer.complete(false)
+                else -> return@LookDialog false
+            }
+            true
+        },
+    ) {
+        Text(model.intro)
+        Spacer(Modifier.height(8.dp))
+        for (row in model.rows) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("merge ${row.group.name.lowercase()}")) {
+                androidx.compose.material3.Checkbox(row.group in chosen, { model.toggle(row.group) }, Modifier.size(Look.controlHeight), enabled = row.enabled)
+                Spacer(Modifier.width(6.dp))
+                Text(row.group.title, Modifier.width(80.dp), color = if (row.enabled) colors.onSurface else colors.onSurfaceVariant)
+                Text(row.count.toString(), Modifier.width(40.dp), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                Text(if (row.enabled) "${row.does}: ${row.names}" else "", color = colors.onSurfaceVariant, maxLines = 2)
+            }
+        }
+        model.keptText?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(it, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        if (help) {
+            Spacer(Modifier.height(10.dp))
+            Text(model.help, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }
 
 @Composable

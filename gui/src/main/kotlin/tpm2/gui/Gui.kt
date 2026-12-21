@@ -81,6 +81,21 @@ sealed interface Ask {
 
     /** Vault › Save as: the copy's name and the (data) folder it goes in; `null`: cancelled. */
     class SaveAs(val name: String, val folder: String, val answer: CompletableFuture<Pair<String, String>?>) : Ask
+
+    /**
+     * Vault › Merge with vault: which of [copies] to merge, or ([elsewhere]) a folder to look in;
+     * `null`: cancelled.
+     */
+    class MergeFrom(val copies: List<tpm2.app.VaultCopy>, val elsewhere: Boolean, val answer: CompletableFuture<MergePick?>) : Ask
+
+    /** Vault › Merge with vault, a copy chosen: the groups to merge ticked in [model]; whether to merge. */
+    class Merge(val model: tpm2.app.MergeModel, val answer: CompletableFuture<Boolean>) : Ask
+}
+
+/** What [Ask.MergeFrom] answers: a copy, or a folder to look for copies in. */
+sealed interface MergePick {
+    data class Copy(val copy: tpm2.app.VaultCopy) : MergePick
+    data class Folder(val path: String) : MergePick
 }
 
 /** A long action running: what it is, how it goes, whether it can be stopped. */
@@ -722,8 +737,33 @@ class Gui(
                 // The folder among the recent ones: the vault window shows it.
                 workspace.known(AppFolder(Path.of(tpm2.app.expandHome(folder)).toAbsolutePath().normalize()))
             }
+            CommandId.MERGE -> run { mergeCopy() }
             CommandId.SYNC_PLACES -> showSettings(SettingsPage.SYNC)
         }
+    }
+
+    /**
+     * Vault › Merge with vault: a copy of the open vault chosen (in its folder and the recent ones,
+     * or another folder), what merging it would do shown by group, the groups ticked merged.
+     */
+    private suspend fun AppSession.mergeCopy() {
+        val recent = workspace.recentFolders.map { it.toAbsolutePath().normalize().toString() }
+        val copies = mergeCopies(recent) ?: return
+        val copy = when (val pick = waitFor<MergePick?> { Ask.MergeFrom(copies, elsewhere = true, it) } ?: return) {
+            is MergePick.Copy -> pick.copy
+            is MergePick.Folder -> {
+                val found = mergeCopies(listOf(pick.path), withOwn = false) ?: return
+                when (found.size) {
+                    0 -> return notices.problem(Exception("No copy of this vault in ${pick.path}.\n\nOnly copies made with Vault › Save as (or copies of those) can be merged."))
+                    1 -> found.single()
+                    else -> (waitFor<MergePick?> { Ask.MergeFrom(found, elsewhere = false, it) } as? MergePick.Copy)?.copy ?: return
+                }
+            }
+        }
+        val plan = previewMerge(copy) ?: return
+        val model = tpm2.app.MergeModel(copy, plan)
+        if (!waitFor<Boolean> { Ask.Merge(model, it) }) return log.info { "merge cancelled" }
+        merge(copy, plan, model.chosen)
     }
 
     /** Reveals [entry] and shows it (an unprotected one without the Trezor; [all]: its older, protected versions too). */
@@ -1362,6 +1402,8 @@ class Gui(
         is Ask.Passphrase -> ask.answer.complete(null)
         is Ask.Confirm -> ask.answer.complete(false)
         is Ask.SaveAs -> ask.answer.complete(null)
+        is Ask.MergeFrom -> ask.answer.complete(null)
+        is Ask.Merge -> ask.answer.complete(false)
     }
 
     private companion object {
