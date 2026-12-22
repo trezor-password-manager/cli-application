@@ -606,12 +606,12 @@ class Gui(
         }
     }
 
-    /** Vault › Import: an export from Bitwarden chosen, what importing it will do shown first. */
+    /** Vault › Import: an export chosen (Bitwarden, Firefox, Chrome), what importing it will do shown first. */
     private fun import() {
         if (session.vault == null) return
         val home = java.io.File(System.getProperty("user.home"))
         val start = java.io.File(home, "Downloads").takeIf { it.isDirectory } ?: home
-        val path = chooseOpenFile("Import from Bitwarden (File › Export vault, as .json or .csv)", start) ?: return
+        val path = chooseOpenFile("Import passwords: Bitwarden's .json or .csv export, Firefox's or Chrome's passwords .csv", start) ?: return
         importFrom(path)
     }
 
@@ -1540,7 +1540,7 @@ class Gui(
             Trezors: the ones that opened it (any with the same seed and passphrase does). Armed:
             connected and unlocked; locked: connected, PIN not entered; missing: not connected.
 
-            F5 Import: from Bitwarden into this vault; saves the settings first.
+            F5 Import: from Bitwarden, Firefox or Chrome into this vault; saves the settings first.
             F6 Change vault: another vault, folder or Trezor; saves the settings first.
         """.trimIndent()
 
