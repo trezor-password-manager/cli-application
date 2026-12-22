@@ -1513,7 +1513,8 @@ class Gui(
 
             Title: the Trezor shows it when decrypting; not the file name.
             Note: not secret; searchable.
-            Imported from: where it was imported from, and the file there: the same, changed or missing.
+            Imported from: where it was imported from, and the file there: the same, differs or missing.
+            SHA-256: the checksum of the content in the vault.
             Belongs to: the password it's attached to; its button shows it.
 
             F3  export: decrypt a copy to a place you choose (confirm)

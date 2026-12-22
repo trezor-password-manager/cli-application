@@ -422,6 +422,7 @@ class GuiTest {
         assertTrue(gui.fileInPlace())
         onNodeWithText("2 lines · 11 B").assertExists()
         onNodeWithText("Imported from").assertExists()
+        onNodeWithText("SHA-256").assertExists()
         onNodeWithText("Search").assertDoesNotExist() // the search and the list give it their room
         onNodeWithText("GitHub").assertDoesNotExist()
         for (key in listOf("Export", "Edit", "Restore", "Re-import", "Trash", "To Window", "Close")) onNodeWithText(key).assertExists()
@@ -444,6 +445,12 @@ class GuiTest {
         gui.fileAction(tpm2.app.FileScreenModel.Action.CLOSE)
         waitUntil(timeoutMillis = 5_000) { gui.file.value == null }
         assertEquals(saved.id, gui.session.list.value.selectedId, "the file, saved (a new ID), selected")
+        assertEquals(tpm2.vault.FileStatus.CHANGED, gui.session.fileStatus(saved), "the file there differs from the edited one")
+        // F4 in the list: editable at once; one F10 closes it.
+        gui.command(tpm2.app.CommandId.EDIT)
+        waitUntil(timeoutMillis = 5_000) { gui.file.value?.state?.value?.editing == true }
+        gui.fileAction(tpm2.app.FileScreenModel.Action.CLOSE)
+        waitUntil(timeoutMillis = 5_000) { gui.file.value == null }
         assertEquals("alpha\nbeta\n", Files.readString(source), "the original untouched")
         // Item › Export… for a file.
         onNodeWithText("Item").performClick()

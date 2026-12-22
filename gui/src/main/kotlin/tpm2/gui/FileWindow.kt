@@ -88,6 +88,9 @@ internal fun FileScreen(gui: Gui, model: FileScreenModel, modifier: Modifier, de
                     )
                 }
             }
+            FileRow("SHA-256", colors.onSurface) {
+                Text(s.file.sha256 ?: "not known", fontFamily = FontFamily.Monospace, color = colors.onSurfaceVariant)
+            }
             s.owner?.let { owner ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Belongs to", Modifier.width(NAME_WIDTH), color = colors.onSurface)
