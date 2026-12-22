@@ -363,7 +363,7 @@ class AppSessionTest {
         source.writeText("KEY=3")
         ports.answer = false
         assertFalse(session.restoreFile(again, FileStatus.CHANGED), "changed there: asks, and no is no")
-        assertTrue(ports.asked.last().endsWith("changed since it was imported.\nReplace it with the vault's?"), ports.asked.last())
+        assertTrue(ports.asked.last().endsWith("differs from the vault’s (changed since imported, or edited here).\nReplace it with the vault's?"), ports.asked.last())
         assertEquals("KEY=3", source.readText())
 
         val renamed = session.editFile(again, "Prod env", "the API key")!!

@@ -33,6 +33,9 @@ internal class FileScreenDialog(
     columns: Int = 100,
 ) : ResultDialog<Unit>(model.state.value.file.name) {
     private val pathWidth = (columns - 4 - 15 - 2 - 22).coerceAtLeast(16)
+    /** The checksum on one line, or on two of 32 in a narrow screen. */
+    private val shaLine = if (columns - 4 - 15 >= 64) 64 else 32
+    private val sha = Label("")
 
     override val widthPercent = 100
 
@@ -68,6 +71,7 @@ internal class FileScreenDialog(
                         addComponent(place)
                         addComponent(status)
                     })
+                    row("SHA-256", null, sha)
                     s.owner?.let { owner ->
                         if (showOwner != null) {
                             val button = KeyButton(owner, maxWidth = 40) {
@@ -105,6 +109,7 @@ internal class FileScreenDialog(
         if (box.text.trimEnd('\n') != s.text.trimEnd('\n')) box.text = s.text
         place.text = s.file.path?.let { shortPath(kotlin.io.path.Path(it), pathWidth) } ?: "not known"
         status.text = if (s.file.path == null) "" else s.status.text
+        sha.text = s.file.sha256?.chunked(shaLine)?.joinToString("\n") ?: "not known"
         status.setForegroundColor(when (s.status) {
             FileStatus.SAME -> Colors.available
             FileStatus.CHANGED, FileStatus.MISSING -> Colors.warning
@@ -184,7 +189,8 @@ internal class FileScreenDialog(
             addComponent(helpTable(listOf(
                 "Title" to "the Trezor shows it when decrypting; not the file name",
                 "Note" to "not secret; searchable",
-                "Imported from" to "where from, and the file there: same, changed or missing",
+                "Imported from" to "where from, and the file there: same, differs or missing",
+                "SHA-256" to "the checksum of the content in the vault",
                 "Belongs to" to "the password it's attached to; its button shows it",
             ), keys = false))
             addComponent(EmptySpace())

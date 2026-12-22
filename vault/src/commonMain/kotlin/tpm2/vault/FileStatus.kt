@@ -5,6 +5,7 @@ enum class FileStatus(val text: String) {
     /** Where it came from (or its checksum) isn't known: imported before they were kept. */
     UNKNOWN("not known"),
     SAME("same as in the vault"),
-    CHANGED("changed since imported"),
+    /** It changed there since imported, or the vault's was edited since. */
+    CHANGED("differs from the vault"),
     MISSING("missing"),
 }

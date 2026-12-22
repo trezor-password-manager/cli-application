@@ -136,16 +136,16 @@ fun Vault.readFile(folder: VaultFolder, id: String, max: Long, progress: (Long) 
 
 /**
  * Saves [content] (from memory: nothing decrypted is written) as the file's new content: see
- * [Vault.replaceFile]; the old content is deleted. Where it came from stays, but its SHA-256 isn't
- * kept: the file there is no longer what it was imported from (it isn't offered to replace the
- * edited one, Update). Needs no confirmation on the device.
+ * [Vault.replaceFile]; the old content is deleted. Where it came from stays; its SHA-256 is the new
+ * content's (the file there differs from it now). Needs no confirmation on the device.
  */
 fun Vault.writeFile(folder: VaultFolder, id: String, content: ByteArray, progress: (Long) -> Unit = {}): FileEntry {
     val old = file(id)
     folder.filesDir.createDirectories()
     var written: Path? = null
     try {
-        val replaced = replaceFile(id, content.size.toLong(), old.path, sha256 = null) { newId, key ->
+        val sha = MessageDigest.getInstance("SHA-256").digest(content).toHexString()
+        val replaced = replaceFile(id, content.size.toLong(), old.path, sha) { newId, key ->
             val target = folder.encryptedFile(newId)
             val tmp = Files.createTempFile(folder.filesDir, ".$newId", ".tmp")
             try {

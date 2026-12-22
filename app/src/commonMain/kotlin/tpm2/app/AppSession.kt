@@ -687,7 +687,7 @@ class AppSession(private val ports: AppPorts) {
         val files = files ?: return false
         val path = file.path ?: return false
         if (status == FileStatus.CHANGED &&
-            !ports.questions.confirm("Restore?", "${files.shown(path, 50)} changed since it was imported.\nReplace it with the vault's?")
+            !ports.questions.confirm("Restore?", "${files.shown(path, 50)} differs from the vault’s (changed since imported, or edited here).\nReplace it with the vault's?")
         ) return false
         attempt { ports.tasks.run("Decrypting “${file.name}”…") { files.restore(file.id, progress(file.size)) } } ?: return false
         appLog.info { "file ${file.id.take(8)} restored to where it came from" }
