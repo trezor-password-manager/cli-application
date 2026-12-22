@@ -35,8 +35,7 @@ import com.googlecode.lanterna.terminal.ansi.UnixLikeTerminal
 import tpm2.app.AppSession
 import tpm2.app.AppPorts
 import tpm2.app.EntryFormModel
-import tpm2.app.FileFormModel
-import tpm2.app.TextFileModel
+import tpm2.app.FileScreenModel
 import tpm2.app.FolderLocations
 import tpm2.app.VaultChoiceModel
 import tpm2.app.BrowseModel
@@ -926,30 +925,9 @@ private class TuiApp(
         return if (line.length <= width) line.padEnd(width) else line.take(width - 1) + "…"
     }
 
-    /** Enter / F2: reveals an entry, or shows a file as text. */
+    /** Enter / F2: reveals an entry, or opens a file's screen. */
     private fun open() {
-        val file = selectedFile()
-        if (file == null) return reveal(copy = false)
-        val change = viewFile(file)
-        refresh()
-        if (change is FileChange.Saved) select(change.file.id)
-    }
-
-    /**
-     * [file] shown as text, decrypted into memory (see [TextFileModel]); one that isn't text is
-     * exported instead, if wanted. F7 there: the file's window next. What changed, as [editFile].
-     */
-    private fun viewFile(file: FileEntry, fromOwner: Boolean = false): FileChange? {
-        val model = TextFileModel(session, file)
-        when (act { model.open() }) {
-            TextFileModel.Opened.EXPORT -> return exportFile(file).let { null }
-            TextFileModel.Opened.NOTHING -> return null
-            TextFileModel.Opened.TEXT -> {}
-        }
-        val next = TextFileDialog(model, ::actOn).showDialog(gui)
-        val now = model.state.value.file
-        val saved = if (now != file) FileChange.Saved(now) else null
-        return if (next == TextFileDialog.Next.FILE) editFile(now, fromOwner) ?: saved else saved
+        if (selectedFile() == null) reveal(copy = false) else openFile()
     }
 
     /** F3 / Ctrl+C: copies a password or card number; seeds are written down, not copied. */
@@ -977,7 +955,7 @@ private class TuiApp(
             val revealed = act { reveal(entry.id, all) } ?: return
             revealed.use {
                 val model = RevealModel(session, entry, it, settings.privacyMode, vault.attachedFiles(entry.id))
-                when (RevealDialog(model, editFile = { file -> viewFile(file, fromOwner = true) }).showDialog(gui)) {
+                when (RevealDialog(model, editFile = { file -> editFile(file, fromOwner = true) }).showDialog(gui)) {
                     // F4 there: edit, with the secrets revealed already (no second confirmation).
                     RevealModel.Next.EDIT -> return edit(entry, already = it)
                     RevealModel.Next.ALL -> all = true
@@ -1047,7 +1025,7 @@ private class TuiApp(
         entry ?: return
         when (entry.kind) {
             ItemKind.LOGIN -> editLogin(entry, already)
-            ItemKind.FILE -> editFile()
+            ItemKind.FILE -> openFile(edit = true)
             else -> editItem(entry, already)
         }
     }
@@ -1224,15 +1202,17 @@ private class TuiApp(
     }
 
     /**
-     * The file window: title and note, export, import again, restore, delete. Returns what changed:
-     * the file as it is now (imported again: a new ID), or that it was deleted; `null`: nothing.
+     * A file's screen (see [FileScreenModel]): its title and note, its content as text (decrypted
+     * into memory, the Trezor confirms), export, import again, restore, delete; [edit]: editable at
+     * once. Returns what changed: the file as it is now (saved or imported again: a new ID), or that
+     * it was deleted; `null`: nothing.
      */
-    private fun editFile(file: FileEntry, fromOwner: Boolean = false): FileChange? {
+    private fun editFile(file: FileEntry, fromOwner: Boolean = false, edit: Boolean = false): FileChange? {
         val vault = vault ?: return null
-        val model = FileFormModel(session, file)
-        model.start()
-        val dialog = FileDialog(
-            model, ::actOn,
+        val model = FileScreenModel(session, file)
+        if (!act { model.open(edit) }) return null
+        FileScreenDialog(
+            model, ::actOn, columns = gui.screen.terminalSize.columns,
             chooseExport = ::exportTarget,
             chooseSource = { f ->
                 val start = f.path?.let { Path(it).parent }?.takeIf { it.isDirectory() } ?: lastDir
@@ -1247,16 +1227,13 @@ private class TuiApp(
                     }
                 }
             },
-        )
-        dialog.showDialog(gui)
+        ).showDialog(gui)
         val s = model.state.value
-        val change = when {
+        return when {
             s.deleted -> FileChange.Deleted
             s.file != file -> FileChange.Saved(s.file)
             else -> null
         }
-        // F7 View: shown as text next.
-        return if (dialog.viewNext) viewFile(s.file, fromOwner) ?: change else change
     }
 
     /** Where to export [file] to: the name it was imported as suggested, not its title. */
@@ -1267,16 +1244,17 @@ private class TuiApp(
         return target
     }
 
-    /** F2 / Enter on a file: decrypts the file to a chosen place (confirm on the Trezor). */
+    /** Item › Export… on a file: decrypts it to a chosen place (confirm on the Trezor). */
     private fun exportFile(file: FileEntry? = selectedFile()): Unit? {
         file ?: return null
         val target = exportTarget(file) ?: return null
         return if (act { exportFile(file, target) }) Unit else null
     }
 
-    private fun editFile() {
+    /** F2 / Enter on a file: its screen; F4: editable at once. */
+    private fun openFile(edit: Boolean = false) {
         val file = selectedFile() ?: return
-        val change = editFile(file)
+        val change = editFile(file, edit = edit)
         refresh()
         if (change is FileChange.Saved) select(change.file.id)
     }
