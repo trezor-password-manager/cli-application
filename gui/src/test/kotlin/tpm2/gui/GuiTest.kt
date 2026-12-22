@@ -939,6 +939,8 @@ class GuiTest {
         waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value is tpm2.app.ComputerSettingsModel }
         waitForIdle()
         onNodeWithText("Firefox on test").assertExists()
+        onNodeWithText("paired " + tpm2.app.formatDate(System.currentTimeMillis())).assertExists() // today
+        onNodeWithText("Ask for the passphrase").assertExists()
         onNodeWithText("Remove").performClick()
         waitUntil(timeoutMillis = 5_000) { gui.workspace.browsers.isEmpty() }
         gui.computerSettingsAction(tpm2.app.ComputerSettingsModel.Action.CANCEL)

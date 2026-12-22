@@ -55,6 +55,7 @@ import tpm2.app.Tasks
 import tpm2.app.UiThread
 import tpm2.app.SessionDevice
 import tpm2.app.UsbDevice
+import tpm2.app.askingPassphrase
 import tpm2.app.VaultChoiceModel
 import tpm2.app.FolderLocations
 import tpm2.vault.AppFolder
@@ -357,7 +358,8 @@ class Gui(
         }
     }
 
-    val device = newDevice(prompts, prompts)
+    // Ask for the passphrase off (This computer): the standard wallet, not asked.
+    val device = newDevice(prompts.askingPassphrase { workspace.settings.askPassphrase }, prompts)
     val session = AppSession(AppPorts(tasks, notices, clipboard, device, prompts, questions, uiThread, DesktopFiles()))
 
     /** Runs [action] on the app thread (after what runs there now). */
@@ -1502,6 +1504,8 @@ class Gui(
 
             Privacy mode: on, passwords are masked, typed twice and shown on request; off, typed
             once and shown when revealed.
+            Ask for the passphrase: opening a vault asks for the Trezor's passphrase; off, none is
+            asked: the standard wallet (a vault of a hidden wallet then doesn't open).
             Show the time: the list's date column to the minute.
             Date to show: the list's date, and its order (newest first): when last modified; last
             used (revealed, copied, filled in or changed: the ones used often come on top); or created.
@@ -1513,7 +1517,8 @@ class Gui(
             Debug detail: more in the log, to find a problem; never secrets.
             Browser extensions: an extension may pair (you allow it), then ask for the logins of the
             page shown; a password goes only to its own site, through the Trezor if protected.
-            Run tpm2 browser install once. Paired browsers: Remove, and it can't ask any more.
+            Run tpm2 browser install once. Paired browsers: when each was paired; Remove, and it
+            can't ask any more.
         """.trimIndent()
 
         val GENERATOR_HELP = """

@@ -156,6 +156,10 @@ fun ComputerSettingsWindow(gui: Gui, model: ComputerSettingsModel) {
     val colors = MaterialTheme.colorScheme
     SettingsDialog("This computer", model.keys, gui::computerSettingsAction, { gui.computerSettingsAction(ComputerSettingsModel.Action.CANCEL) }) {
         CheckRow("Privacy mode", s.on(ComputerSettingsModel.Switch.PRIVACY)) { model.set(ComputerSettingsModel.Switch.PRIVACY, it) }
+        CheckRow(
+            "Ask for the passphrase", s.on(ComputerSettingsModel.Switch.ASK_PASSPHRASE),
+            after = "off: the standard wallet, not asked",
+        ) { model.set(ComputerSettingsModel.Switch.ASK_PASSPHRASE, it) }
         CheckRow("Show the time in the list", s.on(ComputerSettingsModel.Switch.SHOW_TIME)) { model.set(ComputerSettingsModel.Switch.SHOW_TIME, it) }
         ChoiceRow("Date to show", model.dates.map(tpm2.app.ListColumns::dateLabel), model.dates.indexOf(s.listDate)) { model.setListDate(model.dates[it]) }
         CheckRow("Show details under the list", s.on(ComputerSettingsModel.Switch.SHOW_DETAILS)) { model.set(ComputerSettingsModel.Switch.SHOW_DETAILS, it) }
@@ -178,6 +182,7 @@ fun ComputerSettingsWindow(gui: Gui, model: ComputerSettingsModel) {
                     for (b in browsers) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(b.name, Modifier.width(220.dp))
+                            Text(model.pairedText(b), Modifier.width(160.dp), color = colors.onSurfaceVariant)
                             LookButton("Remove", { model.unpair(b.id) }, labelColor = colors.error)
                         }
                     }
