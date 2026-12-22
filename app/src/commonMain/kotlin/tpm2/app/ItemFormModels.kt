@@ -27,11 +27,11 @@ sealed class ItemFormModel(
     /** The item edited; `null`: a new one. */
     val entry: Entry?,
     private val kind: ItemKind,
-    private val privacy: Boolean,
+    protected val privacy: Boolean,
     protect: Boolean,
     private val already: Revealed?,
 ) {
-    enum class Action { HELP, SAVE, REVEAL, SHOW, HIDE, COPY_SECRET, COPY_SECOND, PURGE, DELETE, CANCEL }
+    enum class Action { HELP, SAVE, REVEAL, SHOW, HIDE, COPY_SECRET, COPY_SECOND, PURGE, DELETE, CLONE, CANCEL }
 
     /**
      * An older version shown in place of the form, read-only (to look at, or copy from): the
@@ -61,6 +61,8 @@ sealed class ItemFormModel(
         val versions: Int = 0,
         /** An older version shown (PgUp), read-only; `null`: the form, editing. */
         val older: Older? = null,
+        /** A new item cloned from the one titled so ([clone]): not saved yet. */
+        val copyOf: String? = null,
     ) {
         fun value(field: String) = values[field].orEmpty()
 
@@ -80,6 +82,7 @@ sealed class ItemFormModel(
             },
             purgeKey,
             if (!isNew) FormKey(Action.DELETE, 8, "Trash", danger = true) else null,
+            if (!isNew) FormKey(Action.CLONE, 9, "Clone") else null,
             FormKey(Action.CANCEL, 10, "Cancel"),
         )
 
@@ -121,7 +124,8 @@ sealed class ItemFormModel(
     suspend fun start(): Boolean {
         val entry = entry
         if (entry == null) {
-            stateFlow.value = now.copy(values = initial(emptyMap(), emptyMap(), ""))
+            // A clone's values are filled in already.
+            stateFlow.value = now.copy(values = initial(emptyMap(), emptyMap(), "") + now.values)
             return true
         }
         stateFlow.value = now.copy(
@@ -300,6 +304,25 @@ sealed class ItemFormModel(
         return true
     }
 
+    /** A new form of the same kind (for [clone]), Protect as [protect]. */
+    protected abstract fun blank(protect: Boolean): ItemFormModel
+
+    /**
+     * A new item's form, filled in from this one as it's shown (what was typed too), its title
+     * marked "(copy)": no history, saved only by its Save. The secrets are revealed for it first if
+     * they aren't yet (the Trezor confirms, if protected). `null` if they can't be. This form stays
+     * as it was: the front end closes it (and starts the copy, as any new form).
+     */
+    suspend fun clone(): ItemFormModel? {
+        val entry = entry ?: return null
+        if (now.older != null) return null
+        if (!now.revealed && !reveal()) return null
+        val v = now
+        val copy = blank(v.protect)
+        copy.stateFlow.value = copy.now.copy(values = v.values + (TITLE to copyTitle(v.value(TITLE).trim())), copyOf = entry.title)
+        return copy
+    }
+
     /** Done with it: wipes the secrets revealed here. */
     fun close() {
         revealed?.close()
@@ -326,6 +349,8 @@ class CardFormModel(
     data class NumberCheck(val text: String, val ok: Boolean)
 
     override val secretFields = setOf(ItemFields.NUMBER, ItemFields.CVV, ItemFields.PIN)
+
+    override fun blank(protect: Boolean) = CardFormModel(session, null, privacy, protect, year, month)
 
     override fun hiddenText(field: String): String {
         val fields = entry?.fields.orEmpty()
@@ -416,6 +441,8 @@ class SeedFormModel(
     data class SeedCheck(val text: String, val valid: Boolean, val empty: Boolean)
 
     override val secretFields = setOf(ItemFields.MNEMONIC, ItemFields.PASSPHRASE)
+
+    override fun blank(protect: Boolean): ItemFormModel = SeedFormModel(session, null, privacy).also { it.setProtect(protect) }
 
     override fun hiddenText(field: String): String {
         val words = entry?.fields?.get(ItemFields.WORDS)

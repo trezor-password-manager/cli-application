@@ -179,6 +179,13 @@ internal abstract class ItemDialog(
         return true
     }
 
+    // A clone isn't saved yet: closing it asks too.
+    override fun otherChanges() = model.state.value.copyOf != null
+
+    /** F9 Clone: the new item's form, filled in from this one; the caller shows it once this one is closed. */
+    var cloned: ItemFormModel? = null
+        private set
+
     /** The fields, wherever they are (an older version shown in their place). */
     override fun formParts(): List<Component> = listOf(component) + boxes.values + protect
 
@@ -205,6 +212,10 @@ internal abstract class ItemDialog(
             }
             ItemFormModel.Action.DELETE -> model.entry?.let { entry ->
                 model.delete() // to the trash: no question
+            }
+            ItemFormModel.Action.CLONE -> {
+                act { cloned = model.clone() }
+                if (cloned != null) return finish(Unit)
             }
             ItemFormModel.Action.CANCEL -> return cancel()
         }
@@ -350,6 +361,7 @@ internal class CardDialog(private val card: CardFormModel, act: (suspend () -> U
             if (model.entry != null) "F8" to "move the card to the trash (View › Show trash restores it)" else null,
             if (model.entry != null) "PgUp, PgDn" to "older and newer versions, read-only; back at the\nlatest: the form" else null,
             if (model.entry != null) "F6" to "purge: the older versions go to the trash with the old\nitem; a new one keeps the latest (asks first)" else null,
+            if (model.entry != null) "F9" to "clone: a new one, filled in from this one (no history);\nsaved when you save it" else null,
             "F10, Esc" to "cancel",
         ),
     )
@@ -479,6 +491,7 @@ internal class SeedDialog(private val seed: SeedFormModel, act: (suspend () -> U
             if (model.entry != null) "F8" to "move the seed to the trash (View › Show trash restores it)" else null,
             if (model.entry != null) "PgUp, PgDn" to "older and newer versions, read-only; back at the\nlatest: the form" else null,
             if (model.entry != null) "F6" to "purge: the older versions go to the trash with the old\nitem; a new one keeps the latest (asks first)" else null,
+            if (model.entry != null) "F9" to "clone: a new one, filled in from this one (no history);\nsaved when you save it" else null,
             "F10, Esc" to "cancel",
         ),
         BACKUP_ADVICE,

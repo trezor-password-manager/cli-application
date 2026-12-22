@@ -157,9 +157,10 @@ object Commands {
             enabled = { (it.selected == ItemKind.LOGIN || it.selected == ItemKind.CARD) && it.marked == 0 && !it.trash },
             refusal = { if (it.selected == ItemKind.SEED) "Seeds aren't copied: F2 shows the words to write down." else null },
         ),
-        // A password's username (not secret: no Trezor), as KeePassXC's Ctrl+B.
+        // A password's username (not secret: no Trezor), as KeePassXC's Ctrl+B. F5 is Restore in the trash (no copying there).
         Command(
-            CommandId.COPY_USERNAME, MenuId.ITEM, 0, { "Copy username" }, listOf(Shortcut(Key.Ctrl('b'), listOnly = true)),
+            CommandId.COPY_USERNAME, MenuId.ITEM, 0, { "Copy username" }, listOf(Shortcut(Key.F(5)), Shortcut(Key.Ctrl('b'), listOnly = true)),
+            keyBar = { "Copy user" },
             enabled = { it.selected == ItemKind.LOGIN && it.marked == 0 && !it.trash },
         ),
         Command(

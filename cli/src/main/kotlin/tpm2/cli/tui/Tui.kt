@@ -974,9 +974,10 @@ private class TuiApp(
         }
     }
 
-    private fun addLogin() {
+    /** A new password; [model]: a clone's form, filled in already. */
+    private fun addLogin(model: EntryFormModel? = null) {
         val vault = vault ?: return
-        val model = EntryFormModel(session, null, settings.privacyMode, settings.generator, vault.protectNew)
+        val model = model ?: EntryFormModel(session, null, settings.privacyMode, settings.generator, vault.protectNew)
         EntryDialog(model, ::actOn, chooseAttachment = { chooseAttachment("Attach a file to the new entry") }).showDialog(gui)
         if (!model.state.value.done) return
         search.text = "" // (the session cleared it)
@@ -991,10 +992,10 @@ private class TuiApp(
     /** Runs a dialog model's long action from the GUI thread (the busy window shows meanwhile). */
     private fun actOn(action: suspend () -> Unit) = runBlocking { action() }
 
-    /** A new card or seed. */
-    private fun addItem(kind: ItemKind) {
+    /** A new card or seed; [model]: a clone's form, filled in already. */
+    private fun addItem(kind: ItemKind, model: ItemFormModel? = null) {
         val vault = vault ?: return
-        val model = itemForm(kind, null, vault.protectNew, null)
+        val model = model ?: itemForm(kind, null, vault.protectNew, null)
         act { model.start() }
         itemDialog(model).showDialog(gui)
         if (!model.state.value.done) return
@@ -1023,30 +1024,38 @@ private class TuiApp(
 
     private fun editLogin(entry: Entry, already: Revealed?) {
         val model = EntryFormModel(session, entry, settings.privacyMode, settings.generator, already = already)
+        var cloned: EntryFormModel? = null
         try {
             if (!act { model.start() }) return
-            EntryDialog(
+            val dialog = EntryDialog(
                 model, ::actOn,
                 chooseAttachment = { chooseAttachment("Attach a file to “${entry.title}”") },
                 editFile = { file -> editFile(file, fromOwner = true) },
-            ).showDialog(gui)
+            )
+            dialog.showDialog(gui)
+            cloned = dialog.cloned
         } finally {
             model.close()
         }
         drawList()
+        cloned?.let(::addLogin) // F9 Clone: the copy's form, in this one's place
     }
 
     /** A card or seed: revealed first (one confirmation, if protected), then the form with everything filled in. */
     private fun editItem(entry: Entry, already: Revealed?) {
         val vault = vault ?: return
         val model = itemForm(entry.kind, entry, vault.protectNew, already)
+        var cloned: ItemFormModel? = null
         try {
             if (!act { model.start() }) return
-            itemDialog(model).showDialog(gui)
+            val dialog = itemDialog(model)
+            dialog.showDialog(gui)
+            cloned = dialog.cloned
         } finally {
             model.close()
         }
         drawList()
+        cloned?.let { addItem(entry.kind, it) } // F9 Clone: the copy's form, in this one's place
     }
 
     /** A card's or seed's form model; today's date tells an expired card. */

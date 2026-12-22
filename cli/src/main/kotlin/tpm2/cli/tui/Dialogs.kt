@@ -449,7 +449,12 @@ internal class EntryDialog(
     }
 
     /** Files picked to attach (a new entry's, attached on Save): a change to discard or keep. */
-    override fun otherChanges() = model.state.value.pending.isNotEmpty()
+    // A clone isn't saved yet: closing it asks too.
+    override fun otherChanges() = model.state.value.pending.isNotEmpty() || model.state.value.copyOf != null
+
+    /** F9 Clone: the new entry's form, filled in from this one; the caller shows it once this one is closed. */
+    var cloned: EntryFormModel? = null
+        private set
 
     /** An attached file's window; the model follows what was done there. */
     private fun editAttached(file: FileEntry): FileChange? {
@@ -510,6 +515,10 @@ internal class EntryDialog(
             EntryFormModel.Action.DELETE -> model.entry?.let { entry ->
                 model.delete() // to the trash: no question
             }
+            EntryFormModel.Action.CLONE -> {
+                act { cloned = model.clone() }
+                if (cloned != null) return finish(Unit)
+            }
             EntryFormModel.Action.CANCEL -> return cancel()
         }
         draw()
@@ -550,6 +559,7 @@ internal class EntryDialog(
                 if (editing) "F8" to "move the entry, with its history, to the trash" else null,
                 if (editing) "PgUp, PgDn" to "older and newer versions, read-only (F3 copies an\nolder password once revealed); back at the latest: the form" else null,
                 if (editing) "F6" to "purge: the older versions go to the trash with the old\nitem; a new one keeps the latest (asks first)" else null,
+                if (editing) "F9" to "clone: a new entry, filled in from this one (no history,\nno files); saved when you save it" else null,
                 "F10, Esc" to "cancel",
             ), keys = true))
         }

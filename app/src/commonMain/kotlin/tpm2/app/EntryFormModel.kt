@@ -41,7 +41,7 @@ class EntryFormModel(
     /** The secrets' rows, closed while editing until opened. */
     enum class Row { PASSWORD, TOTP, NOTE }
 
-    enum class Action { HELP, SAVE, GENERATE, REVEAL, HIDE, SHOW, COPY_PASSWORD, COPY_CODE, PURGE, ATTACH, DELETE, CANCEL }
+    enum class Action { HELP, SAVE, GENERATE, REVEAL, HIDE, SHOW, COPY_PASSWORD, COPY_CODE, PURGE, ATTACH, DELETE, CLONE, CANCEL }
 
     /**
      * An older version shown in place of the form, read-only (to look at, or copy from): the
@@ -82,6 +82,8 @@ class EntryFormModel(
         val versions: Int = 0,
         /** An older version shown (PgUp), read-only; `null`: the form, editing. */
         val older: Older? = null,
+        /** A new entry cloned from the one titled so ([clone]): not saved yet. */
+        val copyOf: String? = null,
     ) {
         fun value(field: Field) = values[field].orEmpty()
 
@@ -111,6 +113,7 @@ class EntryFormModel(
             purgeKey,
             FormKey(Action.ATTACH, 7, "Attach"),
             if (!isNew) FormKey(Action.DELETE, 8, "Trash", danger = true) else null,
+            if (!isNew) FormKey(Action.CLONE, 9, "Clone") else null,
             FormKey(Action.CANCEL, 10, "Cancel"),
         )
 
@@ -445,6 +448,26 @@ class EntryFormModel(
         return true
     }
 
+    /**
+     * A new entry's form, filled in from this one as it's shown (what was typed too), its title
+     * marked "(copy)": no history, no files, saved only by its Save. The secrets are revealed for
+     * it first if they aren't yet (the Trezor confirms, if protected). `null` if they can't be.
+     * This form stays as it was: the front end closes it.
+     */
+    suspend fun clone(): EntryFormModel? {
+        val entry = entry ?: return null
+        if (now.older != null) return null
+        if (!now.revealed && !reveal()) return null
+        val v = now
+        val copy = EntryFormModel(session, null, privacy, generator, v.protect)
+        val password = v.value(Field.PASSWORD)
+        copy.stateFlow.value = copy.now.copy(
+            values = v.values + mapOf(Field.TITLE to copyTitle(v.value(Field.TITLE).trim()), Field.REPEAT to password),
+            copyOf = entry.title,
+        )
+        return copy
+    }
+
     /** Done with it: wipes the secrets revealed here. */
     fun close() {
         revealed?.close()
@@ -479,6 +502,9 @@ internal fun versionText(versions: List<tpm2.vault.Version>, older: Triple<Int, 
     } else {
         "Version ${older.first + 1} of ${versions.size} · ${time(older.second)}" + (if (older.third) "" else " · unprotected") + " · read-only"
     }
+
+/** A clone's title: "Bank (copy)"; empty stays empty (a card's or seed's title is made up then). */
+internal fun copyTitle(title: String) = if (title.isEmpty()) "" else "$title (copy)"
 
 /** The file name in a path (either separator: the core doesn't know the platform's). */
 internal fun fileName(path: String) = path.substringAfterLast('/').substringAfterLast('\\')

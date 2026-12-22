@@ -83,7 +83,7 @@ class ItemFormModelTest {
         assertFalse(edit.state.value.revealed)
         assertEquals("", edit.state.value.value(ItemFields.NUMBER))
         assertEquals("Visa •••• 1111", edit.hiddenText(ItemFields.NUMBER))
-        assertEquals(listOf("F1 Help", "F2 Save", "F4 Reveal", "F8 Trash", "F10 Cancel"), edit.state.value.keys.map { "F${it.fKey} ${it.label}" })
+        assertEquals(listOf("F1 Help", "F2 Save", "F4 Reveal", "F8 Trash", "F9 Clone", "F10 Cancel"), edit.state.value.keys.map { "F${it.fKey} ${it.label}" })
         edit.set(ItemFields.HOLDER, "PAVEL")
         edit.set(ItemFields.EXPIRY, "09/31")
         assertTrue(edit.save())
@@ -103,6 +103,21 @@ class ItemFormModelTest {
         val revealed = session.reveal(card.id)!!
         assertEquals("123", revealed.latest.secret.fields[ItemFields.CVV], "the secrets kept")
         revealed.close()
+
+        // Clone: a new card filled in (the secrets revealed for it), saved as a second one.
+        val cloning = CardFormModel(session, session.list.value.items.single { it.id == card.id }, privacy = false, protectNew = true, year = 2026, month = 12)
+        assertTrue(cloning.start())
+        val copy = cloning.clone()!!
+        cloning.close()
+        assertTrue(copy.start())
+        assertTrue(copy.state.value.isNew && copy.state.value.revealed)
+        assertEquals("Visa •••• 1111 (copy)" to "4111 1111 1111 1111", copy.state.value.value(ItemFormModel.TITLE) to copy.state.value.value(ItemFields.NUMBER))
+        assertEquals("P. N.", copy.state.value.value(ItemFields.HOLDER))
+        assertTrue(copy.save())
+        val cloned = session.list.value.selected!!
+        assertTrue(cloned.id != card.id)
+        assertEquals(1, cloned.versions)
+        session.reveal(cloned.id)!!.use { assertEquals("123", it.latest.secret.fields[ItemFields.CVV]) }
     }
 
     @Test

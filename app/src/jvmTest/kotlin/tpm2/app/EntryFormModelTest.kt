@@ -128,6 +128,32 @@ class EntryFormModelTest {
     }
 
     @Test
+    fun aCloneIsANewEntryFilledInWithoutTheHistory() = runBlocking {
+        val id = session.add(NewItem(tpm2.vault.ItemKind.LOGIN, "Bank", Secret("old", "pin 1234"), "pavel", "bank.example", protect = true))!!
+        assertTrue(session.edit(id, ItemChanges(password = "s3cret")))
+        val form = EntryFormModel(session, session.list.value.items.single { it.id == id }, privacy = true, generator)
+        assertTrue(form.start())
+        form.set(Field.USERNAME, "pavel2") // typed, not saved: the copy has it, the original doesn't
+        val before = trezor.confirmations
+        val copy = form.clone()!!
+        assertTrue(trezor.confirmations > before, "revealed for it")
+        form.close()
+        assertTrue(copy.start())
+        val s = copy.state.value
+        assertTrue(s.isNew)
+        assertEquals("Bank", s.copyOf)
+        assertEquals("Bank (copy)" to "pavel2", s.value(Field.TITLE) to s.value(Field.USERNAME))
+        assertEquals("s3cret" to "s3cret", s.value(Field.PASSWORD) to s.value(Field.REPEAT))
+        assertTrue(s.protect)
+        assertEquals(0, ports.said.count { it.startsWith("problem") })
+        assertTrue(copy.save())
+        val saved = session.vault!!.entries.single { it.title == "Bank (copy)" }
+        assertEquals(1, saved.versions, "no history")
+        session.reveal(saved.id)!!.use { assertEquals("pin 1234", it.latest.secret.note) }
+        assertEquals("pavel", session.vault!!.entries.single { it.id == id }.username, "the original as it was")
+    }
+
+    @Test
     fun editingKeepsTheSecretsClosedUntilRevealed() = runBlocking {
         val id = session.add(NewItem(tpm2.vault.ItemKind.LOGIN, "Bank", Secret("s3cret", "pin 1234")))!!
         val form = EntryFormModel(session, session.list.value.selected, privacy = true, generator)
@@ -135,7 +161,7 @@ class EntryFormModelTest {
         val closed = form.state.value
         assertEquals(emptySet(), closed.open)
         assertTrue(closed.hasNote && !closed.hasTotp, "the note is saved, a 2FA key isn't")
-        assertEquals(listOf("F1 Help", "F2 Save", "F3 Generate", "F4 Reveal", "F7 Attach", "F8 Trash", "F10 Cancel"), keys(form))
+        assertEquals(listOf("F1 Help", "F2 Save", "F3 Generate", "F4 Reveal", "F7 Attach", "F8 Trash", "F9 Clone", "F10 Cancel"), keys(form))
         form.open(Row.NOTE)
         assertEquals("Leave empty to keep the current note.", form.state.value.hints[Row.NOTE])
 
