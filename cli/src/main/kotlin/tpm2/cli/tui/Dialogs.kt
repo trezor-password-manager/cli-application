@@ -576,7 +576,7 @@ internal class EntryDialog(
  */
 internal class RevealDialog(
     private val model: RevealModel,
-    /** A click on an attached file: its edit window; what was done there. */
+    /** A click on an attached file: shown as text (its window from there); what was done there. */
     private val editFile: ((FileEntry) -> FileChange?)? = null,
 ) : ResultDialog<RevealModel.Next>(model.title) {
     private val header = Label("").addStyle(SGR.BOLD)
@@ -1113,7 +1113,7 @@ internal fun showHelp(gui: WindowBasedTextGUI) {
     val body = Panel(LinearLayout(Direction.VERTICAL)).apply {
         addComponent(heading("Items: passwords, cards, seeds, files"))
         addComponent(keys(
-            "Enter, F2" to "reveal (confirm, if protected: ✓ in P); a file: export it",
+            "Enter, F2" to "reveal (confirm, if protected: ✓ in P); a file: view it\nas text (Item › Export… saves a copy)",
             "F3" to "copy the password or card number; cleared after ${tpm2.app.SystemClipboard.CLEAR_AFTER_SECONDS} s",
             "F4" to "edit (a password's form: F4 reveals it)",
             "F6" to "show one type: all, passwords, cards… (or click one, under Search)",

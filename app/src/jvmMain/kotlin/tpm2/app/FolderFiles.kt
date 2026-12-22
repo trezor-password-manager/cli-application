@@ -19,6 +19,8 @@ import tpm2.vault.VaultException
 import tpm2.vault.fileStatus
 import tpm2.vault.importFile
 import tpm2.vault.reimportFile
+import tpm2.vault.readFile
+import tpm2.vault.writeFile
 import tpm2.vault.restoreFile
 import kotlin.io.path.Path
 import kotlin.io.path.fileSize
@@ -30,6 +32,8 @@ import java.time.format.DateTimeFormatter
 class FolderFiles(private val vault: Vault, private val folder: VaultFolder) : ItemFiles {
     override fun add(source: String, entryId: String?, progress: (Long) -> Unit) = vault.importFile(folder, Path(source), entryId = entryId, progress = progress)
     override fun export(id: String, target: String, progress: (Long) -> Unit) = vault.exportFile(folder, id, Path(target), progress)
+    override fun read(id: String, max: Long, progress: (Long) -> Unit) = vault.readFile(folder, id, max, progress)
+    override fun write(id: String, content: ByteArray, progress: (Long) -> Unit) = vault.writeFile(folder, id, content, progress)
     override fun reimport(id: String, source: String?, progress: (Long) -> Unit) = vault.reimportFile(folder, id, source?.let(::Path), progress)
     override fun restore(id: String, progress: (Long) -> Unit) = vault.restoreFile(folder, id, progress).toString()
     override fun status(file: FileEntry) = fileStatus(file)

@@ -22,6 +22,7 @@ import tpm2.vault.Secret
 import tpm2.vault.SyncTarget
 import tpm2.vault.Vault
 import tpm2.vault.importFile
+import tpm2.vault.readFile
 import tpm2.vault.saveAs
 import tpm2.sync.syncVault
 import java.nio.file.Files
@@ -910,6 +911,10 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.Tab)) // the only button: it takes the focus
         waitFor(terminal) { s -> cellAt(terminal, s, "prod-api-gateway-…", last = true).backgroundColor == Colors.focusedBackground }
         terminal.addInput(KeyStroke(KeyType.Enter))
+        // Shown as text first (decrypted in memory); F7 its window.
+        val text = waitFor(terminal) { "F7 File" in it }
+        assertTrue(text.lines().any { it.startsWith("│ KEY ") } && "1 line · 3 B" in text, text)
+        terminal.addInput(KeyStroke(KeyType.F7))
         waitFor(terminal) { "Edit file" in it }
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { "Edit file" !in it && revealed(it) }
@@ -989,6 +994,8 @@ class TuiTest {
         val second = waitFor(terminal) { focused(it, "server.key") }
         assertTrue(focused(second, "server.key") && "1 of 1" in second, "right moves to the next file, not a version\n$second")
         terminal.addInput(KeyStroke(KeyType.Enter))
+        waitFor(terminal) { "F7 File" in it && "server.key" in it }
+        terminal.addInput(KeyStroke(KeyType.F7))
         val edit = waitFor(terminal) { "Edit file" in it }
         assertTrue(edit.lines().any { "server.key" in it && "Title" in it }, "Enter opens the focused file\n$edit")
         terminal.addInput(KeyStroke(KeyType.Escape))
@@ -1061,6 +1068,46 @@ class TuiTest {
         waitFor(terminal) { "Edit entry" !in it }
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
+    }
+
+    @Test
+    fun enterShowsAFileAsTextToEditAndSave() {
+        val trezor = FakeTrezor(1, DeviceHint("dev1", "Black belt"))
+        val folder = AppFolder(dir.resolve("data"))
+        val notes = dir.resolve("notes.txt").also { it.writeText("alpha\nbeta\n") }
+        val id = folder.createVault(trezor, "One").use { vault ->
+            vault.importFile(folder.vault(vault.id), notes)
+            vault.id
+        }
+        val configFile = AppConfigFile(dir.resolve("config.json"))
+        configFile.save(AppConfig().opened(folder.path.toAbsolutePath().normalize().toString(), id))
+        val terminal = DefaultVirtualTerminal(TerminalSize(110, 40))
+        val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
+        openFromDialog(terminal)
+        val list = waitFor(terminal) { "notes.txt" in it && "F2 View" in it }
+        assertTrue("F2 View" in list, list)
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val shown = waitFor(terminal) { "F4 Edit" in it && "alpha" in it }
+        assertTrue(shown.lines().any { it.startsWith("│ beta ") } && "2 lines · 11 B" in shown, shown)
+        // Reading: typing changes nothing.
+        terminal.addInput(KeyStroke('x', false, false))
+        terminal.addInput(KeyStroke(KeyType.F4))
+        waitFor(terminal) { "F2 Save" in it && "(editing)" in it }
+        "gamma ".forEach { terminal.addInput(KeyStroke(it, false, false)) }
+        waitFor(terminal) { "gamma alpha" in it && "changed" in it }
+        terminal.addInput(KeyStroke(KeyType.F2))
+        val saved = waitFor(terminal) { "F4 Edit" in it && "gamma alpha" in it && "(editing)" !in it }
+        assertTrue("xgamma" !in saved, saved)
+        terminal.addInput(KeyStroke(KeyType.F10))
+        waitFor(terminal) { "F10 Quit" in it && "notes.txt" in it }
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+        // In the vault: the new text; the original file untouched.
+        folder.open(tpm2.vault.VaultLocation.Found(folder.vault(id)), trezor).use { vault ->
+            val file = vault.files.single()
+            assertEquals("gamma alpha\nbeta\n", String(vault.readFile(folder.vault(id), file.id, 1000)))
+        }
+        assertEquals("alpha\nbeta\n", notes.readText())
     }
 
     @Test

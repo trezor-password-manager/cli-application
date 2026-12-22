@@ -118,6 +118,52 @@ fun Vault.exportFile(folder: VaultFolder, id: String, target: Path, progress: (L
     }
 }
 
+/**
+ * Decrypts a file into memory only (nothing is written anywhere): its content. The device asks the
+ * user to confirm. A file over [max] bytes is refused before that.
+ */
+fun Vault.readFile(folder: VaultFolder, id: String, max: Long, progress: (Long) -> Unit = {}): ByteArray {
+    val file = file(id)
+    if (file.size > max) throw VaultException("“${file.name}” is too large to show (over ${max / 1024} KiB).")
+    val source = folder.encryptedFile(id)
+    if (!Files.exists(source)) throw VaultException("The encrypted content of “${file.name}” is missing: $source")
+    val output = java.io.ByteArrayOutputStream(file.size.toInt().coerceAtLeast(32))
+    openFile(id) { key ->
+        source.inputStream().buffered().use { input -> FileCipher.decrypt(input, output, key, id, progress) }
+    }
+    return output.toByteArray()
+}
+
+/**
+ * Saves [content] (from memory: nothing decrypted is written) as the file's new content: see
+ * [Vault.replaceFile]; the old content is deleted. Where it came from stays, but its SHA-256 isn't
+ * kept: the file there is no longer what it was imported from (it isn't offered to replace the
+ * edited one, Update). Needs no confirmation on the device.
+ */
+fun Vault.writeFile(folder: VaultFolder, id: String, content: ByteArray, progress: (Long) -> Unit = {}): FileEntry {
+    val old = file(id)
+    folder.filesDir.createDirectories()
+    var written: Path? = null
+    try {
+        val replaced = replaceFile(id, content.size.toLong(), old.path, sha256 = null) { newId, key ->
+            val target = folder.encryptedFile(newId)
+            val tmp = Files.createTempFile(folder.filesDir, ".$newId", ".tmp")
+            try {
+                tmp.outputStream().buffered().use { output -> FileCipher.encrypt(content.inputStream(), output, key, newId, progress) }
+                moveAtomically(tmp, target)
+                written = target
+            } finally {
+                tmp.deleteIfExists()
+            }
+        }
+        folder.encryptedFile(id).deleteIfExists()
+        return replaced
+    } catch (e: Exception) {
+        written?.deleteIfExists()
+        throw e
+    }
+}
+
 /** Forgets a file and deletes its encrypted content. */
 fun Vault.deleteFile(folder: VaultFolder, id: String) {
     removeFile(id)

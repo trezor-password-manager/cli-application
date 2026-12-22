@@ -654,6 +654,23 @@ class AppSession(private val ports: AppPorts) {
         return true
     }
 
+    /** Decrypts [file] into memory only (the Trezor confirms): its content; `null` if it failed (said why). */
+    suspend fun readFile(file: FileEntry, max: Long): ByteArray? {
+        val files = files ?: return null
+        val content = attempt { ports.tasks.run("Decrypting “${file.name}”…") { files.read(file.id, max, progress(file.size)) } } ?: return null
+        appLog.info { "file ${file.id.take(8)} decrypted into memory (${content.size} B)" }
+        return content
+    }
+
+    /** Saves [content] as [file]'s content: it gets a new ID. The file as it is now; `null` if it failed. */
+    suspend fun writeFile(file: FileEntry, content: ByteArray): FileEntry? {
+        val files = files ?: return null
+        val new = attempt { ports.tasks.run("Saving “${file.name}”…") { files.write(file.id, content, progress(content.size.toLong())) } } ?: return null
+        appLog.info { "file ${file.id.take(8)}: edited, saved as ${new.id.take(8)} (${content.size} B)" }
+        refresh()
+        return new
+    }
+
     /** Imports [file]'s content again from [source] (`null`: where it came from): saved right away, with a new ID. The file as it is now. */
     suspend fun reimportFile(file: FileEntry, source: String?): FileEntry? {
         val files = files ?: return null
