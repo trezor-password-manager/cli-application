@@ -14,8 +14,17 @@ class CommandsTest {
     fun everyCommandIsDefinedOnceAndNoKeyRunsTwo() {
         assertEquals(CommandId.entries.toSet(), Commands.all.map { it.id }.toSet())
         assertEquals(Commands.all.size, Commands.all.map { it.id }.toSet().size)
-        val keys = Commands.all.flatMap { c -> c.shortcuts.map { it.key } }
+        // F5 is shared: Restore in the trash, Copy username out of it (never both enabled).
+        val keys = Commands.all.flatMap { c -> c.shortcuts.map { it.key } }.filter { it != Key.F(5) }
         assertEquals(keys.size, keys.toSet().size, "a key runs one command: $keys")
+        assertEquals(
+            setOf(CommandId.RESTORE, CommandId.COPY_USERNAME),
+            Commands.all.filter { c -> c.shortcuts.any { it.key == Key.F(5) } }.map { it.id }.toSet(),
+        )
+        for (trash in listOf(false, true)) {
+            val state = CommandState(vaultOpen = true, selected = ItemKind.LOGIN, trash = trash)
+            assertEquals(1, Commands.all.count { c -> c.enabled(state) && c.shortcuts.any { it.key == Key.F(5) } })
+        }
     }
 
     @Test
@@ -57,7 +66,7 @@ class CommandsTest {
     @Test
     fun theKeyBarHasTheEnabledCommandsByFKey() {
         assertEquals(
-            listOf("F2 Reveal", "F3 Copy password", "F4 Edit", "F8 Trash", "F10 Quit"),
+            listOf("F2 Reveal", "F3 Copy password", "F4 Edit", "F5 Copy user", "F8 Trash", "F10 Quit"),
             Commands.keyBar(open).map { "${it.key.text} ${it.label}" },
         )
         assertTrue(Commands.keyBar(open).single { it.command == CommandId.DELETE }.danger)
@@ -67,6 +76,9 @@ class CommandsTest {
     @Test
     fun keysFindTheirCommandWhereTheyApply() {
         assertEquals(CommandId.EDIT, Commands.forKey(Key.F(4), open, inList = false))
+        // F5: the username, but Restore in the trash.
+        assertEquals(CommandId.COPY_USERNAME, Commands.forKey(Key.F(5), open, inList = false))
+        assertEquals(CommandId.RESTORE, Commands.forKey(Key.F(5), open.copy(trash = true), inList = false))
         assertEquals(CommandId.COPY_PASSWORD, Commands.forKey(Key.Ctrl('c'), open, inList = true))
         assertNull(Commands.forKey(Key.Ctrl('c'), open, inList = false), "in a field Ctrl+C copies its text")
         assertNull(Commands.forKey(Key.Delete, open, inList = false))
