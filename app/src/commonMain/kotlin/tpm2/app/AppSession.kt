@@ -337,6 +337,16 @@ class AppSession(private val ports: AppPorts) {
         update()
     }
 
+    /** Whether the list's date is when items were last used (Settings › This computer). */
+    private var byUse = false
+
+    /** The list's date (and its order by it) as when items were last used, or changed ([on] false). */
+    fun listByUse(on: Boolean) {
+        if (on == byUse) return
+        byUse = on
+        update()
+    }
+
     /** Marks or unmarks item [id] (Ins, Ctrl+click), to be done with others at once. */
     fun toggleMark(id: String) {
         endRange()
@@ -753,6 +763,7 @@ class AppSession(private val ports: AppPorts) {
         listState.value = ItemList.of(
             vault != null, items, search, typeFilter, selectedId, orSearch, sort, marked, trash, searchOptions,
             older = { e -> vault?.let { v -> runCatching { v.publicHistory(e.id).dropLast(1) }.getOrNull() }.orEmpty() },
+            byUse = byUse,
         )
     }
 }

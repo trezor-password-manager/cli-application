@@ -25,7 +25,11 @@
 in vault add new entry "merge with vault" so user can select another vault and, which should show how many new items, how may updates and deletes, updates should honor timestamps, user should
 choose for each group (new, update, delete) what should be merged
 
-add "save as new" button to items (except files) only in edit dialogs, which create new item from opened, without versions
+//add "clone" button to items (except files) only in edit dialogs, which create new item from opened, without versions
+//add copy username to f buttons in, it is already in right click, so we are consistent
+
+date in main list - user should be able to switch it to last used date, so when used often items come on top, it can go either to
+table header as dropdown which would be ok in gui, but ugly in tui and tools this computer
 
 if there is totp, we should show it in browser (add new "code" button with countdown timer)
 
@@ -43,6 +47,7 @@ can we automate tpm2 browser install somehow?
 
 in this computer add "ask passphrase" checkbox
 
+create simple text editor with fixed font so clients can view/edit attached files, the file should be decrypted and shown in view mode instead of
 
 
 

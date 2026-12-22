@@ -151,6 +151,7 @@ internal class ComputerSettingsDialog(private val model: ComputerSettingsModel, 
             addComponent(Form().apply {
                 row("Privacy mode", null, box(ComputerSettingsModel.Switch.PRIVACY))
                 row("Show the time in the list", null, box(ComputerSettingsModel.Switch.SHOW_TIME))
+                row("Date: last used", null, box(ComputerSettingsModel.Switch.LIST_BY_USE))
                 row("Show details under the list", null, box(ComputerSettingsModel.Switch.SHOW_DETAILS))
                 row("Search whole words only", null, box(ComputerSettingsModel.Switch.SEARCH_WHOLE_WORDS))
                 row("Search previous versions too", null, box(ComputerSettingsModel.Switch.SEARCH_HISTORY))
@@ -200,7 +201,8 @@ internal class ComputerSettingsDialog(private val model: ComputerSettingsModel, 
                 textGUI as WindowBasedTextGUI, SettingsPage.COMPUTER,
                 "This computer: these settings stay here",
                 "Privacy mode" to "on: passwords masked, typed twice, shown on request\noff: typed once, shown when revealed",
-                "Show the time" to "the list's Modified column to the minute",
+                "Show the time" to "the list's date column to the minute",
+                "Last used" to "the list's date is when each item was last used\n(revealed, copied, filled in or changed): newest\nfirst, the ones used often come on top",
                 "Show details" to "the selected item under the list; off: the list\ntakes the room",
                 "Whole words" to "git doesn't find github; off: parts of words match too",
                 "Prev. versions" to "an item shows if an older version matches (title,\nusername, URLs, public note): a renamed login, an old address",

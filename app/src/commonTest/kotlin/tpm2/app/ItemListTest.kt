@@ -29,6 +29,23 @@ class ItemListTest {
     }
 
     @Test
+    fun byUseTheLastUsedComeFirst() {
+        // Bank read (copied, revealed) after everything else changed: on top; never read: when changed.
+        val read = bank.copy(readAt = 50)
+        val items = listOf(github, read, visa, scan)
+        assertEquals(listOf("Visa", "GitHub", "Bank", "scan.pdf"), ItemList.of(true, items, "", null, null).items.map { it.title }, "by change")
+        val byUse = ItemList.of(true, items, "", null, null, byUse = true)
+        assertTrue(byUse.byUse)
+        assertEquals(listOf("Bank", "Visa", "GitHub", "scan.pdf"), byUse.items.map { it.title })
+        assertEquals("Used", ListColumns.names(byUse = true).first())
+        assertEquals("Modified", ListColumns.names(byUse = false).first())
+        assertEquals(formatDate(50), ListColumns.cells(read, showTime = false, byUse = true).first())
+        assertEquals(formatDate(20), ListColumns.cells(read, showTime = false).first())
+        // Oldest first, a click on the heading: by use too.
+        assertEquals(listOf("scan.pdf", "GitHub", "Visa", "Bank"), ItemList.of(true, items, "", null, null, sort = ListSort(0, false), byUse = true).items.map { it.title })
+    }
+
+    @Test
     fun theSearchAndTheTypeNarrowItAndTheSelectionStaysWhileShown() {
         val logins = ItemList.of(true, all, "", ItemKind.LOGIN, "b")
         assertEquals(listOf("GitHub", "Bank"), logins.items.map { it.title })

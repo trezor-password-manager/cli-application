@@ -55,13 +55,19 @@ data class ItemDetails(
 object ListColumns {
     val names = listOf("Modified", "Type", "Title", "Ver", "P", "Username", "URL, details", "Note")
 
+    /** The headings, the date's named after what it shows ([byUse]: when last used). */
+    fun names(byUse: Boolean): List<String> = if (byUse) listOf("Used") + names.drop(1) else names
+
+    /** When [e] was last used: revealed, copied or filled in (see [Entry.readAt]), or changed, whichever is later. */
+    fun used(e: Entry): Long = maxOf(e.readAt, e.modified)
+
     /** The version count's column and the protection's (P), by index (a front end may align or color them). */
     const val VERSIONS = 3
     const val PROTECTED = 4
 
-    /** [e]'s cells; [showTime]: the time too, not just the day (Settings › This computer). */
-    fun cells(e: Entry, showTime: Boolean): List<String> = listOf(
-        if (showTime) formatTime(e.modified) else formatDate(e.modified),
+    /** [e]'s cells; [showTime]: the time too, not just the day; [byUse]: the date it was last used (Settings › This computer). */
+    fun cells(e: Entry, showTime: Boolean, byUse: Boolean = false): List<String> = listOf(
+        (if (byUse) used(e) else e.modified).let { if (showTime) formatTime(it) else formatDate(it) },
         ItemText.type(e.kind),
         e.title,
         if (e.kind == ItemKind.FILE) "" else e.versions.toString(),
@@ -74,9 +80,9 @@ object ListColumns {
 
     /**
      * The list's order by [column] (ascending; the front end reverses it): by what the column shows,
-     * empty cells last either way, then newest first.
+     * empty cells last either way, then newest first. [byUse]: the date column is when last used.
      */
-    fun order(column: Int, descending: Boolean): Comparator<Entry> {
+    fun order(column: Int, descending: Boolean, byUse: Boolean = false): Comparator<Entry> {
         fun text(of: (Entry) -> String) = Comparator<Entry> { a, b ->
             val x = of(a).trim().lowercase()
             val y = of(b).trim().lowercase()
@@ -89,7 +95,7 @@ object ListColumns {
         }
         fun <T : Comparable<T>> value(of: (Entry) -> T) = Comparator<Entry> { a, b -> if (descending) of(b).compareTo(of(a)) else of(a).compareTo(of(b)) }
         val by: Comparator<Entry> = when (column) {
-            0 -> value { it.modified }
+            0 -> value { if (byUse) used(it) else it.modified }
             1 -> value { it.kind.ordinal }
             2 -> text { it.title }
             VERSIONS -> value { if (it.kind == ItemKind.FILE) -1 else it.versions }

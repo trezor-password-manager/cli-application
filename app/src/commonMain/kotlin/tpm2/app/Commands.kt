@@ -23,7 +23,7 @@ enum class CommandId {
 
     // View
     SHOW_ALL, SHOW_PASSWORDS, SHOW_CARDS, SHOW_SEEDS, SHOW_FILES, NEXT_TYPE,
-    SHOW_DETAILS, SHOW_TIME, SHOW_KEY_BAR, PRIVACY,
+    SHOW_DETAILS, SHOW_TIME, LIST_BY_USE, SHOW_KEY_BAR, PRIVACY,
 
     // Tools: the settings of this computer, a window each
     SETTINGS, GENERATOR_SETTINGS, SYNC_PLACES,
@@ -65,6 +65,8 @@ data class CommandState(
     val syncOn: Boolean = false,
     val showDetails: Boolean = true,
     val showTime: Boolean = false,
+    /** The list's date is when items were last used. */
+    val listByUse: Boolean = false,
     val showKeyBar: Boolean = true,
     val privacy: Boolean = true,
     /** How many items are selected (marked) for doing at once; 0: none, the commands act on [selected]. */
@@ -202,6 +204,7 @@ object Commands {
         Command(CommandId.SHOW_TRASH, MenuId.VIEW, 0, { "Show trash" }, enabled = { it.vaultOpen }, checked = { it.trash }),
         Command(CommandId.SHOW_DETAILS, MenuId.VIEW, 1, { "Show details" }, checked = { it.showDetails }),
         Command(CommandId.SHOW_TIME, MenuId.VIEW, 1, { "Show the time" }, checked = { it.showTime }),
+        Command(CommandId.LIST_BY_USE, MenuId.VIEW, 1, { "Date: last used" }, checked = { it.listByUse }),
         Command(CommandId.SHOW_KEY_BAR, MenuId.VIEW, 1, { "Show the F-key bar" }, checked = { it.showKeyBar }),
         Command(CommandId.PRIVACY, MenuId.VIEW, 2, { "Privacy mode" }, checked = { it.privacy }),
 
