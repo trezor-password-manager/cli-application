@@ -442,6 +442,17 @@ class GuiTest {
         gui.textAction(tpm2.app.TextFileModel.Action.CLOSE)
         waitUntil(timeoutMillis = 5_000) { gui.textFile.value == null }
         assertEquals("alpha\nbeta\n", Files.readString(source), "the original untouched")
+        // From the file's window (F4) too: F7 View, in place of the list.
+        gui.command(tpm2.app.CommandId.EDIT)
+        waitUntil(timeoutMillis = 5_000) { gui.file.value != null }
+        waitForIdle()
+        assertEquals(3, onAllNodesWithText("View").fetchSemanticsNodes().size, "the menu's, F2's, and the file window's F7")
+        gui.fileAction(tpm2.app.FileFormModel.Action.VIEW)
+        waitUntil(timeoutMillis = 5_000) { gui.textFile.value != null }
+        assertEquals(null, gui.file.value)
+        assertTrue(gui.textInPlace())
+        gui.textAction(tpm2.app.TextFileModel.Action.CLOSE)
+        waitUntil(timeoutMillis = 5_000) { gui.textFile.value == null }
         // Item › Export… for a file.
         onNodeWithText("Item").performClick()
         waitForIdle()

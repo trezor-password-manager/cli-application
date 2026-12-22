@@ -1169,6 +1169,19 @@ class Gui(
                 if (question != null && !questions.confirm("Delete for good", question)) return@run
                 if (model.delete()) say(if (question != null) "“${file.name}” deleted for good" else "“${file.name}” moved to the trash", error = false)
             }
+            // Shown as text, this window closed (asking first if the title or note changed): in
+            // place of the list, or in its own window if another (a form, a reveal window) would hide it.
+            FileFormModel.Action.VIEW -> run {
+                if (fileFlow.value !== model) return@run
+                val s = model.state.value
+                if ((s.title != s.file.name || s.note != s.file.publicNote) &&
+                    !questions.confirm("Discard changes?", "Close without saving what you changed?")
+                ) return@run
+                val opener = fileOpener
+                val fromOwner = fileFromOwner
+                closeFile(model)
+                viewFile(model.state.value.file, detached = dialogShown(), fromOwner = fromOwner, opened = opener)
+            }
             FileFormModel.Action.CANCEL -> run {
                 if (fileFlow.value !== model) return@run
                 val s = model.state.value
@@ -1584,6 +1597,7 @@ class Gui(
             F4  re-import: a file you choose becomes the content (saved at once, a new ID)
             F5  restore: decrypt it back to where it came from (confirm)
             F6  update: import the changed file there again
+            F7  view: shown as text (decrypted into memory), to edit too
             F8  move it to the trash; in the trash, delete it for good (asks first)
             F10, Esc  close
         """.trimIndent()
