@@ -2,6 +2,7 @@ package tpm2.app
 
 import tpm2.vault.Entry
 import tpm2.vault.ItemKind
+import tpm2.vault.ListDate
 
 /** A date as the lists show it (2026-12-14), in this computer's time zone. */
 expect fun formatDate(millis: Long): String
@@ -55,19 +56,39 @@ data class ItemDetails(
 object ListColumns {
     val names = listOf("Modified", "Type", "Title", "Ver", "P", "Username", "URL, details", "Note")
 
-    /** The headings, the date's named after what it shows ([byUse]: when last used). */
-    fun names(byUse: Boolean): List<String> = if (byUse) listOf("Used") + names.drop(1) else names
+    /** The headings, the date's named after what it shows. */
+    fun names(date: ListDate): List<String> = listOf(heading(date)) + names.drop(1)
+
+    private fun heading(date: ListDate) = when (date) {
+        ListDate.MODIFIED -> "Modified"
+        ListDate.USED -> "Used"
+        ListDate.CREATED -> "Created"
+    }
+
+    /** What a choice of the date is called (Tools › This computer › Date to show). */
+    fun dateLabel(date: ListDate) = when (date) {
+        ListDate.MODIFIED -> "last modified"
+        ListDate.USED -> "last used"
+        ListDate.CREATED -> "created"
+    }
 
     /** When [e] was last used: revealed, copied or filled in (see [Entry.readAt]), or changed, whichever is later. */
     fun used(e: Entry): Long = maxOf(e.readAt, e.modified)
+
+    /** [e]'s date as the list shows it ([date]); a file's is when it was added, whichever. */
+    fun dateOf(e: Entry, date: ListDate): Long = when (date) {
+        ListDate.MODIFIED -> e.modified
+        ListDate.USED -> used(e)
+        ListDate.CREATED -> if (e.kind == ItemKind.FILE) e.modified else e.created
+    }
 
     /** The version count's column and the protection's (P), by index (a front end may align or color them). */
     const val VERSIONS = 3
     const val PROTECTED = 4
 
-    /** [e]'s cells; [showTime]: the time too, not just the day; [byUse]: the date it was last used (Settings › This computer). */
-    fun cells(e: Entry, showTime: Boolean, byUse: Boolean = false): List<String> = listOf(
-        (if (byUse) used(e) else e.modified).let { if (showTime) formatTime(it) else formatDate(it) },
+    /** [e]'s cells; [showTime]: the time too, not just the day; [date]: which date (Settings › This computer). */
+    fun cells(e: Entry, showTime: Boolean, date: ListDate = ListDate.MODIFIED): List<String> = listOf(
+        dateOf(e, date).let { if (showTime) formatTime(it) else formatDate(it) },
         ItemText.type(e.kind),
         e.title,
         if (e.kind == ItemKind.FILE) "" else e.versions.toString(),
@@ -80,9 +101,9 @@ object ListColumns {
 
     /**
      * The list's order by [column] (ascending; the front end reverses it): by what the column shows,
-     * empty cells last either way, then newest first. [byUse]: the date column is when last used.
+     * empty cells last either way, then newest first. [date]: which date the first column is.
      */
-    fun order(column: Int, descending: Boolean, byUse: Boolean = false): Comparator<Entry> {
+    fun order(column: Int, descending: Boolean, date: ListDate = ListDate.MODIFIED): Comparator<Entry> {
         fun text(of: (Entry) -> String) = Comparator<Entry> { a, b ->
             val x = of(a).trim().lowercase()
             val y = of(b).trim().lowercase()
@@ -95,7 +116,7 @@ object ListColumns {
         }
         fun <T : Comparable<T>> value(of: (Entry) -> T) = Comparator<Entry> { a, b -> if (descending) of(b).compareTo(of(a)) else of(a).compareTo(of(b)) }
         val by: Comparator<Entry> = when (column) {
-            0 -> value { if (byUse) used(it) else it.modified }
+            0 -> value { dateOf(it, date) }
             1 -> value { it.kind.ordinal }
             2 -> text { it.title }
             VERSIONS -> value { if (it.kind == ItemKind.FILE) -1 else it.versions }

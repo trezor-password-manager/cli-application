@@ -37,13 +37,13 @@ class SettingsModelsTest {
         val config = FakeConfig()
         val model = ComputerSettingsModel(config)
         model.set(ComputerSettingsModel.Switch.SHOW_TIME, true)
-        model.set(ComputerSettingsModel.Switch.LIST_BY_USE, true)
+        model.setListDate(tpm2.vault.ListDate.USED)
         model.setClipboardSeconds("2")
         assertFalse(model.save())
         assertTrue(model.state.value.error!!.contains("5 to 600 seconds"))
         model.setClipboardSeconds("45")
         assertTrue(model.save())
-        assertEquals(Settings(showTime = true, listByUse = true, clipboardSeconds = 45), config.settings)
+        assertEquals(Settings(showTime = true, listDate = tpm2.vault.ListDate.USED, clipboardSeconds = 45), config.settings)
 
         val generator = GeneratorSettingsModel(config)
         GeneratorSettingsModel.Kind.entries.forEach { generator.set(it, false) }

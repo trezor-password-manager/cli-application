@@ -85,6 +85,11 @@ internal fun tuiTheme(): SimpleTheme {
             .setActive(Colors.field, Colors.fieldBackground)
             .setSelected(Colors.focused, Colors.focusedBackground)
             .setInsensitive(base, base)
+        // A drop-down (Enter or Space opens it, arrows choose): like a field; focused, like the focus.
+        addOverride(ComboBox::class.java, Colors.field, Colors.fieldBackground)
+            .setActive(Colors.focused, Colors.focusedBackground)
+            .setSelected(Colors.focused, Colors.focusedBackground)
+            .setPreLight(Colors.focused, Colors.focusedBackground)
         addOverride(Button::class.java, base, base)
             .setActive(Colors.focused, Colors.focusedBackground, SGR.BOLD)
             .setSelected(Colors.focused, Colors.focusedBackground, SGR.BOLD)

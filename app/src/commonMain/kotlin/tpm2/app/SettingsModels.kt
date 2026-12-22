@@ -166,12 +166,14 @@ class VaultSettingsModel(
  */
 class ComputerSettingsModel(private val config: ComputerConfig) {
     enum class Action { HELP, SAVE, CANCEL }
-    enum class Switch { PRIVACY, SHOW_TIME, LIST_BY_USE, SHOW_DETAILS, SEARCH_WHOLE_WORDS, SEARCH_HISTORY, DEBUG_LOG, BROWSER }
+    enum class Switch { PRIVACY, SHOW_TIME, SHOW_DETAILS, SEARCH_WHOLE_WORDS, SEARCH_HISTORY, DEBUG_LOG, BROWSER }
 
     data class State(
         val switches: Map<Switch, Boolean>,
         /** Seconds a copied password stays in the clipboard, as typed. */
         val clipboardSeconds: String,
+        /** Which date the list shows (Date to show). */
+        val listDate: tpm2.vault.ListDate = tpm2.vault.ListDate.MODIFIED,
         val error: String? = null,
         val done: Boolean = false,
     ) {
@@ -181,11 +183,12 @@ class ComputerSettingsModel(private val config: ComputerConfig) {
     private val stateFlow = config.settings.let { s ->
         MutableStateFlow(State(
             mapOf(
-                Switch.PRIVACY to s.privacyMode, Switch.SHOW_TIME to s.showTime, Switch.LIST_BY_USE to s.listByUse, Switch.SHOW_DETAILS to s.showDetails,
+                Switch.PRIVACY to s.privacyMode, Switch.SHOW_TIME to s.showTime, Switch.SHOW_DETAILS to s.showDetails,
                 Switch.SEARCH_WHOLE_WORDS to s.searchWholeWords, Switch.SEARCH_HISTORY to s.searchHistory,
                 Switch.DEBUG_LOG to s.debugLog, Switch.BROWSER to s.browser,
             ),
             s.clipboardSeconds.toString(),
+            s.listDate,
         ))
     }
     val state: StateFlow<State> = stateFlow.asStateFlow()
@@ -194,6 +197,11 @@ class ComputerSettingsModel(private val config: ComputerConfig) {
     val keys = listOf(FormKey(Action.HELP, 1, "Help"), FormKey(Action.SAVE, 2, "Save"), FormKey(Action.CANCEL, 10, "Cancel"))
 
     fun set(switch: Switch, on: Boolean) { stateFlow.value = now.copy(switches = now.switches + (switch to on)) }
+
+    /** Date to show: the choices, as named ([ListColumns.dateLabel]), in order. */
+    val dates: List<tpm2.vault.ListDate> = tpm2.vault.ListDate.entries
+
+    fun setListDate(date: tpm2.vault.ListDate) { stateFlow.value = now.copy(listDate = date) }
 
     /** The browser extensions paired here. */
     private val browsersFlow = MutableStateFlow(config.browsers)
@@ -210,7 +218,7 @@ class ComputerSettingsModel(private val config: ComputerConfig) {
     /** Checks and saves them (the front end applies them then). */
     fun save(): Boolean {
         val settings = config.settings.copy(
-            privacyMode = now.on(Switch.PRIVACY), showTime = now.on(Switch.SHOW_TIME), listByUse = now.on(Switch.LIST_BY_USE), showDetails = now.on(Switch.SHOW_DETAILS),
+            privacyMode = now.on(Switch.PRIVACY), showTime = now.on(Switch.SHOW_TIME), listDate = now.listDate, showDetails = now.on(Switch.SHOW_DETAILS),
             debugLog = now.on(Switch.DEBUG_LOG), clipboardSeconds = now.clipboardSeconds.toIntOrNull() ?: 0,
             browser = now.on(Switch.BROWSER),
             searchWholeWords = now.on(Switch.SEARCH_WHOLE_WORDS), searchHistory = now.on(Switch.SEARCH_HISTORY),

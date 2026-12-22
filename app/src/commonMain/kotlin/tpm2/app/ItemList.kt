@@ -4,6 +4,7 @@ import tpm2.vault.Entry
 import tpm2.vault.EntryQuery
 import tpm2.vault.FileEntry
 import tpm2.vault.ItemKind
+import tpm2.vault.ListDate
 import kotlin.math.roundToLong
 
 /** The list as the front ends show it: what's in it, why it's empty, what's selected. */
@@ -27,8 +28,8 @@ data class ListState(
     val marked: Set<String> = emptySet(),
     /** The trash shown instead of the items (View › Show trash). */
     val trash: Boolean = false,
-    /** The date column is when items were last used, not changed ([ListColumns.used]). */
-    val byUse: Boolean = false,
+    /** Which date the first column shows (and sorts by). */
+    val date: ListDate = ListDate.MODIFIED,
 ) {
     val selected: Entry? get() = items.find { it.id == selectedId }
 
@@ -91,26 +92,26 @@ internal object ItemList {
         vaultOpen: Boolean, items: List<Entry>, search: String, typeFilter: ItemKind?, selectedId: String?,
         orSearch: String? = null, sort: ListSort = ListSort(), marked: Set<String> = emptySet(), trash: Boolean = false,
         options: SearchOptions = SearchOptions(), older: (Entry) -> List<tpm2.vault.Version> = { emptyList() },
-        byUse: Boolean = false,
+        date: ListDate = ListDate.MODIFIED,
     ): ListState {
-        if (!vaultOpen) return ListState(search = search, orSearch = orSearch, typeFilter = typeFilter, sort = sort, trash = trash, byUse = byUse)
+        if (!vaultOpen) return ListState(search = search, orSearch = orSearch, typeFilter = typeFilter, sort = sort, trash = trash, date = date)
         // The trash, or everything else: what's in the trash shows nowhere else, search included.
         val ofType = items.filter { it.trashed == trash && (typeFilter == null || it.kind == typeFilter) }
         // Each search that's filled in; an item shows if it matches any ("or"). None: all show.
         val queries = try {
             listOfNotNull(search, orSearch).filter { it.isNotBlank() }.map { EntryQuery.parse(it, wholeWords = options.wholeWords) }
         } catch (e: IllegalArgumentException) {
-            return ListState(true, emptyList(), ofType.size, search, orSearch, e.message ?: "Can't read the search", typeFilter, null, sort, trash = trash, byUse = byUse)
+            return ListState(true, emptyList(), ofType.size, search, orSearch, e.message ?: "Can't read the search", typeFilter, null, sort, trash = trash, date = date)
         }
         // Previous versions too, if asked (Settings › This computer): got only when there's a search.
         val shown = ofType.filter { e ->
             if (queries.isEmpty()) return@filter true
             val versions = if (options.history && e.versions > 1) older(e) else emptyList()
             queries.any { it.matches(e, versions) }
-        }.sortedWith(ListColumns.order(sort.column, sort.descending, byUse))
+        }.sortedWith(ListColumns.order(sort.column, sort.descending, date))
         // The selection stays if it's still shown; else the first item.
         val selected = selectedId?.takeIf { id -> shown.any { it.id == id } } ?: shown.firstOrNull()?.id
         // Marks stay only on what's shown: nothing hidden is done along unseen.
-        return ListState(true, shown, ofType.size, search, orSearch, null, typeFilter, selected, sort, marked.filterTo(mutableSetOf()) { id -> shown.any { it.id == id } }, trash, byUse)
+        return ListState(true, shown, ofType.size, search, orSearch, null, typeFilter, selected, sort, marked.filterTo(mutableSetOf()) { id -> shown.any { it.id == id } }, trash, date)
     }
 }

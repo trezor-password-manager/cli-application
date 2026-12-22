@@ -1,6 +1,7 @@
 package tpm2.app
 
 import tpm2.vault.ItemKind
+import tpm2.vault.ListDate
 
 /**
  * Every action of the app, once: the TUI (and later the GUI) build their menus, the F-key bar and
@@ -23,7 +24,8 @@ enum class CommandId {
 
     // View
     SHOW_ALL, SHOW_PASSWORDS, SHOW_CARDS, SHOW_SEEDS, SHOW_FILES, NEXT_TYPE,
-    SHOW_DETAILS, SHOW_TIME, LIST_BY_USE, SHOW_KEY_BAR, PRIVACY,
+    SHOW_DETAILS, SHOW_TIME, SHOW_KEY_BAR,
+    DATE_MODIFIED, DATE_USED, DATE_CREATED, PRIVACY,
 
     // Tools: the settings of this computer, a window each
     SETTINGS, GENERATOR_SETTINGS, SYNC_PLACES,
@@ -65,8 +67,8 @@ data class CommandState(
     val syncOn: Boolean = false,
     val showDetails: Boolean = true,
     val showTime: Boolean = false,
-    /** The list's date is when items were last used. */
-    val listByUse: Boolean = false,
+    /** Which date the list shows. */
+    val listDate: ListDate = ListDate.MODIFIED,
     val showKeyBar: Boolean = true,
     val privacy: Boolean = true,
     /** How many items are selected (marked) for doing at once; 0: none, the commands act on [selected]. */
@@ -122,6 +124,19 @@ object Commands {
         id, MenuId.VIEW, 0, { label },
         enabled = { it.vaultOpen }, checked = { it.typeFilter == kind },
     )
+
+    /** View › Date: which date the list shows, one ticked. */
+    private fun dateChoice(id: CommandId, date: ListDate) = Command(
+        id, MenuId.VIEW, 2, { "Date: " + ListColumns.dateLabel(date) }, checked = { it.listDate == date },
+    )
+
+    /** The date [id] chooses, if it's one of View › Date. */
+    fun dateOf(id: CommandId): ListDate? = when (id) {
+        CommandId.DATE_MODIFIED -> ListDate.MODIFIED
+        CommandId.DATE_USED -> ListDate.USED
+        CommandId.DATE_CREATED -> ListDate.CREATED
+        else -> null
+    }
 
     val all: List<Command> = listOf(
         Command(CommandId.OPEN_VAULT, MenuId.VAULT, 0, { "Open or change vault…" }),
@@ -204,9 +219,11 @@ object Commands {
         Command(CommandId.SHOW_TRASH, MenuId.VIEW, 0, { "Show trash" }, enabled = { it.vaultOpen }, checked = { it.trash }),
         Command(CommandId.SHOW_DETAILS, MenuId.VIEW, 1, { "Show details" }, checked = { it.showDetails }),
         Command(CommandId.SHOW_TIME, MenuId.VIEW, 1, { "Show the time" }, checked = { it.showTime }),
-        Command(CommandId.LIST_BY_USE, MenuId.VIEW, 1, { "Date: last used" }, checked = { it.listByUse }),
         Command(CommandId.SHOW_KEY_BAR, MenuId.VIEW, 1, { "Show the F-key bar" }, checked = { it.showKeyBar }),
-        Command(CommandId.PRIVACY, MenuId.VIEW, 2, { "Privacy mode" }, checked = { it.privacy }),
+        dateChoice(CommandId.DATE_MODIFIED, ListDate.MODIFIED),
+        dateChoice(CommandId.DATE_USED, ListDate.USED),
+        dateChoice(CommandId.DATE_CREATED, ListDate.CREATED),
+        Command(CommandId.PRIVACY, MenuId.VIEW, 3, { "Privacy mode" }, checked = { it.privacy }),
 
         Command(CommandId.SETTINGS, MenuId.TOOLS, 0, { "This computer…" }, listOf(Shortcut(Key.F(9)))),
         Command(CommandId.GENERATOR_SETTINGS, MenuId.TOOLS, 0, { "Password generator…" }),
