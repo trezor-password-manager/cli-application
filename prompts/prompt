@@ -16,7 +16,9 @@ can we automate tpm2 browser install somehow?
 
 in this computer add "ask passphrase" checkbox
 
-create simple text editor with fixed font so clients can view/edit attached files, the file should be decrypted and shown in view mode instead of
+create simple text editor with fixed font so clients can view/edit attached files, the file should be decrypted into memory only and shown in view mode
+instead of main list, there should be edit button, and save if changed, there can be detach button which would open it in separate window
+
 
 
 

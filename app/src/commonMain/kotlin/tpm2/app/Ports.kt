@@ -109,6 +109,12 @@ interface ItemFiles {
     /** Decrypts file [id] to [target] (replacing it). The Trezor confirms. */
     fun export(id: String, target: String, progress: (Long) -> Unit)
 
+    /** Decrypts file [id] into memory only, at most [max] bytes (larger: refused first). The Trezor confirms. */
+    fun read(id: String, max: Long, progress: (Long) -> Unit): ByteArray
+
+    /** Saves [content] as file [id]'s new content (from memory); it gets a new ID. No confirmation. */
+    fun write(id: String, content: ByteArray, progress: (Long) -> Unit): FileEntry
+
     /** Imports file [id]'s content again, from [source] (`null`: where it came from); it gets a new ID. */
     fun reimport(id: String, source: String?, progress: (Long) -> Unit): FileEntry
 

@@ -16,7 +16,7 @@ enum class CommandId {
     NEW, NEW_PASSWORD, NEW_CARD, NEW_SEED, NEW_FILE,
 
     // Item: the selected one (also its context menu)
-    REVEAL, COPY_PASSWORD, COPY_USERNAME, EDIT, DELETE,
+    REVEAL, EXPORT_FILE, COPY_PASSWORD, COPY_USERNAME, EDIT, DELETE,
     // Several items at once: Ins (or Ctrl+click) toggles one, Ctrl+A all those shown
     SELECT, SELECT_ALL, SELECT_NONE,
     // The trash: shown instead of the items; restoring, deleting for good, all of it
@@ -162,11 +162,13 @@ object Commands {
         Command(CommandId.NEW_FILE, MenuId.NEW, 0, { "File…" }, enabled = { it.vaultOpen }),
 
         Command(
-            CommandId.REVEAL, MenuId.ITEM, 0, { if (it.selected == ItemKind.FILE) "Export…" else "Reveal" },
+            CommandId.REVEAL, MenuId.ITEM, 0, { if (it.selected == ItemKind.FILE) "View" else "Reveal" },
             listOf(Shortcut(Key.F(2)), Shortcut(Key.Enter, listOnly = true)),
-            keyBar = { if (it.selected == ItemKind.FILE) "Export" else "Reveal" },
+            keyBar = { if (it.selected == ItemKind.FILE) "View" else "Reveal" },
             enabled = { it.selected != null && it.marked == 0 },
         ),
+        // A file decrypted to a file (View shows it as text, in memory only).
+        Command(CommandId.EXPORT_FILE, MenuId.ITEM, 0, { "Export…" }, enabled = { it.selected == ItemKind.FILE && it.marked == 0 }),
         Command(
             CommandId.COPY_PASSWORD, MenuId.ITEM, 0, { if (it.selected == ItemKind.CARD) "Copy number" else "Copy password" },
             listOf(Shortcut(Key.F(3)), Shortcut(Key.Ctrl('c'), listOnly = true)),
@@ -242,7 +244,8 @@ object Commands {
         // Items marked: the item menu (a row's right-click menu too) is what's done to all of them.
         // The trash's own commands only while it's shown.
         val shown = all.filter {
-            it.menu == menu && (menu != MenuId.ITEM || state.marked == 0 || it.id in FOR_MARKED) && (state.trash || it.id !in TRASH_ONLY)
+            it.menu == menu && (menu != MenuId.ITEM || state.marked == 0 || it.id in FOR_MARKED) && (state.trash || it.id !in TRASH_ONLY) &&
+                (it.id != CommandId.EXPORT_FILE || state.selected == ItemKind.FILE) // only for a file
         }
         for (c in shown) {
             if (group != null && c.group != group) lines += MenuLine.Separator

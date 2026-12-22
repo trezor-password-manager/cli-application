@@ -90,6 +90,58 @@ class FileFormModelTest {
     }
 
     @Test
+    fun aTextFileIsShownEditedAndSavedInMemory() = runBlocking {
+        val owner = session.add(NewItem(ItemKind.LOGIN, "Server", Secret("pw")))!!
+        val source = dir.resolve("notes.txt").also { Files.write(it, "\uFEFFone\r\ntwo\r\n".toByteArray()) }
+        val file = session.addFile(source.toString(), owner)!!
+        val model = TextFileModel(session, file, canDetach = true)
+        assertEquals(TextFileModel.Opened.TEXT, model.open())
+        val s = model.state.value
+        assertEquals("one\ntwo\n", s.text, "the mark and the CRs not shown")
+        assertEquals("2 lines · 8 B · CR LF", s.info.replace("\u00a0", " "))
+        assertEquals(listOf("F1 Help", "F4 Edit", "F6 Detach", "F7 File", "F10 Close"), model.keys.map { "F${it.fKey} ${it.label}" })
+
+        model.setText("not yet") // reading: not editable
+        assertEquals("one\ntwo\n", model.state.value.text)
+        model.edit()
+        assertEquals(listOf("F1 Help", "F2 Save", "F10 Cancel"), model.keys.map { "F${it.fKey} ${it.label}" })
+        model.setText("one\nthree\n")
+        assertEquals("Discard the changes to “notes.txt”?", model.cancelQuestion)
+        model.cancel()
+        assertEquals("one\ntwo\n", model.state.value.text, "cancelled: as it was")
+        assertFalse(model.state.value.editing)
+
+        model.edit()
+        model.setText("one\nthree\n")
+        assertTrue(model.save())
+        val saved = model.state.value.file
+        assertNotEquals(file.id, saved.id, "a new content, a new ID")
+        assertEquals(owner, saved.entryId, "still attached")
+        assertEquals(FileStatus.UNKNOWN, session.fileStatus(saved), "the file there isn't offered to replace it")
+        assertFalse(model.state.value.changed)
+        assertEquals("Saved “notes.txt”.", ports.said.last())
+        // As saved: the mark and the line ends kept; the original file untouched.
+        val again = TextFileModel(session, saved)
+        assertEquals(TextFileModel.Opened.TEXT, again.open())
+        assertEquals("one\nthree\n", again.state.value.text)
+        val export = dir.resolve("out.txt")
+        assertTrue(session.exportFile(saved, export.toString()))
+        assertEquals("\uFEFFone\r\nthree\r\n", String(Files.readAllBytes(export)))
+        assertEquals("\uFEFFone\r\ntwo\r\n", String(Files.readAllBytes(source)))
+        assertEquals(listOf("F1 Help", "F4 Edit", "F7 File", "F10 Close"), again.keys.map { "F${it.fKey} ${it.label}" }, "no Detach where it can't")
+        again.cancel()
+        assertTrue(again.state.value.done)
+    }
+
+    @Test
+    fun aFileThatIsntTextIsOfferedForExport() = runBlocking {
+        val pdf = session.addFile(dir.resolve("scan.pdf").also { it.writeText("x") }.toString())!!
+        assertEquals(TextFileModel.Opened.EXPORT, TextFileModel(session, pdf).open(), "by its name: not decrypted")
+        val bin = session.addFile(dir.resolve("data.dat").also { Files.write(it, byteArrayOf(1, 0, 2)) }.toString())!!
+        assertEquals(TextFileModel.Opened.EXPORT, TextFileModel(session, bin).open(), "decrypted: not text")
+    }
+
+    @Test
     fun savingAndDeleting() = runBlocking {
         val file = session.addFile(dir.resolve("scan.pdf").also { it.writeText("x") }.toString())!!
         val model = FileFormModel(session, file)

@@ -50,7 +50,10 @@ class CommandsTest {
         assertEquals("F3  Ctrl+C", copy.shortcut)
         // A seed isn't copied; a file is exported.
         assertFalse(Commands.menu(MenuId.ITEM, open.copy(selected = ItemKind.SEED)).filterIsInstance<MenuLine.Item>().single { it.command.id == CommandId.COPY_PASSWORD }.enabled)
-        assertEquals("Export…", Commands.menu(MenuId.ITEM, open.copy(selected = ItemKind.FILE)).filterIsInstance<MenuLine.Item>().first().label)
+        val fileMenu = Commands.menu(MenuId.ITEM, open.copy(selected = ItemKind.FILE)).filterIsInstance<MenuLine.Item>()
+        assertEquals(listOf("View", "Export…"), fileMenu.take(2).map { it.label })
+        assertTrue(fileMenu[1].enabled)
+        assertTrue(Commands.menu(MenuId.ITEM, open.copy(selected = ItemKind.LOGIN)).filterIsInstance<MenuLine.Item>().none { it.command.id == CommandId.EXPORT_FILE }, "only for a file")
         // View: the type shown is ticked, the settings show whether they're on.
         val view = Commands.menu(MenuId.VIEW, open.copy(typeFilter = ItemKind.CARD, showKeyBar = false)).filterIsInstance<MenuLine.Item>()
         assertEquals(listOf("Cards"), view.filter { it.checked == true && it.command.id.name.startsWith("SHOW_") && it.command.group == 0 }.map { it.label })
