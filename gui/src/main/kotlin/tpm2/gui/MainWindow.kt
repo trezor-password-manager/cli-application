@@ -455,7 +455,7 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
             // A click on a heading sorts by that column; another, the other way round (▲ ▼ say which).
             // Its right edge dragged: the column wider or narrower (a double click: as it was); the
             // last one takes what's left.
-            ListColumns.names(list.byUse).forEachIndexed { i, name ->
+            ListColumns.names(list.date).forEachIndexed { i, name ->
                 val arrow = if (i != list.sort.column) "" else if (list.sort.descending) " ▼" else " ▲"
                 Box(widthOf(widths[i]).onSizeChanged { laidOut[i] = it.width }) {
                     Text(
@@ -529,7 +529,7 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
                         .padding(vertical = 3.dp),
                 ) {
                     val marked = e.id in list.marked
-                    ListColumns.cells(e, showTime, list.byUse).forEachIndexed { c, cell ->
+                    ListColumns.cells(e, showTime, list.date).forEachIndexed { c, cell ->
                         // A marked row: ▶ before its title too (the selected one's tint hides its own).
                         Cell(if (c == TITLE_COLUMN && marked) "▶ $cell" else cell, widths[c], colors[c], bold = c == TITLE_COLUMN, end = c == ListColumns.VERSIONS)
                     }

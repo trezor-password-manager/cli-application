@@ -635,7 +635,7 @@ class Gui(
             syncOn = vaultFolder?.let { workspace.syncOn(it) } ?: false,
             showDetails = settings.showDetails,
             showTime = settings.showTime,
-            listByUse = settings.listByUse,
+            listDate = settings.listDate,
             showKeyBar = settings.showKeyBar,
             privacy = settings.privacyMode,
             marked = list.marked.size,
@@ -669,7 +669,8 @@ class Gui(
             CommandId.NEXT_TYPE -> run { nextType() }
             CommandId.SHOW_DETAILS -> changeSettings { it.copy(showDetails = !it.showDetails) }
             CommandId.SHOW_TIME -> changeSettings { it.copy(showTime = !it.showTime) }
-            CommandId.LIST_BY_USE -> changeSettings { it.copy(listByUse = !it.listByUse) }
+            CommandId.DATE_MODIFIED, CommandId.DATE_USED, CommandId.DATE_CREATED ->
+                changeSettings { it.copy(listDate = tpm2.app.Commands.dateOf(id)!!) }
             CommandId.SHOW_KEY_BAR -> changeSettings { it.copy(showKeyBar = !it.showKeyBar) }
             CommandId.PRIVACY -> changeSettings { it.copy(privacyMode = !it.privacyMode) }
             CommandId.HELP -> textFlow.value = "Keys and search" to HELP
@@ -1331,7 +1332,7 @@ class Gui(
         AppLog.debug(settings.debugLog)
         serveBrowsers(settings.browser)
         session.searchWith(tpm2.app.SearchOptions(settings.searchWholeWords, settings.searchHistory))
-        session.listByUse(settings.listByUse)
+        session.listDate(settings.listDate)
     }
 
     /** Where browser extensions connect, while Tools › This computer › Browser extensions is on. */
@@ -1502,8 +1503,8 @@ class Gui(
             Privacy mode: on, passwords are masked, typed twice and shown on request; off, typed
             once and shown when revealed.
             Show the time: the list's date column to the minute.
-            Date: last used: the list's date is when each item was last used (revealed, copied,
-            filled in or changed): newest first, the ones used often come on top.
+            Date to show: the list's date, and its order (newest first): when last modified; last
+            used (revealed, copied, filled in or changed: the ones used often come on top); or created.
             Show details: the selected item under the list; off, the list takes the room.
             Search whole words only: git doesn't find github; off, parts of words match too.
             Search previous versions: an item shows if an older version matches (its title,

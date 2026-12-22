@@ -18,6 +18,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 
@@ -62,6 +65,27 @@ private fun CheckRow(name: String, checked: Boolean, nameWidth: Dp = WIDE_NAME, 
         after?.let {
             Spacer(Modifier.width(8.dp))
             Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** A choice among [choices], [chosen] shown on a button that drops them down, with its name before it. */
+@Composable
+private fun ChoiceRow(name: String, choices: List<String>, chosen: Int, nameWidth: Dp = WIDE_NAME, choose: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(name, Modifier.width(nameWidth), color = MaterialTheme.colorScheme.onSurface)
+        androidx.compose.foundation.layout.Box {
+            LookButton(choices[chosen] + "  ▾", { open = true })
+            androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, shape = Look.corner) { Scaled { Column {
+                choices.forEachIndexed { i, choice ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(choice, fontWeight = if (i == chosen) FontWeight.Bold else null) },
+                        onClick = { open = false; choose(i) },
+                        modifier = Modifier.height(32.dp),
+                    )
+                }
+            } } }
         }
     }
 }
@@ -133,7 +157,7 @@ fun ComputerSettingsWindow(gui: Gui, model: ComputerSettingsModel) {
     SettingsDialog("This computer", model.keys, gui::computerSettingsAction, { gui.computerSettingsAction(ComputerSettingsModel.Action.CANCEL) }) {
         CheckRow("Privacy mode", s.on(ComputerSettingsModel.Switch.PRIVACY)) { model.set(ComputerSettingsModel.Switch.PRIVACY, it) }
         CheckRow("Show the time in the list", s.on(ComputerSettingsModel.Switch.SHOW_TIME)) { model.set(ComputerSettingsModel.Switch.SHOW_TIME, it) }
-        CheckRow("Date: last used", s.on(ComputerSettingsModel.Switch.LIST_BY_USE)) { model.set(ComputerSettingsModel.Switch.LIST_BY_USE, it) }
+        ChoiceRow("Date to show", model.dates.map(tpm2.app.ListColumns::dateLabel), model.dates.indexOf(s.listDate)) { model.setListDate(model.dates[it]) }
         CheckRow("Show details under the list", s.on(ComputerSettingsModel.Switch.SHOW_DETAILS)) { model.set(ComputerSettingsModel.Switch.SHOW_DETAILS, it) }
         CheckRow("Search whole words only", s.on(ComputerSettingsModel.Switch.SEARCH_WHOLE_WORDS)) { model.set(ComputerSettingsModel.Switch.SEARCH_WHOLE_WORDS, it) }
         CheckRow("Search previous versions too", s.on(ComputerSettingsModel.Switch.SEARCH_HISTORY)) { model.set(ComputerSettingsModel.Switch.SEARCH_HISTORY, it) }

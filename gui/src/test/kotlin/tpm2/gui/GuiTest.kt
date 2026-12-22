@@ -398,6 +398,13 @@ class GuiTest {
         waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value is tpm2.app.ComputerSettingsModel }
         val computer = gui.settingsWindow.value as tpm2.app.ComputerSettingsModel
         computer.set(tpm2.app.ComputerSettingsModel.Switch.PRIVACY, false)
+        // Date to show: a drop-down.
+        waitForIdle()
+        onNodeWithText("last modified  ▾").performClick()
+        waitForIdle()
+        onNodeWithText("created").performClick()
+        waitForIdle()
+        onNodeWithText("created  ▾").assertExists()
         computer.setClipboardSeconds("2")
         gui.computerSettingsAction(tpm2.app.ComputerSettingsModel.Action.SAVE)
         waitUntil(timeoutMillis = 5_000) { computer.state.value.error != null }
@@ -406,6 +413,7 @@ class GuiTest {
         gui.computerSettingsAction(tpm2.app.ComputerSettingsModel.Action.SAVE)
         waitUntil(timeoutMillis = 5_000) { gui.settingsWindow.value == null }
         assertEquals(false, gui.settings.value.privacyMode)
+        assertEquals(tpm2.vault.ListDate.CREATED, gui.session.list.value.date, "the list by when created")
 
         // Tools › Password generator: changed, then Cancel asks first.
         gui.command(tpm2.app.CommandId.GENERATOR_SETTINGS)
@@ -462,12 +470,16 @@ class GuiTest {
         setContent { MainContent(gui) }
         waitForIdle()
         onNodeWithText("Modified ▼").assertExists()
-        gui.command(tpm2.app.CommandId.LIST_BY_USE)
-        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.byUse }
+        gui.command(tpm2.app.CommandId.DATE_USED)
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.date == tpm2.vault.ListDate.USED }
         waitForIdle()
         onNodeWithText("Used ▼").assertExists()
-        gui.command(tpm2.app.CommandId.LIST_BY_USE)
-        waitUntil(timeoutMillis = 5_000) { !gui.session.list.value.byUse }
+        gui.command(tpm2.app.CommandId.DATE_CREATED)
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.date == tpm2.vault.ListDate.CREATED }
+        waitForIdle()
+        onNodeWithText("Created ▼").assertExists()
+        gui.command(tpm2.app.CommandId.DATE_MODIFIED)
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.date == tpm2.vault.ListDate.MODIFIED }
     }
 
     @Test
