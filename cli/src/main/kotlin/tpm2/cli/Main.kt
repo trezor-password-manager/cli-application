@@ -383,7 +383,7 @@ private fun readTotp(prompt: String): String {
 private class ImportCommand : VaultCommand("import") {
     private val file by argument("file", help = "The exported file").path(mustExist = true, canBeDir = false, mustBeReadable = true)
     private val format by option("--format", "-f", help = "File format; by default guessed from the file")
-        .choice("bitwarden-json", "bitwarden-csv")
+        .choice("bitwarden-json", "bitwarden-csv", "firefox", "chrome")
     private val dryRun by option("--dry-run", "-n", help = "Only show what would be imported; no Trezor needed").flag()
 
     override fun help(context: Context) = """
@@ -391,7 +391,9 @@ private class ImportCommand : VaultCommand("import") {
         (to open the vault), not one per entry.
 
         Supported: Bitwarden's unencrypted .json export (all item types) and its .csv export (logins
-        and secure notes). Entries the vault already has (same Bitwarden item, or same title and
+        and secure notes); the passwords .csv Firefox exports (about:logins › ⋯ › Export passwords)
+        and Chrome's (and Edge's, Brave's: Google Password Manager › Settings › Export passwords).
+        Entries the vault already has (same Bitwarden item or Firefox login, or same title and
         username) are updated: if anything changed, they get a new version; the old one stays in the
         history. Running the same import twice changes nothing.
     """.trimIndent()
@@ -402,7 +404,9 @@ private class ImportCommand : VaultCommand("import") {
             when (format) {
                 "bitwarden-json" -> BitwardenImport.parseJson(text)
                 "bitwarden-csv" -> BitwardenImport.parseCsv(text)
-                else -> BitwardenImport.parse(text, file.fileName.toString())
+                "firefox" -> tpm2.vault.importer.BrowserImport.parseFirefox(text)
+                "chrome" -> tpm2.vault.importer.BrowserImport.parseChrome(text)
+                else -> tpm2.vault.importer.Imports.parse(text, file.fileName.toString())
             }
         } catch (e: IllegalArgumentException) {
             throw CliktError(e.message ?: "Can't read $file")

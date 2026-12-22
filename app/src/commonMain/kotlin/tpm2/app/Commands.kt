@@ -142,7 +142,7 @@ object Commands {
         Command(CommandId.OPEN_VAULT, MenuId.VAULT, 0, { "Open or change vault…" }),
         Command(CommandId.SAVE_AS, MenuId.VAULT, 0, { "Save as…" }, enabled = { it.vaultOpen }),
         Command(CommandId.MERGE, MenuId.VAULT, 1, { "Merge with vault…" }, enabled = { it.vaultOpen }),
-        Command(CommandId.IMPORT, MenuId.VAULT, 1, { "Import from Bitwarden…" }, enabled = { it.vaultOpen }),
+        Command(CommandId.IMPORT, MenuId.VAULT, 1, { "Import (Bitwarden, Firefox, Chrome)…" }, enabled = { it.vaultOpen }),
         Command(CommandId.SYNC_NOW, MenuId.VAULT, 1, { "Sync now" }, enabled = { it.vaultOpen && it.syncOn }),
         Command(CommandId.LOCK, MenuId.VAULT, 2, { "Lock" }, enabled = { it.vaultOpen }),
         Command(CommandId.VAULT_SETTINGS, MenuId.VAULT, 2, { "Vault settings…" }, enabled = { it.vaultOpen }),

@@ -7,7 +7,7 @@ import tpm2.vault.DeviceHint
 import tpm2.vault.FileEntry
 import tpm2.vault.FileStatus
 import tpm2.vault.ImportPlan
-import tpm2.vault.importer.BitwardenImport
+import tpm2.vault.importer.Imports
 import tpm2.vault.ItemFields
 import tpm2.vault.ItemKind
 import tpm2.vault.MergeGroup
@@ -720,17 +720,18 @@ class AppSession(private val ports: AppPorts) {
     }
 
     /**
-     * Reads the Bitwarden export at [path] (.json, not the encrypted one, or .csv) and works out what
+     * Reads the export at [path] (Bitwarden's .json, not the encrypted one, or .csv; Firefox's or
+     * Chrome's passwords .csv: see [Imports]) and works out what
      * importing it would do: new entries, changed ones (they get a version), unchanged ones. No
      * confirmation on the Trezor. `null` if it can't be read (said why).
      */
     suspend fun previewImport(path: String): ImportPreview? {
         val vault = vault ?: return null
         val name = path.substringAfterLast('/').substringAfterLast('\\')
-        val result = attempt { BitwardenImport.parse(ports.localFiles.readText(path), name) } ?: return null
+        val result = attempt { Imports.parse(ports.localFiles.readText(path), name) } ?: return null
         if (result.entries.isEmpty()) return null.also { ports.notices.problem(IllegalArgumentException("$path contains no entries to import.")) }
         val plan = attempt { ports.tasks.run("Comparing ${result.entries.size} entries with the vault…") { vault.planImport(result.entries) } } ?: return null
-        appLog.info { "import from a Bitwarden export: ${result.entries.size} entries read, ${result.skipped.size} skipped; plan: ${plan.added} new, ${plan.updated} updated, ${plan.unchanged} unchanged" }
+        appLog.info { "import from a ${result.source} export: ${result.entries.size} entries read, ${result.skipped.size} skipped; plan: ${plan.added} new, ${plan.updated} updated, ${plan.unchanged} unchanged" }
         return ImportPreview(path, plan, result.skipped)
     }
 
@@ -746,7 +747,7 @@ class AppSession(private val ports: AppPorts) {
         appLog.info { "imported: ${plan.added} new, ${plan.updated} updated" }
         ports.notices.info("Imported: ${plan.added} new, ${plan.updated} updated, ${plan.unchanged} unchanged")
         if (ports.questions.confirm("Delete the export?", "The export holds all your passwords unencrypted.\nDelete it now?\n\n${preview.path}")) {
-            attempt { ports.localFiles.delete(preview.path) }?.also { appLog.info { "the Bitwarden export was deleted" } }
+            attempt { ports.localFiles.delete(preview.path) }?.also { appLog.info { "the export was deleted" } }
         }
         return true
     }
