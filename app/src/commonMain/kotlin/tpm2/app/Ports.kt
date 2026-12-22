@@ -202,7 +202,12 @@ data class VaultCopy(
     val label: String,
     /** When it was last changed (epoch millis); `null`: not known. */
     val changed: Long? = null,
-)
+    /** A copy of the open vault (Save as); `false`: another vault of the same seed (opening it asks the Trezor). */
+    val copy: Boolean = true,
+) {
+    /** What it is, as the list of vaults to merge says it. */
+    val kind: String get() = if (copy) "copy" else "same seed"
+}
 
 /** Makes a vault where the platform keeps them; it's open (and its source) afterwards. */
 fun interface VaultMaker {

@@ -75,13 +75,19 @@ class FolderVault(
             val app = AppFolder(dir)
             FolderLocations().vaults(dir.toString())
                 .filter { v -> app.vault(v.id).path.toAbsolutePath().normalize() != here }
-                .filter { v -> runCatching { vault.isCopy(app.vault(v.id).storage()) }.getOrDefault(false) }
-                .map { v -> VaultCopy(dir.toString(), v.id, v.label, v.changed) }
+                .mapNotNull { v ->
+                    val storage = app.vault(v.id).storage()
+                    when {
+                        runCatching { vault.isCopy(storage) }.getOrDefault(false) -> VaultCopy(dir.toString(), v.id, v.label, v.changed)
+                        vault.sameSeed(storage) -> VaultCopy(dir.toString(), v.id, v.label, v.changed, copy = false)
+                        else -> null
+                    }
+                }
         }
     }
 
     override fun planMerge(vault: Vault, copy: VaultCopy): MergePlan =
-        vault.planMerge(copyFolder(copy)) ?: throw VaultException("“${copy.label.ifEmpty { copy.id.take(8) }}” isn't a copy of this vault: only copies (Vault › Save as) can be merged")
+        vault.planMerge(copyFolder(copy)) ?: throw VaultException("“${copy.label.ifEmpty { copy.id.take(8) }}” isn't a copy of this vault, nor of its seed: it can't be merged")
 
     override fun merge(vault: Vault, copy: VaultCopy, plan: MergePlan, groups: Set<MergeGroup>): Int =
         vault.merge(plan, groups, copyFolder(copy), folder)

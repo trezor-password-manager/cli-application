@@ -210,7 +210,13 @@ fun Vault.saveAs(app: AppFolder, from: VaultFolder, label: String, progress: (do
  * What merging the vault in [from] (a copy of this one, as Save as makes) into this one would do
  * (see [Vault.planMerge]); no confirmation on the Trezor. `null` if it isn't a copy of this vault.
  */
-fun Vault.planMerge(from: VaultFolder): MergePlan? = openCopy(from.storage())?.use { planMerge(it) }
+fun Vault.planMerge(from: VaultFolder): MergePlan? {
+    val storage = from.storage()
+    openCopy(storage)?.use { return planMerge(it) }
+    // Another vault of the same seed: opened with its own key (the Trezor confirms), only read.
+    if (!sameSeed(storage)) return null
+    return openOther(storage).use { planMerge(it) }
+}
 
 /**
  * Merges the [groups] of [plan] from the vault in [from] into this one, in [to] (see

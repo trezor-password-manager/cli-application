@@ -105,10 +105,58 @@ class AppFolderTest {
             assertTrue(main.entry(b).trashed, "to the trash here")
             assertTrue(main.planMerge(there)!!.empty)
         }
-        // Not a copy: its own key.
-        val other = folder.createVault(device, "Other").use { it.id }
+        // Not a copy, and another seed's: it can't be merged.
+        val other = folder.createVault(FakeDevice(seed = 2), "Other").use { it.id }
         folder.open(VaultLocation.Found(folder.vaults().first { it.id != other }), device).use { main ->
+            assertFalse(main.sameSeed(folder.vault(other).storage()))
             assertNull(main.planMerge(folder.vault(other)))
+        }
+    }
+
+    @Test
+    fun anotherVaultOfTheSameSeedMergesItsItemsAsTheyAre() {
+        // Made by another Trezor with the same seed: its own vault key, the same seed's item keys.
+        val spare = FakeDevice(seed = 1, hint = DeviceHint("dev2", "Spare"))
+        val (otherId, bank, wifi) = folder.createVault(spare, "Spare's").use { o ->
+            val there = folder.vault(o.id)
+            val gitHub = o.add("GitHub", "pavel", "", Secret("gh-there"))
+            val bank = o.add("Bank", "me", "", Secret("pin", note = "codes"), protected = true)
+            val wifi = o.add("Wifi", "", "", Secret("wpa"), protected = false)
+            o.importFile(there, dir.resolve("gh.txt").also { it.writeText("gh file") }, entryId = gitHub.id)
+            o.importFile(there, dir.resolve("bank.txt").also { it.writeText("bank file") }, entryId = bank.id)
+            Triple(o.id, bank.id, wifi.id)
+        }
+        folder.createVault(device, "Main").use { main ->
+            val here = folder.vault(main.id)
+            val gitHub = main.add("github", "pavel", "", Secret("gh-here")) // the same item, by name
+            val other = folder.vault(otherId)
+            assertTrue(main.sameSeed(other.storage()))
+            assertFalse(main.isCopy(other.storage()))
+            val before = device.confirmations
+            val plan = main.planMerge(other)!!
+            assertEquals(before + 1, device.confirmations, "opening it: its own key")
+            assertEquals(listOf("Bank", "bank.txt", "gh.txt", "Wifi"), plan.items.getValue(MergeGroup.NEW).map { it.title })
+            assertEquals(1, plan.alreadyHere, "GitHub: already here")
+            assertEquals(4, main.merge(plan, setOf(MergeGroup.NEW), other, here))
+
+            assertEquals(Secret("pin", note = "codes"), main.reveal(bank).latest.secret, "its key is the seed's")
+            assertTrue(main.hasSecretNote(bank))
+            assertFalse(main.hasSecretNote(wifi), "fingerprints of this vault")
+            assertFalse(main.hasTotp(bank))
+            main.edit(wifi, password = "wpa") // the same: no new version
+            assertEquals(1, main.entry(wifi).versions)
+            val ghFile = main.files.single { it.name == "gh.txt" }
+            assertEquals(gitHub.id, ghFile.entryId, "attached to the one here")
+            val out = dir.resolve("out.txt")
+            main.exportFile(here, main.files.single { it.name == "bank.txt" }.id, out)
+            assertEquals("bank file", out.readText(), "the file's content copied, its key the seed's")
+            assertEquals("gh-here", main.reveal(gitHub.id).latest.secret.password, "the one here as it was")
+
+            // Merged, they keep their IDs: merging again matches them.
+            assertTrue(main.planMerge(other)!!.empty)
+        }
+        folder.open(VaultLocation.Found(folder.vault(otherId)), spare).use { o ->
+            assertEquals(3, o.entries.size, "the other vault as it was")
         }
     }
 

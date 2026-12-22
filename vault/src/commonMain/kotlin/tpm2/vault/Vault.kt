@@ -404,12 +404,63 @@ class Vault private constructor(
     /**
      * What merging [other] (a copy of this vault: [openCopy]) into this one would do: its new,
      * updated and deleted items (see VaultMerge.kt). Changes nothing; no confirmation.
+     *
+     * Another vault of the same seed ([sameSeed], opened with [openOther]) merges too: its items'
+     * keys are the seed's, so they carry over as they are; only their fingerprints are made this
+     * vault's ([translated]). Its new items already here by title, username and kind are left out
+     * ([MergePlan.alreadyHere]); merged, they keep their IDs, so merging it again matches them.
      */
     fun planMerge(other: Vault): MergePlan {
         refresh()
         other.refresh()
-        return planMerge(content, other.content, other.id, other.label)
+        if (other.vaultKey.contentEquals(vaultKey)) return planMerge(content, other.content, other.id, other.label)
+        val there = other.content.copy(entries = other.content.entries.map { translated(it, other) })
+        return planMerge(content, there, other.id, other.label, byName = true)
     }
+
+    /**
+     * Whether the vault in [storage] (not this one, nor a copy) opens with this vault's seed: its
+     * header names the seed (see [seedId]). No confirmation.
+     */
+    fun sameSeed(storage: VaultStorage): Boolean = runCatching {
+        val info = info(storage)
+        info.id != id && !isCopy(storage) && seedId(device) in info.seeds
+    }.getOrDefault(false)
+
+    /**
+     * Opens another vault of the same seed (see [sameSeed]) to read it: its own key, so the Trezor
+     * confirms. Nothing is written to it. Close it when done.
+     */
+    fun openOther(storage: VaultStorage): Vault = openToRead(storage, device)
+
+    /**
+     * [entry] of [other] (another vault of the same seed) with this vault's fingerprints: computed
+     * again from unprotected versions' secrets; a protected version's empty secrets are known (the
+     * other vault's fingerprint of nothing), the rest stay as they are (they never match one made
+     * here: a change is seen as one, which it may not be).
+     */
+    private fun translated(entry: StoredEntry, other: Vault): StoredEntry = entry.copy(
+        versions = entry.versions.map { v ->
+            val open = v.open
+            if (open != null) {
+                v.copy(
+                    passwordFingerprint = fingerprint(entry.id, PASSWORD, open.password),
+                    noteFingerprint = fingerprint(entry.id, NOTE, open.note),
+                    totpFingerprint = open.totp.takeIf { it.isNotEmpty() }?.let { fingerprint(entry.id, TOTP, it) },
+                    secretFieldsFingerprint = open.fields.takeIf { it.isNotEmpty() }?.let { fingerprint(entry.id, FIELDS, encodeFields(it)) },
+                )
+            } else {
+                fun mapped(part: String, print: String?) =
+                    if (print != null && print == other.fingerprint(entry.id, part, "")) fingerprint(entry.id, part, "") else print
+                v.copy(
+                    passwordFingerprint = mapped(PASSWORD, v.passwordFingerprint)!!,
+                    noteFingerprint = mapped(NOTE, v.noteFingerprint)!!,
+                    totpFingerprint = mapped(TOTP, v.totpFingerprint),
+                    secretFieldsFingerprint = mapped(FIELDS, v.secretFieldsFingerprint),
+                )
+            }
+        },
+    )
 
     /**
      * Merges the [groups] of [plan] into this vault, written once: new items as they are there,
@@ -918,6 +969,18 @@ class Vault private constructor(
             val second = runCatching { decodeHeader(b) }.getOrNull() ?: return null
             if (first.id != second.id || first.check != second.check) return null
             return encodeHeader(first.merge(second))
+        }
+
+        /** Unlocks a vault to read it: nothing is written (its header, a squash). The device asks the user to confirm. */
+        internal fun openToRead(storage: VaultStorage, device: DeviceCipher): Vault {
+            val (version, root) = parseHeader(storage)
+            if (version != VERSION) throw VaultException("That vault was made by another version of tpm2 (format $version).")
+            val header = decode(VaultHeader.serializer(), root)
+            val (index, key) = unlock(device, header.id, header.slots) { key -> checkValue(key, header.id) == header.check }
+            val vault = Vault(storage, device, header.id, header, header.slots[index].fingerprintKey, key)
+            vault.refresh()
+            vaultLog.info { "vault ${header.id.take(8)}: opened to read (key slot $index)" }
+            return vault
         }
 
         /** Unlocks the vault's entry list. The device asks the user to confirm. */

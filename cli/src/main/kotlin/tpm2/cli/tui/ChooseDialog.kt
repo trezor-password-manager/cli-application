@@ -91,8 +91,14 @@ internal class ChooseDialog<T : Any>(
             val extra = (width - natural.sum() - (columns.size - 1)).coerceAtLeast(0)
             natural.dropLast(1) + (natural.last() + extra)
         } else {
-            val others = natural.drop(1).map { it.coerceAtMost(30) }
-            val first = (width - others.sum() - columns.size).coerceAtLeast(12)
+            val others = natural.drop(1).map { it.coerceAtMost(30) }.toMutableList()
+            var first = (width - others.sum() - columns.size).coerceAtLeast(12)
+            // The first cut short: the last column (a folder, say) gives it room, down to 12.
+            if (first < natural[0] && others.size > 1) {
+                val give = minOf(natural[0] - first, others.last() - 12).coerceAtLeast(0)
+                others[others.lastIndex] -= give
+                first += give
+            }
             listOf(first) + others
         }
         fun fit(text: String, w: Int) = if (text.length <= w) text.padEnd(w) else text.take(w - 1) + "…"

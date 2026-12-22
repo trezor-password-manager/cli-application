@@ -43,9 +43,12 @@ class MergeModel(val copy: VaultCopy, val plan: MergePlan) {
         get() = if (plan.empty) "“$name” has nothing this vault doesn't: nothing to merge."
         else "What “$name” has that this vault doesn't. Tick what to merge:"
 
-    /** Items changed on both, here later: they stay as they are. `null`: none. */
+    /** Items changed on both, here later, and another vault's items already here: they stay as they are. `null`: none. */
     val keptText: String?
-        get() = plan.kept.takeIf { it > 0 }?.let { "${Commands.itemsText(it)} changed here later than there: kept as they are here." }
+        get() = listOfNotNull(
+            plan.kept.takeIf { it > 0 }?.let { "${Commands.itemsText(it)} changed here later than there: kept as they are here." },
+            plan.alreadyHere.takeIf { it > 0 }?.let { "${Commands.itemsText(it)} already here (the same title, username and kind): left out." },
+        ).joinToString("\n").ifEmpty { null }
 
     /** Ticks or unticks [group] (not an empty one). */
     fun toggle(group: MergeGroup) {
@@ -64,13 +67,17 @@ class MergeModel(val copy: VaultCopy, val plan: MergePlan) {
 
     /** What F1 says. */
     val help: String =
-        "Merging takes what a copy of this vault (Vault › Save as) has that this one doesn't.\n" +
-            "Items match by identity, not by name; when both changed an item, the later change wins.\n" +
+        "Merging takes what a copy of this vault (Vault › Save as), or another vault of its seed\n" +
+            "(made with another Trezor of the same seed, say), has that this one doesn't.\n" +
+            "Items match by identity; when both changed an item, the later change wins. Another\n" +
+            "vault's items are all new the first time: those already here by title, username and kind\n" +
+            "are left out; merged, they keep their identity, so merging it again matches them.\n" +
             "New: items only there, added here (with their history and files).\n" +
             "Updated: changed there later than here: their versions are added, the latest current.\n" +
             "Deleted: in the trash there, or deleted for good, after the last change here:\n" +
             "moved to the trash here (restore them from there, or delete them for good).\n" +
-            "The copy itself isn't changed. No confirmation on the Trezor."
+            "The other vault isn't changed. A copy needs no confirmation on the Trezor; another vault\n" +
+            "of the seed is opened with its own key: the Trezor confirms once."
 
     private fun does(group: MergeGroup) = when (group) {
         MergeGroup.NEW -> "added here"
