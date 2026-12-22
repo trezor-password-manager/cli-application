@@ -7,6 +7,7 @@ import com.googlecode.lanterna.gui2.table.TableModel
 import com.googlecode.lanterna.input.KeyType
 import tpm2.app.ComputerSettingsModel
 import tpm2.app.FormKey
+import tpm2.app.ListColumns
 import tpm2.app.GeneratorSettingsModel
 import tpm2.app.SettingsPage
 import tpm2.app.SyncPlaces
@@ -151,7 +152,13 @@ internal class ComputerSettingsDialog(private val model: ComputerSettingsModel, 
             addComponent(Form().apply {
                 row("Privacy mode", null, box(ComputerSettingsModel.Switch.PRIVACY))
                 row("Show the time in the list", null, box(ComputerSettingsModel.Switch.SHOW_TIME))
-                row("Date: last used", null, box(ComputerSettingsModel.Switch.LIST_BY_USE))
+                // As wide as the longest choice (in a panel: a form's row would stretch it).
+                row("Date to show", null, Panel(LinearLayout(Direction.HORIZONTAL)).apply {
+                    addComponent(ComboBox(model.dates.map(ListColumns::dateLabel)).apply {
+                        selectedIndex = model.dates.indexOf(s.listDate)
+                        addListener { index, _, _ -> model.setListDate(model.dates[index]) }
+                    })
+                })
                 row("Show details under the list", null, box(ComputerSettingsModel.Switch.SHOW_DETAILS))
                 row("Search whole words only", null, box(ComputerSettingsModel.Switch.SEARCH_WHOLE_WORDS))
                 row("Search previous versions too", null, box(ComputerSettingsModel.Switch.SEARCH_HISTORY))
@@ -202,7 +209,7 @@ internal class ComputerSettingsDialog(private val model: ComputerSettingsModel, 
                 "This computer: these settings stay here",
                 "Privacy mode" to "on: passwords masked, typed twice, shown on request\noff: typed once, shown when revealed",
                 "Show the time" to "the list's date column to the minute",
-                "Last used" to "the list's date is when each item was last used\n(revealed, copied, filled in or changed): newest\nfirst, the ones used often come on top",
+                "Date to show" to "the list's date, and its order (newest first): when\nlast modified; last used (revealed, copied, filled\nin or changed: the ones used often come on top);\nor created",
                 "Show details" to "the selected item under the list; off: the list\ntakes the room",
                 "Whole words" to "git doesn't find github; off: parts of words match too",
                 "Prev. versions" to "an item shows if an older version matches (title,\nusername, URLs, public note): a renamed login, an old address",

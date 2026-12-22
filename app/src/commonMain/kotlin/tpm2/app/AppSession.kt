@@ -337,13 +337,13 @@ class AppSession(private val ports: AppPorts) {
         update()
     }
 
-    /** Whether the list's date is when items were last used (Settings › This computer). */
-    private var byUse = false
+    /** Which date the list shows (Settings › This computer). */
+    private var listDate = tpm2.vault.ListDate.MODIFIED
 
-    /** The list's date (and its order by it) as when items were last used, or changed ([on] false). */
-    fun listByUse(on: Boolean) {
-        if (on == byUse) return
-        byUse = on
+    /** The list's date (and its order by it) as [date] says from now on. */
+    fun listDate(date: tpm2.vault.ListDate) {
+        if (date == listDate) return
+        listDate = date
         update()
     }
 
@@ -763,7 +763,7 @@ class AppSession(private val ports: AppPorts) {
         listState.value = ItemList.of(
             vault != null, items, search, typeFilter, selectedId, orSearch, sort, marked, trash, searchOptions,
             older = { e -> vault?.let { v -> runCatching { v.publicHistory(e.id).dropLast(1) }.getOrNull() }.orEmpty() },
-            byUse = byUse,
+            date = listDate,
         )
     }
 }

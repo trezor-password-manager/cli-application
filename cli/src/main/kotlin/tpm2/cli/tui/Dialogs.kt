@@ -152,7 +152,7 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
         allFields().any { it !in baseline && valueOf(it).let { v -> v != "" && v != null } }
 
     private fun fields(c: Component?): List<Component> = when (c) {
-        is TextBox, is CheckBox, is RadioBoxList<*> -> listOf(c)
+        is TextBox, is CheckBox, is RadioBoxList<*>, is ComboBox<*> -> listOf(c)
         is Container -> c.children.flatMap(::fields)
         else -> emptyList()
     }
@@ -161,6 +161,7 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
         is TextBox -> c.text
         is CheckBox -> c.isChecked
         is RadioBoxList<*> -> c.checkedItemIndex
+        is ComboBox<*> -> c.selectedIndex
         else -> null
     }
 

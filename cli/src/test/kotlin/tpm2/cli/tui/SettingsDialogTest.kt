@@ -239,14 +239,20 @@ class SettingsDialogTest {
         waitFor(terminal) { "5 to 600 seconds" in it }
         terminal.addInput(KeyStroke('a', true, false))
         "45".forEach { terminal.addInput(KeyStroke(it, false, false)) }
-        repeat(5) { terminal.addInput(KeyStroke(KeyType.ReverseTab)) } // show the time (past the search's two, show details, last used)
+        assertTrue(general.lines().any { "Date to show" in it && "last modified" in it }, general)
+        repeat(4) { terminal.addInput(KeyStroke(KeyType.ReverseTab)) } // the date (past the search's two, show details)
+        terminal.addInput(KeyStroke(KeyType.Enter)) // opens the drop-down
+        terminal.addInput(KeyStroke(KeyType.ArrowDown))
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        waitFor(terminal) { s -> s.lines().any { "Date to show" in it && "last used" in it } }
+        terminal.addInput(KeyStroke(KeyType.ReverseTab)) // show the time
         terminal.addInput(KeyStroke(' ', false, false))
         repeat(6) { terminal.addInput(KeyStroke(KeyType.Tab)) } // debug detail
         terminal.addInput(KeyStroke(' ', false, false))
         waitFor(terminal) { s -> s.lines().any { "Show the time" in it && "[x]" in it } && s.lines().any { "Debug detail" in it && "[x]" in it } }
         terminal.addInput(KeyStroke(KeyType.F2))
         result()
-        assertEquals(Settings(showTime = true, clipboardSeconds = 45, debugLog = true), config.saved)
+        assertEquals(Settings(showTime = true, listDate = tpm2.vault.ListDate.USED, clipboardSeconds = 45, debugLog = true), config.saved)
     }
 
     @Test

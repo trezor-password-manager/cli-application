@@ -1216,7 +1216,8 @@ class TuiTest {
         assertTrue(view.lines().any { "✓" in it && "All items" in it } && view.lines().any { "✓" in it && "Show the F-key bar" in it }, view)
         // End, Up: the line between groups is skipped; Enter runs the one chosen.
         terminal.addInput(KeyStroke(KeyType.End))
-        terminal.addInput(KeyStroke(KeyType.ArrowUp)) // Privacy is last; up (past the line) to Show the F-key bar
+        // Privacy is last; up (past the lines) over the three dates to Show the F-key bar
+        repeat(4) { terminal.addInput(KeyStroke(KeyType.ArrowUp)) }
         terminal.addInput(KeyStroke(KeyType.Enter))
         val hidden = waitFor(terminal) { "Show the F-key bar" !in it && it.lines().last().startsWith("└") }
         assertTrue(hidden.lines().last().startsWith("└"), "no key bar: the frame reaches the bottom\n$hidden")

@@ -3,6 +3,7 @@ package tpm2.app
 import tpm2.vault.Entry
 import tpm2.vault.FileEntry
 import tpm2.vault.ItemKind
+import tpm2.vault.ListDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -29,20 +30,22 @@ class ItemListTest {
     }
 
     @Test
-    fun byUseTheLastUsedComeFirst() {
+    fun theDateCanBeWhenLastUsedOrCreated() {
         // Bank read (copied, revealed) after everything else changed: on top; never read: when changed.
-        val read = bank.copy(readAt = 50)
-        val items = listOf(github, read, visa, scan)
+        val read = bank.copy(readAt = 50, created = 1)
+        val items = listOf(github.copy(created = 5), read, visa.copy(created = 3), scan)
         assertEquals(listOf("Visa", "GitHub", "Bank", "scan.pdf"), ItemList.of(true, items, "", null, null).items.map { it.title }, "by change")
-        val byUse = ItemList.of(true, items, "", null, null, byUse = true)
-        assertTrue(byUse.byUse)
+        val byUse = ItemList.of(true, items, "", null, null, date = ListDate.USED)
+        assertEquals(ListDate.USED, byUse.date)
         assertEquals(listOf("Bank", "Visa", "GitHub", "scan.pdf"), byUse.items.map { it.title })
-        assertEquals("Used", ListColumns.names(byUse = true).first())
-        assertEquals("Modified", ListColumns.names(byUse = false).first())
-        assertEquals(formatDate(50), ListColumns.cells(read, showTime = false, byUse = true).first())
+        // Created: a file's is when it was added (10).
+        assertEquals(listOf("scan.pdf", "GitHub", "Visa", "Bank"), ItemList.of(true, items, "", null, null, date = ListDate.CREATED).items.map { it.title })
+        assertEquals(listOf("Modified", "Used", "Created"), ListDate.entries.map { ListColumns.names(it).first() })
+        assertEquals(formatDate(50), ListColumns.cells(read, showTime = false, ListDate.USED).first())
+        assertEquals(formatDate(1), ListColumns.cells(read, showTime = false, ListDate.CREATED).first())
         assertEquals(formatDate(20), ListColumns.cells(read, showTime = false).first())
         // Oldest first, a click on the heading: by use too.
-        assertEquals(listOf("scan.pdf", "GitHub", "Visa", "Bank"), ItemList.of(true, items, "", null, null, sort = ListSort(0, false), byUse = true).items.map { it.title })
+        assertEquals(listOf("scan.pdf", "GitHub", "Visa", "Bank"), ItemList.of(true, items, "", null, null, sort = ListSort(0, false), date = ListDate.USED).items.map { it.title })
     }
 
     @Test
