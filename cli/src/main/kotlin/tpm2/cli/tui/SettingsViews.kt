@@ -120,7 +120,7 @@ internal class VaultSettingsDialog(private val model: VaultSettingsModel, paths:
                     "off: it stays here only (kept on this computer)",
                 "Folder" to "where the vault is on this computer",
                 "Trezors" to "the ones that opened it; any with the same seed\nand passphrase does. Armed: connected and unlocked;\nlocked: connected, PIN not entered; missing: not\nconnected",
-                "F5 Import" to "from Bitwarden into this vault; saves the settings first",
+                "F5 Import" to "from Bitwarden, Firefox or Chrome into this vault;\nsaves the settings first",
                 "F6 Change vault" to "another vault, folder or Trezor (also Vault ›\nOpen or change vault); saves the settings first",
             )
             VaultSettingsModel.Action.SAVE -> model.save()

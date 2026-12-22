@@ -9,8 +9,8 @@ import tpm2.vault.NewEntry
 import tpm2.vault.PaymentCard
 import tpm2.vault.Secret
 
-/** What an import file yields: the entries to add and why anything was left out. */
-data class ImportResult(val entries: List<NewEntry>, val skipped: List<String> = emptyList())
+/** What an import file yields: the entries to add, why anything was left out, and what it's an export of. */
+data class ImportResult(val entries: List<NewEntry>, val skipped: List<String> = emptyList(), val source: String = "Bitwarden")
 
 /**
  * Reads Bitwarden exports ("File > Export vault"): the unencrypted `.json` (preferred, it contains

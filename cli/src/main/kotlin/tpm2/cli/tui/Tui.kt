@@ -1134,8 +1134,9 @@ private class TuiApp(
     private fun import() {
         if (vault == null) return
         val file = files.openFile(
-            "Import from Bitwarden", downloadsOrHome().toString(),
-            hint = "In Bitwarden: File › Export vault, as .json (not the encrypted one) or .csv.",
+            "Import passwords", downloadsOrHome().toString(),
+            hint = "Bitwarden: File › Export vault, .json (not the encrypted one) or .csv. Firefox: about:logins ›\n" +
+                "⋯ › Export passwords. Chrome: Google Password Manager › Settings › Export passwords.",
         ) ?: return
         val preview = act { previewImport(file) } ?: return
         if (ImportPlanDialog(preview.plan, preview.skipped).showDialog(gui) != true) return appLog.info { "import cancelled" }
