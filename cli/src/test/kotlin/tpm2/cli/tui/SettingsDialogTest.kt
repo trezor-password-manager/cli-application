@@ -247,12 +247,14 @@ class SettingsDialogTest {
         waitFor(terminal) { s -> s.lines().any { "Date to show" in it && "last used" in it } }
         terminal.addInput(KeyStroke(KeyType.ReverseTab)) // show the time
         terminal.addInput(KeyStroke(' ', false, false))
-        repeat(6) { terminal.addInput(KeyStroke(KeyType.Tab)) } // debug detail
+        terminal.addInput(KeyStroke(KeyType.ReverseTab)) // ask for the passphrase
+        terminal.addInput(KeyStroke(' ', false, false))
+        repeat(7) { terminal.addInput(KeyStroke(KeyType.Tab)) } // debug detail
         terminal.addInput(KeyStroke(' ', false, false))
         waitFor(terminal) { s -> s.lines().any { "Show the time" in it && "[x]" in it } && s.lines().any { "Debug detail" in it && "[x]" in it } }
         terminal.addInput(KeyStroke(KeyType.F2))
         result()
-        assertEquals(Settings(showTime = true, listDate = tpm2.vault.ListDate.USED, clipboardSeconds = 45, debugLog = true), config.saved)
+        assertEquals(Settings(askPassphrase = false, showTime = true, listDate = tpm2.vault.ListDate.USED, clipboardSeconds = 45, debugLog = true), config.saved)
     }
 
     @Test

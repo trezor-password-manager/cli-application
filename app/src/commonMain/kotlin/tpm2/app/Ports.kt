@@ -40,6 +40,18 @@ sealed interface PassphraseAnswer {
     data object OnDevice : PassphraseAnswer
 }
 
+/**
+ * These prompts, but the passphrase is asked only while [ask] says so (Tools › This computer › Ask
+ * for the passphrase); otherwise the empty one is given at once: the standard wallet.
+ */
+fun DevicePrompts.askingPassphrase(ask: () -> Boolean): DevicePrompts {
+    val prompts = this
+    return object : DevicePrompts by prompts {
+        override fun passphrase(): PassphraseAnswer? =
+            if (ask()) prompts.passphrase() else PassphraseAnswer.Typed("").also { appLog.info { "passphrase not asked: the standard wallet" } }
+    }
+}
+
 /** How a long operation goes (e.g. waiting for the Trezor), shown by the front end while it runs. */
 interface Progress {
     /** What it's doing now (empty: just what it is); [cancellable] offers to stop it, [onCancel] then runs. */

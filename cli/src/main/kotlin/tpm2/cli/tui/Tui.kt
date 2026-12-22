@@ -1,6 +1,7 @@
 package tpm2.cli.tui
 
 import tpm2.app.ItemText
+import tpm2.app.askingPassphrase
 import tpm2.sync.RemoteVault
 import tpm2.sync.cloneVault
 import tpm2.sync.remoteVaults
@@ -86,7 +87,9 @@ import kotlin.io.path.readText
 
 
 /** Runs the full-screen interface until the user quits, starting with [target]'s folder and vault. */
-fun runTui(target: Target) = runTui(target) { worker -> TuiPrompts(worker).let { UsbDevice(it, it) } }
+fun runTui(target: Target) = runTui(target) { worker ->
+    TuiPrompts(worker).let { UsbDevice(it.askingPassphrase { target.workspace.settings.askPassphrase }, it) }
+}
 
 internal fun runTui(target: Target, newDevice: (Worker) -> SessionDevice) {
     // On Windows, the console it was started in (Lanterna can't use it on its own).
