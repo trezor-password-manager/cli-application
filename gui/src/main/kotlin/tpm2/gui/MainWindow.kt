@@ -186,6 +186,9 @@ private fun Themed(gui: Gui, content: @Composable () -> Unit) {
 /** A key for the file's screen: its F-keys, and Esc (as F10). Others go to the fields. */
 private fun fileKey(gui: Gui, model: FileScreenModel, event: KeyEvent): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
+    // Esc closes the find bar first; Ctrl+F opens it.
+    if (event.key == ComposeKey.Escape && model.state.value.findOpen) return true.also { model.closeFind() }
+    if (event.isCtrlPressed && event.key == ComposeKey.F) return true.also { gui.fileAction(FileScreenModel.Action.FIND) }
     val n = if (event.key == ComposeKey.Escape) 10 else F_KEYS.indexOf(event.key) + 1
     if (n <= 0 || event.isShiftPressed) return false
     val key = model.keys.firstOrNull { it.fKey == n } ?: return n in 1..12 // an F-key it hasn't: nothing

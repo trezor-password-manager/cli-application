@@ -438,6 +438,19 @@ class GuiTest {
         waitUntil(timeoutMillis = 5_000) { !model.state.value.editing }
         assertTrue("gamma" in model.state.value.text, model.state.value.text)
         val saved = model.state.value.file
+        // F7 Find: the count; Enter the next; Esc closes the bar, not the screen.
+        gui.fileAction(tpm2.app.FileScreenModel.Action.FIND)
+        waitForIdle()
+        onNodeWithTag("find").performTextInput("A")
+        waitForIdle()
+        onNodeWithText("1 of 5").assertExists() // alpha (twice), beta, gamma (twice): case ignored
+        onNodeWithTag("find").performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
+        waitForIdle()
+        onNodeWithText("2 of 5").assertExists()
+        onNodeWithTag("find").performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Escape) }
+        waitForIdle()
+        assertFalse(model.state.value.findOpen)
+        assertTrue(gui.file.value != null, "the screen stays")
         // F9: in a window of its own, the list back here.
         gui.fileAction(tpm2.app.FileScreenModel.Action.DETACH)
         waitForIdle()
@@ -452,6 +465,8 @@ class GuiTest {
         gui.fileAction(tpm2.app.FileScreenModel.Action.CLOSE)
         waitUntil(timeoutMillis = 5_000) { gui.file.value == null }
         assertEquals("alpha\nbeta\n", Files.readString(source), "the original untouched")
+        waitForIdle()
+        onNodeWithText("SHA-256").assertExists() // in the details under the list
         // Item › Export… for a file.
         onNodeWithText("Item").performClick()
         waitForIdle()
@@ -1132,6 +1147,10 @@ class GuiTest {
         gui.command(tpm2.app.CommandId.REVEAL)
         runBlocking { while (gui.file.value == null) kotlinx.coroutines.delay(20) }
         picture("text-file")
+        gui.fileAction(tpm2.app.FileScreenModel.Action.FIND)
+        gui.file.value!!.find("key")
+        picture("text-file-find")
+        gui.file.value!!.closeFind()
         gui.fileAction(tpm2.app.FileScreenModel.Action.EDIT)
         picture("text-file-editing")
         gui.fileAction(tpm2.app.FileScreenModel.Action.CLOSE) // editing: back to reading

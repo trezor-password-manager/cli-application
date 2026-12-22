@@ -1113,6 +1113,7 @@ class Gui(
                 say(if (question != null) "“${file.name}” deleted for good" else "“${file.name}” moved to the trash", error = false)
                 closeFile(model)
             }
+            FileScreenModel.Action.FIND -> model.openFind()
             FileScreenModel.Action.DETACH -> fileDetachedFlow.value = true
             FileScreenModel.Action.CLOSE -> run {
                 model.cancelQuestion?.let { question -> if (!questions.confirm("Discard changes?", question)) return@run }
@@ -1521,6 +1522,7 @@ class Gui(
             F4  edit the title, the note and the text; F2 saves (a new title asks the Trezor once)
             F5  restore: decrypt it back to where it came from (confirm)
             F6  re-import: the changed file there (asked), or one you choose
+            F7, Ctrl+F  find in the text: Enter or ↓ the next, Shift+Enter or ↑ the one before, Esc closes it
             F8  move it to the trash; in the trash, delete it for good (asks first)
             F9  to a window of its own, the list back in this one
             F10, Esc  editing: cancel (asks if changed); reading: close
