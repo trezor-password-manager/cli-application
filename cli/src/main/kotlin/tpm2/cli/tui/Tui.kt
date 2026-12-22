@@ -1231,7 +1231,7 @@ private class TuiApp(
         val vault = vault ?: return null
         val model = FileFormModel(session, file)
         model.start()
-        FileDialog(
+        val dialog = FileDialog(
             model, ::actOn,
             chooseExport = ::exportTarget,
             chooseSource = { f ->
@@ -1247,13 +1247,16 @@ private class TuiApp(
                     }
                 }
             },
-        ).showDialog(gui)
+        )
+        dialog.showDialog(gui)
         val s = model.state.value
-        return when {
+        val change = when {
             s.deleted -> FileChange.Deleted
             s.file != file -> FileChange.Saved(s.file)
             else -> null
         }
+        // F7 View: shown as text next.
+        return if (dialog.viewNext) viewFile(s.file, fromOwner) ?: change else change
     }
 
     /** Where to export [file] to: the name it was imported as suggested, not its title. */

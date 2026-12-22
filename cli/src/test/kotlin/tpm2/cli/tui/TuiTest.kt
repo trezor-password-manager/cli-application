@@ -1100,6 +1100,14 @@ class TuiTest {
         assertTrue("xgamma" !in saved, saved)
         terminal.addInput(KeyStroke(KeyType.F10))
         waitFor(terminal) { "F10 Quit" in it && "notes.txt" in it }
+        // From the file's window (F4) too: F7 View.
+        terminal.addInput(KeyStroke(KeyType.F4))
+        val window = waitFor(terminal) { "Edit file" in it }
+        assertTrue("F7 View" in window, window)
+        terminal.addInput(KeyStroke(KeyType.F7))
+        waitFor(terminal) { "Edit file" !in it && "F4 Edit" in it && "gamma alpha" in it }
+        terminal.addInput(KeyStroke(KeyType.F10))
+        waitFor(terminal) { "F10 Quit" in it && "notes.txt" in it }
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
         // In the vault: the new text; the original file untouched.

@@ -16,7 +16,7 @@ import tpm2.vault.FileStatus
 class FileFormModel(private val session: AppSession, file: FileEntry) {
     enum class Field { TITLE, NOTE }
 
-    enum class Action { HELP, SAVE, EXPORT, REIMPORT, RESTORE, UPDATE, DELETE, CANCEL }
+    enum class Action { HELP, SAVE, EXPORT, REIMPORT, RESTORE, UPDATE, VIEW, DELETE, CANCEL }
 
     data class State(
         val file: FileEntry,
@@ -38,6 +38,8 @@ class FileFormModel(private val session: AppSession, file: FileEntry) {
             FormKey(Action.REIMPORT, 4, "Re-import"),
             if (file.path != null) FormKey(Action.RESTORE, 5, "Restore") else null,
             if (status == FileStatus.CHANGED) FormKey(Action.UPDATE, 6, "Update") else null,
+            // Shown as text (decrypted into memory), this window closed.
+            FormKey(Action.VIEW, 7, "View"),
             FormKey(Action.DELETE, 8, if (file.trashed) "Delete for good" else "Trash", danger = true),
             FormKey(Action.CANCEL, 10, "Cancel"),
         )
