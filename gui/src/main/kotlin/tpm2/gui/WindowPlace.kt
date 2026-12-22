@@ -24,16 +24,49 @@ internal class WindowPlace(private val file: Path) {
         val height = num("height")?.coerceIn(400f, 3000f) ?: 720f
         val x = num("x")
         val y = num("y")
-        val onScreen = x != null && y != null && runCatching {
-            GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.any {
-                it.defaultConfiguration.bounds.intersects(Rectangle(x.toInt(), y.toInt(), 200, 100))
-            }
-        }.getOrDefault(false)
+        val onScreen = x != null && y != null && screenAt(x.toInt() + 100, y.toInt() + 50) != null
+        val maximized = p.getProperty("maximized") == "true"
+        // Maximized: on the screen it was maximized on (where it was before may be another one).
+        val maxScreen = if (!maximized) null else {
+            val sx = num("screenX")
+            val sy = num("screenY")
+            if (sx != null && sy != null) screenAt(sx.toInt(), sy.toInt()) else null
+        }
+        val position = when {
+            maxScreen != null && !(onScreen && maxScreen.contains(x!!.toInt() + 100, y!!.toInt() + 50)) ->
+                WindowPosition((maxScreen.x + 60).dp, (maxScreen.y + 60).dp)
+            onScreen -> WindowPosition(x!!.dp, y!!.dp)
+            else -> WindowPosition.PlatformDefault
+        }
         return WindowState(
-            placement = if (p.getProperty("maximized") == "true") WindowPlacement.Maximized else WindowPlacement.Floating,
-            position = if (onScreen) WindowPosition(x!!.dp, y!!.dp) else WindowPosition.PlatformDefault,
+            placement = if (maximized) WindowPlacement.Maximized else WindowPlacement.Floating,
+            position = position,
             size = DpSize(width.dp, height.dp),
         )
+    }
+
+    /** The screen (its bounds) showing the point ([x], [y]); `null`: none does (a monitor gone). */
+    private fun screenAt(x: Int, y: Int): Rectangle? = runCatching {
+        GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.map { it.defaultConfiguration.bounds }.firstOrNull { it.contains(x, y) }
+    }.getOrNull()
+
+    /** Where the file chooser was, and how big; `null`: not kept yet (or on no screen now). */
+    fun chooserBounds(): Rectangle? {
+        val p = read() ?: return null
+        fun num(name: String) = p.getProperty(name)?.toIntOrNull()
+        val r = Rectangle(num("chooserX") ?: return null, num("chooserY") ?: return null, num("chooserWidth") ?: return null, num("chooserHeight") ?: return null)
+        if (r.width < 300 || r.height < 200) return null
+        return r.takeIf { screenAt(it.x + 100, it.y + 50) != null }
+    }
+
+    /** Keeps where the file chooser was, and how big. */
+    fun saveChooserBounds(r: Rectangle) {
+        val p = read() ?: Properties()
+        p["chooserX"] = r.x.toString()
+        p["chooserY"] = r.y.toString()
+        p["chooserWidth"] = r.width.toString()
+        p["chooserHeight"] = r.height.toString()
+        write(p)
     }
 
     /** The text size chosen (Tools › Text size); 1 if none was. */
@@ -70,11 +103,18 @@ internal class WindowPlace(private val file: Path) {
         }.onFailure { log.warn(it) { "couldn't keep the window's place" } }
     }
 
-    /** Keeps where [state] is now (its size and place before it was maximized, if it is). */
-    fun save(state: WindowState) {
+    /**
+     * Keeps where [state] is now (its size and place before it was maximized, if it is; and, from
+     * [bounds], the window as it is: which screen it's maximized on).
+     */
+    fun save(state: WindowState, bounds: Rectangle? = null) {
         val p = Properties()
-        read()?.let { old -> listOf("textScale", "columns").forEach { k -> old.getProperty(k)?.let { p[k] = it } } }
+        read()?.let { old -> KEPT.forEach { k -> old.getProperty(k)?.let { p[k] = it } } }
         p["maximized"] = (state.placement == WindowPlacement.Maximized).toString()
+        if (state.placement == WindowPlacement.Maximized && bounds != null) {
+            p["screenX"] = bounds.centerX.toInt().toString()
+            p["screenY"] = bounds.centerY.toInt().toString()
+        }
         if (state.placement == WindowPlacement.Floating) {
             p["width"] = state.size.width.value.toString()
             p["height"] = state.size.height.value.toString()
@@ -91,6 +131,9 @@ internal class WindowPlace(private val file: Path) {
         write(p)
     }
 }
+
+/** What saving the window's place keeps as it was: the text size, the columns, the file chooser's place. */
+private val KEPT = listOf("textScale", "columns", "chooserX", "chooserY", "chooserWidth", "chooserHeight")
 
 /** How narrow and how wide a column can be dragged (dp). */
 internal const val MIN_COLUMN = 24f

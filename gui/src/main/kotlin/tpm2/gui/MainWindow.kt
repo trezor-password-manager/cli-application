@@ -111,6 +111,9 @@ fun ApplicationScope.MainWindow(gui: Gui) {
     // Where the window was, and how big: it opens there again.
     val place = remember { WindowPlace(gui.workspace.configPath.resolveSibling("window.properties")) }
     val windowState = remember { place.load() }
+    // The window itself, once shown: where it is, maximized too (which screen).
+    val awtWindow = remember { arrayOfNulls<java.awt.Window>(1) }
+    remember { chooserPlace = place }
     // The text size chosen, kept there too.
     remember { gui.setTextScale(place.textScale()) }
     val textScale by gui.textScale.collectAsState()
@@ -124,7 +127,7 @@ fun ApplicationScope.MainWindow(gui: Gui) {
     }
     // Closing the window (✕, F10, Vault › Quit) ends the app; main() then lets the Trezor go and exits.
     val quit = {
-        place.save(windowState)
+        place.save(windowState, awtWindow[0]?.bounds)
         exitApplication()
     }
     if (quitting) LaunchedEffect(Unit) { quit() }
@@ -147,6 +150,7 @@ fun ApplicationScope.MainWindow(gui: Gui) {
         state = windowState,
         onPreviewKeyEvent = { event -> handleKey(gui, event, state, listFocused) },
     ) {
+        awtWindow[0] = window
         MainContent(gui) { listFocused = it }
         // Once the window shows: the vault, whose Trezor prompts it shows.
         LaunchedEffect(Unit) { gui.start() }

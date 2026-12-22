@@ -647,6 +647,36 @@ class GuiTest {
         assertEquals(mapOf(2 to 240f, 5 to 90f), WindowPlace(file).columnWidths())
         place.saveColumnWidths(emptyMap())
         assertEquals(emptyMap(), WindowPlace(file).columnWidths())
+        // The file chooser's place, kept through saving the window's.
+        place.saveChooserBounds(java.awt.Rectangle(40, 30, 800, 600))
+        place.save(state, java.awt.Rectangle(0, 0, 1000, 700))
+        if (!java.awt.GraphicsEnvironment.isHeadless()) assertEquals(java.awt.Rectangle(40, 30, 800, 600), WindowPlace(file).chooserBounds())
+        assertTrue(Files.readString(file).contains("screenX=500"), "maximized: the screen it's on")
+    }
+
+    @Test
+    fun theFileChooserShowsDetailsDateFirst() {
+        if (java.awt.GraphicsEnvironment.isHeadless()) return
+        val chooser = Chooser(dir.toFile())
+        val dialog = chooser.createDialog(null)
+        try {
+            val table = assertNotNull(chooser.tableIn(chooser), "the details view")
+            val headers = (0 until table.columnModel.columnCount).map { table.columnModel.getColumn(it).headerValue.toString() }
+            assertEquals(javax.swing.UIManager.getString("FileChooser.fileDateHeaderText", chooser.locale), headers.first(), headers.toString())
+            assertEquals(javax.swing.UIManager.getString("FileChooser.fileNameHeaderText", chooser.locale), headers.last(), headers.toString())
+            // A picture of it, to look at.
+            Files.writeString(dir.resolve("notes.txt"), "x")
+            chooser.rescanCurrentDirectory()
+            dialog.setSize(800, 500)
+            dialog.validate()
+            val image = java.awt.image.BufferedImage(800, 500, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            dialog.contentPane.size = java.awt.Dimension(800, 500)
+            dialog.contentPane.doLayout()
+            javax.swing.SwingUtilities.invokeAndWait { dialog.contentPane.validate(); dialog.contentPane.paint(image.graphics) }
+            Path.of("screenshots").createDirectories().resolve("chooser.png").toFile().let { javax.imageio.ImageIO.write(image, "png", it) }
+        } finally {
+            dialog.dispose()
+        }
     }
 
     @Test
