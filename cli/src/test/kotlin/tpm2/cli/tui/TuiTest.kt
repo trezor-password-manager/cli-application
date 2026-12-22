@@ -187,8 +187,39 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.Enter))
         val dialog = waitFor(terminal) { "Merge with “Laptop”" in it }
         assertTrue("added here: Shop" in dialog && "F2 Merge" in dialog, dialog)
+        // F3 Details: item by item, to read; Esc back.
+        terminal.addInput(KeyStroke(KeyType.F3))
+        val details = waitFor(terminal) { "NEW (1): added here" in it }
+        assertTrue(details.lines().any { "Pass" in it && "Shop" in it }, details)
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "NEW (1)" !in it && "F2 Merge" in it }
         terminal.addInput(KeyStroke(KeyType.F2))
         waitFor(terminal) { "Shop" in it && "Merge with" !in it }
+        terminal.addInput(KeyStroke(KeyType.F10))
+        ui.join(5000)
+    }
+
+    @Test
+    fun importIsASubmenuAndTheLogCanBeRead() {
+        val (terminal, ui) = start(rows = 40)
+        waitFor(terminal) { "GitHub" in it && "Black belt" in it }
+        terminal.addInput(KeyStroke('v', false, true)); terminal.addInput(KeyStroke('i', false, false)) // Vault › Import ▸
+        val sub = waitFor(terminal) { "Firefox…" in it && "Chrome, Edge, Brave…" in it }
+        assertTrue("Bitwarden…" in sub, sub)
+        terminal.addInput(KeyStroke(KeyType.ArrowDown))
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        waitFor(terminal) { "Import from Firefox" in it && "about:logins" in it }
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "Import from Firefox" !in it }
+        // Tools › Show the log: read-only, F7 finds in it.
+        terminal.addInput(KeyStroke('t', false, true))
+        waitFor(terminal) { "Show the log" in it }
+        repeat(2) { terminal.addInput(KeyStroke('s', false, false)) } // Sync places…, then Show the log
+        terminal.addInput(KeyStroke(KeyType.Enter))
+        val log = waitFor(terminal) { "F7 Find" in it && "tpm2.log" in it }
+        assertTrue("F10 Close" in log, log)
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "F7 Find" !in it && "GitHub" in it }
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
     }

@@ -47,6 +47,10 @@ object BrowserImport {
 
     private fun parse(text: String, source: String, entry: (Map<String, String>) -> NewEntry): ImportResult {
         val rows = Csv.parseWithHeader(text.removePrefix("\uFEFF"))
+        val header = rows.firstOrNull()?.keys.orEmpty()
+        require(rows.isEmpty() || (if (source == "Firefox") isFirefox(header) else isChrome(header))) {
+            "Not $source's passwords export: expected the columns " + if (source == "Firefox") "url, username, password, …, guid" else "name, url, username, password, note"
+        }
         val entries = mutableListOf<NewEntry>()
         val skipped = mutableListOf<String>()
         for (row in rows) {

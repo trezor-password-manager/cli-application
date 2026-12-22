@@ -646,6 +646,8 @@ private class TuiApp(
         when (id) {
             CommandId.OPEN_VAULT -> chooseVault()
             CommandId.IMPORT -> import()
+            CommandId.IMPORT_BITWARDEN, CommandId.IMPORT_FIREFOX, CommandId.IMPORT_CHROME -> import(Commands.importSource(id)!!)
+            CommandId.SHOW_LOG -> TextViewDialog(tpm2.app.TextViewModel.ofLog(tpm2.app.AppLog.file.toString(), { tpm2.app.AppLog.file.readText() })).showDialog(gui)
             CommandId.SAVE_AS -> saveAs()
             CommandId.MERGE -> merge()
             CommandId.SYNC_NOW -> session.syncNow()
@@ -1131,14 +1133,22 @@ private class TuiApp(
         drawList()
     }
 
+    /** Vault › Import ▸: where from, beside the Vault menu (its Import line). */
     private fun import() {
         if (vault == null) return
-        val file = files.openFile(
-            "Import passwords", downloadsOrHome().toString(),
-            hint = "Bitwarden: File › Export vault, .json (not the encrypted one) or .csv. Firefox: about:logins ›\n" +
-                "⋯ › Export passwords. Chrome: Google Password Manager › Settings › Export passwords.",
-        ) ?: return
-        val preview = act { previewImport(file) } ?: return
+        val lines = Commands.menu(MenuId.VAULT, commandState())
+        val items = lines.filterIsInstance<tpm2.app.MenuLine.Item>()
+        val width = 6 + items.maxOf { it.label.length } + items.maxOf { it.shortcut.length }.let { if (it > 0) it + 3 else 0 }
+        val row = 2 + lines.indexOfFirst { it is tpm2.app.MenuLine.Item && it.command.id == CommandId.IMPORT }
+        val result = MenuPopup(Commands.submenu(CommandId.IMPORT, commandState()).toPopup(), menuBar.columnOf(MenuId.VAULT) + width - 1, row).choose(gui)
+        if (result is MenuPopup.Result.Run) run(result.command as CommandId)
+    }
+
+    /** Imports an export of [source]: chosen, what importing it would do shown, then done if wanted. */
+    private fun import(source: tpm2.app.ImportSource) {
+        if (vault == null) return
+        val file = files.openFile("Import from ${source.title}", downloadsOrHome().toString(), hint = source.hint) ?: return
+        val preview = act { previewImport(file, source) } ?: return
         if (ImportPlanDialog(preview.plan, preview.skipped).showDialog(gui) != true) return appLog.info { "import cancelled" }
         act { applyImport(preview) }
         search.text = "" // (the session cleared it)

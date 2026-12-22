@@ -166,6 +166,13 @@ class AppSessionTest {
             model.rows.map { "${it.group.title} ${it.count} ${it.does}: ${it.names}" },
         )
         assertEquals(setOf(tpm2.vault.MergeGroup.NEW, tpm2.vault.MergeGroup.UPDATED), model.chosen, "deleted isn't ticked to start with")
+        // F3 Details: item by item, as a text to read.
+        val report = model.report()
+        assertEquals("a copy of this vault", report.info)
+        assertTrue(report.text.contains("NEW (1): added here\n  Pass  Shop"), report.text)
+        assertTrue(report.text.contains("DELETED (1): moved to the trash here\n  Seed  Safe"), report.text)
+        report.find("safe")
+        assertEquals("1 of 1", report.state.value.findText)
         model.toggle(tpm2.vault.MergeGroup.UPDATED)
         assertTrue(session.merge(copies.single(), plan, model.chosen))
         assertEquals(before, trezor.confirmations, "no Trezor")

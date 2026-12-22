@@ -726,10 +726,18 @@ class AppSession(private val ports: AppPorts) {
      * importing it would do: new entries, changed ones (they get a version), unchanged ones. No
      * confirmation on the Trezor. `null` if it can't be read (said why).
      */
-    suspend fun previewImport(path: String): ImportPreview? {
+    suspend fun previewImport(path: String, source: ImportSource? = null): ImportPreview? {
         val vault = vault ?: return null
         val name = path.substringAfterLast('/').substringAfterLast('\\')
-        val result = attempt { Imports.parse(ports.localFiles.readText(path), name) } ?: return null
+        val result = attempt {
+            val text = ports.localFiles.readText(path)
+            when (source) {
+                ImportSource.BITWARDEN -> tpm2.vault.importer.BitwardenImport.parse(text, name)
+                ImportSource.FIREFOX -> tpm2.vault.importer.BrowserImport.parseFirefox(text)
+                ImportSource.CHROME -> tpm2.vault.importer.BrowserImport.parseChrome(text)
+                null -> Imports.parse(text, name)
+            }
+        } ?: return null
         if (result.entries.isEmpty()) return null.also { ports.notices.problem(IllegalArgumentException("$path contains no entries to import.")) }
         val plan = attempt { ports.tasks.run("Comparing ${result.entries.size} entries with the vault…") { vault.planImport(result.entries) } } ?: return null
         appLog.info { "import from a ${result.source} export: ${result.entries.size} entries read, ${result.skipped.size} skipped; plan: ${plan.added} new, ${plan.updated} updated, ${plan.unchanged} unchanged" }

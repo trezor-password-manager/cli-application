@@ -11,6 +11,8 @@ import tpm2.vault.ListDate
 enum class CommandId {
     // Vault
     OPEN_VAULT, SAVE_AS, MERGE, IMPORT, SYNC_NOW, LOCK, VAULT_SETTINGS, QUIT,
+    // Import ▸: from where (its submenu)
+    IMPORT_BITWARDEN, IMPORT_FIREFOX, IMPORT_CHROME,
 
     // New: an item of each kind; NEW (F7) opens the menu, or adds the kind the list shows
     NEW, NEW_PASSWORD, NEW_CARD, NEW_SEED, NEW_FILE,
@@ -28,7 +30,7 @@ enum class CommandId {
     DATE_MODIFIED, DATE_USED, DATE_CREATED, PRIVACY,
 
     // Tools: the settings of this computer, a window each
-    SETTINGS, GENERATOR_SETTINGS, SYNC_PLACES,
+    SETTINGS, GENERATOR_SETTINGS, SYNC_PLACES, SHOW_LOG,
 
     // Help
     HELP, ABOUT,
@@ -98,6 +100,8 @@ class Command(
     val danger: Boolean = false,
     /** Why it's disabled, said when its key is pressed then; `null`: nothing to say. */
     val refusal: (CommandState) -> String? = { null },
+    /** The command whose submenu it's in ([menu] `null` then); see [Commands.submenu]. */
+    val parent: CommandId? = null,
 ) {
     fun label(state: CommandState): String = label.invoke(state)
 
@@ -142,7 +146,11 @@ object Commands {
         Command(CommandId.OPEN_VAULT, MenuId.VAULT, 0, { "Open or change vault…" }),
         Command(CommandId.SAVE_AS, MenuId.VAULT, 0, { "Save as…" }, enabled = { it.vaultOpen }),
         Command(CommandId.MERGE, MenuId.VAULT, 1, { "Merge with vault…" }, enabled = { it.vaultOpen }),
-        Command(CommandId.IMPORT, MenuId.VAULT, 1, { "Import (Bitwarden, Firefox, Chrome)…" }, enabled = { it.vaultOpen }),
+        // A submenu: running it opens it (Commands.submenu), beside the menu.
+        Command(CommandId.IMPORT, MenuId.VAULT, 1, { "Import  ▸" }, enabled = { it.vaultOpen }),
+        Command(CommandId.IMPORT_BITWARDEN, null, 0, { "Bitwarden…" }, enabled = { it.vaultOpen }, parent = CommandId.IMPORT),
+        Command(CommandId.IMPORT_FIREFOX, null, 0, { "Firefox…" }, enabled = { it.vaultOpen }, parent = CommandId.IMPORT),
+        Command(CommandId.IMPORT_CHROME, null, 0, { "Chrome, Edge, Brave…" }, enabled = { it.vaultOpen }, parent = CommandId.IMPORT),
         Command(CommandId.SYNC_NOW, MenuId.VAULT, 1, { "Sync now" }, enabled = { it.vaultOpen && it.syncOn }),
         Command(CommandId.LOCK, MenuId.VAULT, 2, { "Lock" }, enabled = { it.vaultOpen }),
         Command(CommandId.VAULT_SETTINGS, MenuId.VAULT, 2, { "Vault settings…" }, enabled = { it.vaultOpen }),
@@ -230,6 +238,7 @@ object Commands {
         Command(CommandId.SETTINGS, MenuId.TOOLS, 0, { "This computer…" }, listOf(Shortcut(Key.F(9)))),
         Command(CommandId.GENERATOR_SETTINGS, MenuId.TOOLS, 0, { "Password generator…" }),
         Command(CommandId.SYNC_PLACES, MenuId.TOOLS, 0, { "Sync places…" }),
+        Command(CommandId.SHOW_LOG, MenuId.TOOLS, 1, { "Show the log" }),
 
         Command(CommandId.HELP, MenuId.HELP, 0, { "Keys and search" }, listOf(Shortcut(Key.F(1)))),
         Command(CommandId.ABOUT, MenuId.HELP, 1, { "About" }),
@@ -255,6 +264,21 @@ object Commands {
         return lines
     }
 
+    /** The submenu of [parent] (Import ▸): its commands in order. */
+    fun submenu(parent: CommandId, state: CommandState): List<MenuLine> =
+        all.filter { it.parent == parent }.map { c -> MenuLine.Item(c, c.label(state), c.shortcutText, c.enabled(state), c.checked?.invoke(state)) }
+
+    /** Whether [id] opens a submenu (instead of running). */
+    fun hasSubmenu(id: CommandId): Boolean = all.any { it.parent == id }
+
+    /** The import source a command of Import ▸ imports from; `null`: it isn't one. */
+    fun importSource(id: CommandId): ImportSource? = when (id) {
+        CommandId.IMPORT_BITWARDEN -> ImportSource.BITWARDEN
+        CommandId.IMPORT_FIREFOX -> ImportSource.FIREFOX
+        CommandId.IMPORT_CHROME -> ImportSource.CHROME
+        else -> null
+    }
+
     /** The F-key bar: the enabled commands that have a place there, by F-key. */
     fun keyBar(state: CommandState): List<BarKey> = all
         .filter { it.enabled(state) }
@@ -277,4 +301,11 @@ object Commands {
     /** The enabled command [key] runs; [inList]: the list has the focus. */
     fun forKey(key: Key, state: CommandState, inList: Boolean): CommandId? =
         all.firstOrNull { c -> c.enabled(state) && c.shortcuts.any { it.key == key && (inList || !it.listOnly) } }?.id
+}
+
+/** Where Vault › Import ▸ imports from: its name, the chooser's title, and how to get the export there. */
+enum class ImportSource(val title: String, val hint: String) {
+    BITWARDEN("Bitwarden", "In Bitwarden: File › Export vault, as .json (not the encrypted one) or .csv."),
+    FIREFOX("Firefox", "In Firefox: about:logins › ⋯ › Export passwords… (a .csv)."),
+    CHROME("Chrome", "In Chrome (Edge, Brave): Google Password Manager › Settings › Export passwords (a .csv)."),
 }

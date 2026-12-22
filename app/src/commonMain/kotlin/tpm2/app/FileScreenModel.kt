@@ -185,13 +185,7 @@ class FileScreenModel(private val session: AppSession, file: FileEntry, private 
 
     /** Looks for [query] in the text, ignoring case: the first match shown ([keep]: the one shown stays, as near as it can). */
     fun find(query: String, keep: Boolean = false) {
-        val matches = if (query.isEmpty()) emptyList() else buildList {
-            var at = now.text.indexOf(query, ignoreCase = true)
-            while (at >= 0) {
-                add(at)
-                at = now.text.indexOf(query, at + query.length, ignoreCase = true)
-            }
-        }
+        val matches = findAll(now.text, query)
         val was = now.matches.getOrNull(now.findAt)
         val at = when {
             matches.isEmpty() -> -1
