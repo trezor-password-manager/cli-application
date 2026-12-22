@@ -174,16 +174,60 @@ internal fun LookMenuItem(
     trailingIcon = shortcut.takeIf { it.isNotEmpty() }?.let { keys -> { Text(keys, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
 )
 
-/** A menu where the mouse was right-clicked ([at], in the parent's coordinates), looking as the menu bar's. */
+/** A line of a [PointMenu]: a choice ([run] chooses it; the menu is closed first), or `null`, a line between groups. */
+internal class PointItem(
+    val label: String,
+    val shortcut: String = "",
+    val enabled: Boolean = true,
+    val danger: Boolean = false,
+    val checked: Boolean? = null,
+    val run: () -> Unit,
+)
+
+/** A menu of the command table as [PointItem]s, [run] getting the chosen command. */
+internal fun List<MenuLine>.toPointItems(run: (tpm2.app.CommandId) -> Unit): List<PointItem?> = map { line ->
+    when (line) {
+        MenuLine.Separator -> null
+        is MenuLine.Item -> PointItem(line.label, line.shortcut, line.enabled, line.command.danger, line.checked) { run(line.command.id) }
+    }
+}
+
+/**
+ * A menu where the mouse was right-clicked ([at], in the parent's coordinates), looking as the menu
+ * bar's. The keys work in it as in the menu bar's: ↑ ↓ (Home, End) move, Enter chooses, Esc closes.
+ */
 @Composable
-internal fun PointMenu(at: IntOffset, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun PointMenu(at: IntOffset, onDismiss: () -> Unit, lines: List<PointItem?>) {
+    val choices = lines.indices.filter { lines[it]?.enabled == true }
+    var highlight by remember(lines.size) { mutableStateOf(choices.firstOrNull() ?: -1) }
+    fun move(step: Int) {
+        if (choices.isEmpty()) return
+        val at = choices.indexOf(highlight)
+        highlight = choices[if (at < 0) 0 else (at + step + choices.size) % choices.size]
+    }
+    fun choose(item: PointItem) {
+        onDismiss()
+        item.run()
+    }
     Popup(
         offset = at,
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
         onKeyEvent = { event ->
-            if (event.type == KeyEventType.KeyDown && event.key == ComposeKey.Escape) onDismiss()
-            event.key == ComposeKey.Escape
+            if (event.type != KeyEventType.KeyDown) {
+                event.key in MENU_KEYS
+            } else {
+                when (event.key) {
+                    ComposeKey.Escape -> onDismiss()
+                    ComposeKey.DirectionDown, ComposeKey.Tab -> move(+1)
+                    ComposeKey.DirectionUp -> move(-1)
+                    ComposeKey.MoveHome, ComposeKey.PageUp -> choices.firstOrNull()?.let { highlight = it }
+                    ComposeKey.MoveEnd, ComposeKey.PageDown -> choices.lastOrNull()?.let { highlight = it }
+                    ComposeKey.Enter, ComposeKey.NumPadEnter, ComposeKey.Spacebar -> lines.getOrNull(highlight)?.let(::choose)
+                    else -> return@Popup false
+                }
+                true
+            }
         },
     ) {
         Scaled {
@@ -193,7 +237,18 @@ internal fun PointMenu(at: IntOffset, onDismiss: () -> Unit, content: @Composabl
                 tonalElevation = MenuDefaults.TonalElevation,
                 shadowElevation = MenuDefaults.ShadowElevation,
             ) {
-                Column(Modifier.width(IntrinsicSize.Max).padding(vertical = 8.dp), content = content)
+                Column(Modifier.width(IntrinsicSize.Max).padding(vertical = 8.dp)) {
+                    lines.forEachIndexed { i, item ->
+                        if (item == null) {
+                            HorizontalDivider()
+                        } else {
+                            LookMenuItem(
+                                item.label, { choose(item) }, enabled = item.enabled, shortcut = item.shortcut,
+                                danger = item.danger, highlighted = i == highlight, checked = item.checked,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -207,13 +262,17 @@ object LookContextMenu : ContextMenuRepresentation {
     override fun Representation(state: ContextMenuState, items: () -> List<ContextMenuItem>) {
         val status = state.status as? ContextMenuState.Status.Open ?: return
         val close = { state.status = ContextMenuState.Status.Closed }
-        PointMenu(IntOffset(status.rect.left.toInt(), status.rect.top.toInt()), close) {
-            for (item in items()) {
-                LookMenuItem(item.label, { close(); item.onClick() }, shortcut = keys[item.label].orEmpty())
-            }
-        }
+        PointMenu(
+            IntOffset(status.rect.left.toInt(), status.rect.top.toInt()), close,
+            items().map { item -> PointItem(item.label, keys[item.label].orEmpty()) { item.onClick() } },
+        )
     }
 }
+
+private val MENU_KEYS = setOf(
+    ComposeKey.Escape, ComposeKey.DirectionDown, ComposeKey.DirectionUp, ComposeKey.Tab, ComposeKey.MoveHome,
+    ComposeKey.MoveEnd, ComposeKey.PageUp, ComposeKey.PageDown, ComposeKey.Enter, ComposeKey.NumPadEnter, ComposeKey.Spacebar,
+)
 
 /** [title] with its [mnemonic] letter underlined (Alt+it opens the menu). */
 private fun withMnemonic(title: String, mnemonic: Char): AnnotatedString = buildAnnotatedString {

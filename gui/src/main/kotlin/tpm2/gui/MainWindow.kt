@@ -535,14 +535,7 @@ private fun ItemTable(gui: Gui, list: ListState, showTime: Boolean, modifier: Mo
                     }
                 }
                 context?.takeIf { it.first == e.id }?.let { (_, at) ->
-                    PointMenu(at, { context = null }) {
-                        for (line in Commands.menu(MenuId.ITEM, gui.commandState())) {
-                            MenuLineItem(line) { id ->
-                                context = null
-                                gui.command(id)
-                            }
-                        }
-                    }
+                    PointMenu(at, { context = null }, Commands.menu(MenuId.ITEM, gui.commandState()).toPointItems(gui::command))
                 }
                 }
             }

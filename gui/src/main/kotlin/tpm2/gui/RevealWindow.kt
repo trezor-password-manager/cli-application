@@ -89,16 +89,16 @@ fun RevealWindow(gui: Gui, model: RevealModel) {
         }
         }
         menuAt?.let { at ->
-            PointMenu(at, { menuAt = null }) {
-                for (k in keys.filter { it.action != RevealModel.Action.CLOSE }) {
-                    LookMenuItem(
+            PointMenu(
+                at, { menuAt = null },
+                keys.filter { it.action != RevealModel.Action.CLOSE }.map { k ->
+                    PointItem(
                         if (k.action == RevealModel.Action.COPY_USER) "Copy username" else k.label,
-                        { menuAt = null; gui.revealAction(k.action) },
-                        shortcut = "F${k.fKey}" + if (k.action == RevealModel.Action.COPY_USER) "  Ctrl+B" else "",
+                        "F${k.fKey}" + if (k.action == RevealModel.Action.COPY_USER) "  Ctrl+B" else "",
                         danger = k.danger,
-                    )
-                }
-            }
+                    ) { gui.revealAction(k.action) }
+                },
+            )
         }
         }
         model.leftOutText.takeIf { it.isNotEmpty() }?.let {

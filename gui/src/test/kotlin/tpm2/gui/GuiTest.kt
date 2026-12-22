@@ -504,6 +504,30 @@ class GuiTest {
     }
 
     @Test
+    fun aRowsMenuWorksWithTheKeys() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        onNodeWithText("pavel").performMouseInput { rightClick() } // GitHub's row
+        waitForIdle()
+        // ↓ ↑ move (the first choice is where it starts), Enter chooses: Reveal.
+        val key = { k: androidx.compose.ui.input.key.Key -> onNodeWithText("Edit…").performKeyInput { pressKey(k) }; waitForIdle() }
+        key(androidx.compose.ui.input.key.Key.DirectionDown)
+        key(androidx.compose.ui.input.key.Key.DirectionUp)
+        key(androidx.compose.ui.input.key.Key.Enter)
+        waitUntil(timeoutMillis = 5_000) { gui.reveal.value != null }
+        onNodeWithText("Edit…").assertDoesNotExist()
+        gui.revealAction(tpm2.app.RevealModel.Action.CLOSE)
+        waitUntil(timeoutMillis = 5_000) { gui.reveal.value == null }
+        // Esc closes it.
+        onAllNodesWithText("pavel")[0].performMouseInput { rightClick() } // the row (the details show it too)
+        waitForIdle()
+        key(androidx.compose.ui.input.key.Key.Escape)
+        onNodeWithText("Edit…").assertDoesNotExist()
+        assertEquals(null, gui.reveal.value)
+        gui.close()
+    }
+
+    @Test
     fun theWindowsPlaceIsKept() {
         val file = dir.resolve("window.properties")
         val place = WindowPlace(file)
