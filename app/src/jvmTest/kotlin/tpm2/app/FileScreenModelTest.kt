@@ -17,7 +17,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
-class FileFormModelTest {
+class FileScreenModelTest {
     private class FakeTrezor : SessionDevice {
         override fun cipherKeyValue(path: String, label: String, value: ByteArray, encrypt: Boolean, askOnEncrypt: Boolean, askOnDecrypt: Boolean): ByteArray {
             val pad = "$path|$label|$askOnEncrypt|$askOnDecrypt".hashCode()
@@ -58,35 +58,42 @@ class FileFormModelTest {
         dir.toFile().deleteRecursively()
     }
 
-    private fun keys(model: FileFormModel) = model.state.value.keys.map { "F${it.fKey} ${it.label}" }
+    private fun keys(model: FileScreenModel) = model.keys.map { "F${it.fKey} ${it.label}" }
 
     @Test
     fun theKeysFollowWhatTheFileThereIs() = runBlocking {
         val owner = session.add(NewItem(ItemKind.LOGIN, "Prod API", Secret("pw")))!!
         val source = dir.resolve("api.key").also { it.writeText("KEY=1") }
         val file = session.addFile(source.toString(), owner)!!
-        val model = FileFormModel(session, file)
-        model.start()
+        val model = FileScreenModel(session, file, canDetach = true)
+        assertTrue(model.open())
         assertEquals(FileStatus.SAME, model.state.value.status)
         assertEquals("Prod API", model.state.value.owner)
-        assertEquals(listOf("F1 Help", "F2 Save", "F3 Export", "F4 Re-import", "F5 Restore", "F7 View", "F8 Trash", "F10 Cancel"), keys(model))
+        assertEquals("KEY=1", model.state.value.text)
+        assertEquals(listOf("F1 Help", "F3 Export", "F4 Edit", "F5 Restore", "F6 Re-import", "F8 Trash", "F9 To Window", "F10 Close"), keys(model))
+        assertEquals(null, model.reimportQuestion, "the same there: another file to choose")
         assertFalse(model.restore())
         assertEquals("The file there is the same as in the vault.", ports.said.last())
 
+        // Changed there: F6 asks to import that one; the text shown is the new one (not decrypted again).
         source.writeText("KEY=2")
-        model.start()
-        assertTrue("F6 Update" in keys(model), "changed there: Update")
-        assertTrue(model.reimport(null))
-        assertNotEquals(file.id, model.state.value.file.id, "a new content, a new ID")
-        assertEquals(FileStatus.SAME, model.state.value.status)
+        val again = FileScreenModel(session, file)
+        assertTrue(again.open())
+        assertEquals(FileStatus.CHANGED, again.state.value.status)
+        assertTrue(again.reimportQuestion!!.contains("changed since it was imported"))
+        assertTrue(again.reimport(null))
+        assertNotEquals(file.id, again.state.value.file.id, "a new content, a new ID")
+        assertEquals(FileStatus.SAME, again.state.value.status)
+        assertEquals("KEY=2", again.state.value.text)
         assertEquals("Imported: saved already.", ports.said.last())
 
         source.deleteExisting()
-        model.start()
-        assertEquals(FileStatus.MISSING, model.state.value.status)
-        assertTrue(model.restore())
+        val missing = FileScreenModel(session, again.state.value.file)
+        assertTrue(missing.open())
+        assertEquals(FileStatus.MISSING, missing.state.value.status)
+        assertTrue(missing.restore())
         assertEquals("KEY=2", source.readText())
-        assertEquals(FileStatus.SAME, model.state.value.status)
+        assertEquals(FileStatus.SAME, missing.state.value.status)
     }
 
     @Test
@@ -94,71 +101,78 @@ class FileFormModelTest {
         val owner = session.add(NewItem(ItemKind.LOGIN, "Server", Secret("pw")))!!
         val source = dir.resolve("notes.txt").also { Files.write(it, "\uFEFFone\r\ntwo\r\n".toByteArray()) }
         val file = session.addFile(source.toString(), owner)!!
-        val model = TextFileModel(session, file, canDetach = true)
-        assertEquals(TextFileModel.Opened.TEXT, model.open())
+        val model = FileScreenModel(session, file)
+        assertTrue(model.open())
         val s = model.state.value
         assertEquals("one\ntwo\n", s.text, "the mark and the CRs not shown")
-        assertEquals("2 lines · 8 B · CR LF", s.info.replace("\u00a0", " "))
-        assertEquals(listOf("F1 Help", "F4 Edit", "F6 Detach", "F7 File", "F10 Close"), model.keys.map { "F${it.fKey} ${it.label}" })
+        assertEquals("2 lines · 8 B · CR LF", s.info)
 
         model.setText("not yet") // reading: not editable
         assertEquals("one\ntwo\n", model.state.value.text)
         model.edit()
-        assertEquals(listOf("F1 Help", "F2 Save", "F10 Cancel"), model.keys.map { "F${it.fKey} ${it.label}" })
+        assertEquals(listOf("F1 Help", "F2 Save", "F10 Cancel"), keys(model))
         model.setText("one\nthree\n")
+        model.setNote("for the server")
         assertEquals("Discard the changes to “notes.txt”?", model.cancelQuestion)
         model.cancel()
-        assertEquals("one\ntwo\n", model.state.value.text, "cancelled: as it was")
+        assertEquals("one\ntwo\n" to "", model.state.value.let { it.text to it.note }, "cancelled: as it was")
         assertFalse(model.state.value.editing)
 
         model.edit()
         model.setText("one\nthree\n")
+        model.setTitle("Server notes")
+        model.setNote("for the server")
         assertTrue(model.save())
         val saved = model.state.value.file
         assertNotEquals(file.id, saved.id, "a new content, a new ID")
+        assertEquals("Server notes" to "for the server", saved.name to saved.publicNote)
         assertEquals(owner, saved.entryId, "still attached")
-        assertEquals(FileStatus.UNKNOWN, session.fileStatus(saved), "the file there isn't offered to replace it")
+        assertEquals(FileStatus.UNKNOWN, model.state.value.status, "the file there isn't offered to replace it")
         assertFalse(model.state.value.changed)
-        assertEquals("Saved “notes.txt”.", ports.said.last())
+        assertFalse(model.state.value.editing)
+        assertEquals("Saved “Server notes”.", ports.said.last())
         // As saved: the mark and the line ends kept; the original file untouched.
-        val again = TextFileModel(session, saved)
-        assertEquals(TextFileModel.Opened.TEXT, again.open())
-        assertEquals("one\nthree\n", again.state.value.text)
         val export = dir.resolve("out.txt")
-        assertTrue(session.exportFile(saved, export.toString()))
+        assertTrue(model.export(export.toString()))
         assertEquals("\uFEFFone\r\nthree\r\n", String(Files.readAllBytes(export)))
         assertEquals("\uFEFFone\r\ntwo\r\n", String(Files.readAllBytes(source)))
-        assertEquals(listOf("F1 Help", "F4 Edit", "F7 File", "F10 Close"), again.keys.map { "F${it.fKey} ${it.label}" }, "no Detach where it can't")
-        again.cancel()
-        assertTrue(again.state.value.done)
+        assertFalse("F9 To Window" in keys(model), "no To Window where it can't")
+        model.cancel()
+        assertTrue(model.state.value.done)
     }
 
     @Test
-    fun aFileThatIsntTextIsOfferedForExport() = runBlocking {
+    fun aFileThatIsntTextShowsWhy() = runBlocking {
         val pdf = session.addFile(dir.resolve("scan.pdf").also { it.writeText("x") }.toString())!!
-        assertEquals(TextFileModel.Opened.EXPORT, TextFileModel(session, pdf).open(), "by its name: not decrypted")
+        val model = FileScreenModel(session, pdf)
+        assertTrue(model.open(edit = true))
+        assertEquals("Not shown: it isn't text. F3 Export saves a decrypted copy.", model.state.value.notShownText)
+        assertEquals("1 B", model.state.value.info)
+        model.setText("typed") // not shown: no text to change
+        assertEquals("", model.state.value.text)
         val bin = session.addFile(dir.resolve("data.dat").also { Files.write(it, byteArrayOf(1, 0, 2)) }.toString())!!
-        assertEquals(TextFileModel.Opened.EXPORT, TextFileModel(session, bin).open(), "decrypted: not text")
+        val decrypted = FileScreenModel(session, bin)
+        assertTrue(decrypted.open())
+        assertEquals("it isn't text", decrypted.state.value.notShown)
     }
 
     @Test
-    fun savingAndDeleting() = runBlocking {
+    fun savingTheTitleAndNoteAndDeleting() = runBlocking {
         val file = session.addFile(dir.resolve("scan.pdf").also { it.writeText("x") }.toString())!!
-        val model = FileFormModel(session, file)
-        model.start()
+        val model = FileScreenModel(session, file)
+        assertTrue(model.open(edit = true))
         assertEquals(null, model.state.value.owner, "a file of its own")
-        model.set(FileFormModel.Field.TITLE, " ")
+        model.setTitle(" ")
         assertFalse(model.save())
         assertEquals("The title must not be empty.", model.state.value.error)
-        model.set(FileFormModel.Field.TITLE, "Passport")
-        model.set(FileFormModel.Field.NOTE, "scan, 2026")
+        model.setTitle("Passport")
+        model.setNote("scan, 2026")
         assertTrue(model.save())
-        assertTrue(model.state.value.done)
+        assertEquals(file.id, model.state.value.file.id, "the content unchanged: the same ID")
         assertEquals("Passport" to "scan, 2026", session.vault!!.file(file.id).let { it.name to it.publicNote })
 
-        val other = FileFormModel(session, session.vault!!.file(file.id))
-        assertTrue(other.delete())
-        assertTrue(other.state.value.deleted)
+        assertTrue(model.delete())
+        assertTrue(model.state.value.deleted && model.state.value.done)
         assertTrue(session.vault!!.files.single().trashed, "to the trash: kept, hidden")
         assertTrue(session.list.value.items.none { it.id == file.id })
     }

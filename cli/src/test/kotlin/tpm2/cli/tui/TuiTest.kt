@@ -895,11 +895,17 @@ class TuiTest {
         assertTrue("Edit entry" in attached, attached)
         assertEquals(Colors.focusedBackground, cellAt(terminal, attached, "prod-api-gateway").backgroundColor, "it has the focus\n$attached")
         terminal.addInput(KeyStroke(KeyType.Enter)) // its button has the focus
-        waitFor(terminal) { "Edit file" in it }
-        terminal.addInput(KeyStroke(KeyType.Tab)) // the note
+        val opened = waitFor(terminal) { "F3 Export" in it && "F4 Edit" in it }
+        assertTrue(opened.lines().any { it.startsWith("│ KEY ") } && "1 line · 3 B" in opened, "its text\n$opened")
+        terminal.addInput(KeyStroke(KeyType.F4))
+        waitFor(terminal) { "F2 Save" in it && "(editing)" in it }
+        terminal.addInput(KeyStroke(KeyType.ReverseTab)) // from the text, the note
         type(terminal, "prod")
         terminal.addInput(KeyStroke(KeyType.F2))
-        waitFor(terminal) { "Edit file" !in it && "Edit entry" in it }
+        val saved = waitFor(terminal) { "F3 Export" in it && "(editing)" !in it }
+        assertTrue(saved.lines().any { "Note" in it && "prod" in it }, saved)
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "F3 Export" !in it && "Edit entry" in it }
         terminal.addInput(KeyStroke(KeyType.Escape)) // attaching saved already: nothing to discard
         val main = waitFor(terminal) { "Edit entry" !in it && "prod-api" in it }
         assertTrue("prod-api" in main, "an attached file is in the list too\n$main")
@@ -911,13 +917,10 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.Tab)) // the only button: it takes the focus
         waitFor(terminal) { s -> cellAt(terminal, s, "prod-api-gateway-…", last = true).backgroundColor == Colors.focusedBackground }
         terminal.addInput(KeyStroke(KeyType.Enter))
-        // Shown as text first (decrypted in memory); F7 its window.
-        val text = waitFor(terminal) { "F7 File" in it }
-        assertTrue(text.lines().any { it.startsWith("│ KEY ") } && "1 line · 3 B" in text, text)
-        terminal.addInput(KeyStroke(KeyType.F7))
-        waitFor(terminal) { "Edit file" in it }
+        val text = waitFor(terminal) { "F3 Export" in it }
+        assertTrue(text.lines().any { "Note" in it && "prod" in it }, text)
         terminal.addInput(KeyStroke(KeyType.Escape))
-        waitFor(terminal) { "Edit file" !in it && revealed(it) }
+        waitFor(terminal) { "F3 Export" !in it && revealed(it) }
         terminal.addInput(KeyStroke(KeyType.Escape))
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
@@ -994,12 +997,10 @@ class TuiTest {
         val second = waitFor(terminal) { focused(it, "server.key") }
         assertTrue(focused(second, "server.key") && "1 of 1" in second, "right moves to the next file, not a version\n$second")
         terminal.addInput(KeyStroke(KeyType.Enter))
-        waitFor(terminal) { "F7 File" in it && "server.key" in it }
-        terminal.addInput(KeyStroke(KeyType.F7))
-        val edit = waitFor(terminal) { "Edit file" in it }
+        val edit = waitFor(terminal) { "F3 Export" in it && "server.key" in it }
         assertTrue(edit.lines().any { "server.key" in it && "Title" in it }, "Enter opens the focused file\n$edit")
         terminal.addInput(KeyStroke(KeyType.Escape))
-        waitFor(terminal) { "Edit file" !in it && revealed(it) }
+        waitFor(terminal) { "F3 Export" !in it && revealed(it) }
         terminal.addInput(KeyStroke(KeyType.Escape))
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
@@ -1032,37 +1033,36 @@ class TuiTest {
             Thread.sleep(200)
         }
         terminal.addInput(KeyStroke(KeyType.Enter))
-        val changed = waitFor(terminal) { "Edit file" in it && "changed since imported" in it }
+        val changed = waitFor(terminal) { "F3 Export" in it && "changed since imported" in it }
         assertTrue(changed.lines().any { "Belongs to" in it && "Prod API" in it } && "<Prod API>" !in changed, "opened from the item: just its title\n$changed")
         assertTrue(changed.lines().any { "Imported from" in it && "cert.pem" in it }, changed)
-        // The checksum on two lines of 32, to fit 80 columns.
-        val shaAt = changed.lines().indexOfFirst { "SHA-256" in it }
-        assertTrue(changed.lines().drop(shaAt).take(2).all { Regex("[0-9a-f]{32}").containsMatchIn(it) }, changed)
-        assertTrue("F6 Update" in changed && "F5 Restore" in changed && "F3 Export" in changed && "F4 Re-import" in changed, changed)
-        assertTrue("F1 Help" in changed && "F8 Trash" in changed, "every key fits\n$changed")
+        assertTrue(changed.lines().any { it.startsWith("│ CERT 1 ") }, "the vault's text\n$changed")
+        for (k in listOf("F1 Help", "F3 Export", "F4 Edit", "F5 Restore", "F6 Re-import", "F8 Trash", "F10 Close")) assertTrue(k in changed, "$k\n$changed")
         terminal.addInput(KeyStroke(KeyType.F1))
-        val help = waitFor(terminal) { "Help: Edit file" in it }
-        assertTrue("SHA-256" in help && "re-import" in help && "restore" in help, help)
+        val help = waitFor(terminal) { "Help: File" in it }
+        assertTrue("re-import" in help && "restore" in help, help)
         terminal.addInput(KeyStroke(KeyType.Escape))
-        waitFor(terminal) { "Help: Edit file" !in it && "Edit file" in it }
+        waitFor(terminal) { "Help: File" !in it && "F3 Export" in it }
+        // F6, changed there: that one again, asked first.
         terminal.addInput(KeyStroke(KeyType.F6))
-        val updated = waitFor(terminal) { "same as in the vault" in it }
-        assertTrue("F6 Update" !in updated, updated)
+        waitFor(terminal) { "Import it again?" in it }
+        terminal.addInput(KeyStroke(KeyType.F2)) // yes
+        val updated = waitFor(terminal) { "same as in the vault" in it && "Import it again?" !in it }
+        assertTrue(updated.lines().any { it.startsWith("│ CERT 2 ") }, "the new text\n$updated")
         terminal.addInput(KeyStroke(KeyType.Escape))
-        waitFor(terminal) { "Edit file" !in it && "Edit entry" in it }
+        waitFor(terminal) { "F3 Export" !in it && "Edit entry" in it }
 
         terminal.addInput(KeyStroke(KeyType.ArrowRight))
         waitFor(terminal) { focused(it, "server.key") }
         terminal.addInput(KeyStroke(KeyType.Enter))
-        val missing = waitFor(terminal) { "Edit file" in it && "missing" in it }
-        assertTrue("F6 Update" !in missing, missing)
+        waitFor(terminal) { "F3 Export" in it && "missing" in it }
         terminal.addInput(KeyStroke(KeyType.F5))
         waitFor(terminal) { "same as in the vault" in it }
         assertEquals("KEY", key.readText())
         val window = waitFor(terminal) { "F8 Trash" in it }
         assertEquals(TextColor.ANSI.RED, cellAt(terminal, window, "F8 Trash", offset = 3).backgroundColor, window)
         terminal.addInput(KeyStroke(KeyType.F8)) // to the trash: no question
-        val gone = waitFor(terminal) { "Edit file" !in it && "Edit entry" in it && it.lines().none { l -> "Attached files" in l && "server.key" in l } }
+        val gone = waitFor(terminal) { "F3 Export" !in it && "Edit entry" in it && it.lines().none { l -> "Attached files" in l && "server.key" in l } }
         assertTrue(gone.lines().any { "Attached files" in it && "cert.pem" in it }, "its button goes, the other stays\n$gone")
         terminal.addInput(KeyStroke(KeyType.Escape))
         waitFor(terminal) { "Edit entry" !in it }
@@ -1084,8 +1084,8 @@ class TuiTest {
         val terminal = DefaultVirtualTerminal(TerminalSize(110, 40))
         val ui = thread { runTui(TerminalScreen(terminal), Target(folder, null, Workspace(configFile))) { trezor } }
         openFromDialog(terminal)
-        val list = waitFor(terminal) { "notes.txt" in it && "F2 View" in it }
-        assertTrue("F2 View" in list, list)
+        val list = waitFor(terminal) { "notes.txt" in it && "F2 Open" in it }
+        assertTrue("F2 Open" in list, list)
         terminal.addInput(KeyStroke(KeyType.Enter))
         val shown = waitFor(terminal) { "F4 Edit" in it && "alpha" in it }
         assertTrue(shown.lines().any { it.startsWith("│ beta ") } && "2 lines · 11 B" in shown, shown)
@@ -1100,12 +1100,11 @@ class TuiTest {
         assertTrue("xgamma" !in saved, saved)
         terminal.addInput(KeyStroke(KeyType.F10))
         waitFor(terminal) { "F10 Quit" in it && "notes.txt" in it }
-        // From the file's window (F4) too: F7 View.
+        // F4 in the list: the same screen, editable at once.
         terminal.addInput(KeyStroke(KeyType.F4))
-        val window = waitFor(terminal) { "Edit file" in it }
-        assertTrue("F7 View" in window, window)
-        terminal.addInput(KeyStroke(KeyType.F7))
-        waitFor(terminal) { "Edit file" !in it && "F4 Edit" in it && "gamma alpha" in it }
+        waitFor(terminal) { "(editing)" in it && "gamma alpha" in it && "F2 Save" in it }
+        terminal.addInput(KeyStroke(KeyType.F10)) // nothing changed: reading
+        waitFor(terminal) { "(editing)" !in it && "F3 Export" in it }
         terminal.addInput(KeyStroke(KeyType.F10))
         waitFor(terminal) { "F10 Quit" in it && "notes.txt" in it }
         terminal.addInput(KeyStroke(KeyType.F10))
@@ -1136,38 +1135,40 @@ class TuiTest {
         waitFor(terminal) { "Prod API" in it && "Black belt" in it }
         type(terminal, "loose")
         waitFor(terminal) { "1 of 3" in it }
-        terminal.addInput(KeyStroke(KeyType.F4))
-        val loose = waitFor(terminal) { "Edit file" in it }
+        terminal.addInput(KeyStroke(KeyType.F4)) // its screen, editable at once
+        val loose = waitFor(terminal) { "loose.txt (editing)" in it }
         assertTrue("Belongs to" !in loose, "a file of its own\n$loose")
+        terminal.addInput(KeyStroke(KeyType.Escape)) // nothing changed: back to reading
+        waitFor(terminal) { "F3 Export" in it }
         terminal.addInput(KeyStroke(KeyType.Escape))
-        waitFor(terminal) { "Edit file" !in it }
+        waitFor(terminal) { "F3 Export" !in it }
         repeat(5) { terminal.addInput(KeyStroke(KeyType.Backspace)) }
         type(terminal, "cert")
         waitFor(terminal) { "1 of 3" in it && "cert.pem" in it }
-        terminal.addInput(KeyStroke(KeyType.F4))
-        val edit = waitFor(terminal) { "Edit file" in it && "Belongs to" in it }
+        terminal.addInput(KeyStroke(KeyType.F2)) // Open
+        val edit = waitFor(terminal) { "F3 Export" in it && "Belongs to" in it }
         assertTrue(edit.lines().any { "Belongs to" in it && "Prod API" in it }, edit)
-        assertTrue(edit.lines().any { "Content" in it && "same as in the vault" in it }, edit)
+        assertTrue(edit.lines().any { "Imported from" in it && "same as in the vault" in it }, edit)
         // The help fits 80×24 whole.
         terminal.addInput(KeyStroke(KeyType.F1))
-        val help = waitFor(terminal) { "Help: Edit file" in it }
-        for (key in listOf("F2", "F3", "F4", "F5", "F6", "F8", "F10, Esc")) assertTrue(help.lines().any { l -> l.contains(" $key ") }, "$key\n$help")
-        for (field in listOf("Title", "Note", "Imported from", "SHA-256", "Content", "Belongs to")) assertTrue(field in help, "$field\n$help")
+        val help = waitFor(terminal) { "Help: File" in it }
+        for (key in listOf("F3", "F4", "F5", "F6", "F8", "F10, Esc")) assertTrue(help.lines().any { l -> l.contains(" $key ") }, "$key\n$help")
+        for (field in listOf("Title", "Note", "Imported from", "Belongs to")) assertTrue(field in help, "$field\n$help")
         terminal.addInput(KeyStroke(KeyType.Escape))
-        waitFor(terminal) { "Help: Edit file" !in it }
+        waitFor(terminal) { "Help: File" !in it }
         val focused = { s: String -> cellAt(terminal, s, " Prod API ", last = true, offset = 1).backgroundColor == Colors.focusedBackground }
-        repeat(6) {
+        repeat(8) {
             if (!focused(screenText(terminal))) terminal.addInput(KeyStroke(KeyType.Tab))
             Thread.sleep(200)
         }
         terminal.addInput(KeyStroke(KeyType.Enter))
         val shown = waitFor(terminal) { revealed(it) && "svc" in it }
-        assertTrue(revealed(shown) && "Edit file" !in shown.lines().first { "Prod API" in it && "──" in it }, "the item's window\n$shown")
+        assertTrue(revealed(shown), "the item's window\n$shown")
         terminal.addInput(KeyStroke(KeyType.Escape))
-        val back = waitFor(terminal) { !revealed(it) && "Edit file" in it }
+        val back = waitFor(terminal) { !revealed(it) && "F3 Export" in it }
         assertTrue("Belongs to" in back, back)
         terminal.addInput(KeyStroke(KeyType.Escape))
-        waitFor(terminal) { "Edit file" !in it }
+        waitFor(terminal) { "F3 Export" !in it }
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
     }

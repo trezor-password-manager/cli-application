@@ -25,7 +25,6 @@ import tpm2.vault.Version
 import tpm2.vault.FileEntry
 import tpm2.app.PinKind
 import tpm2.app.EntryFormModel
-import tpm2.app.FileFormModel
 import tpm2.app.NewVaultModel
 import tpm2.app.RevealModel
 import tpm2.app.Clipboard
@@ -758,148 +757,6 @@ internal fun helpTable(rows: List<Pair<String, String>>, keys: Boolean) =
         }
     }
 
-/**
- * A file's window (see [FileFormModel]): its title and note (F2 saves them), where it came from, its
- * SHA-256 and how the file there compares; F3 exports it, F4 imports it again from a file chosen, F5
- * restores it to where it came from, F6 (when that changed) imports it again from there, F8 deletes
- * it (asking first). [act] runs the model's long actions; [chooseExport] and [chooseSource] pick
- * where to export to and what to import; [showOwner] opens the item it belongs to ("Belongs to" is
- * a button then; else just its title, e.g. opened from the item).
- */
-internal class FileDialog(
-    private val model: FileFormModel,
-    private val act: (suspend () -> Unit) -> Unit,
-    private val chooseExport: (FileEntry) -> String?,
-    private val chooseSource: (FileEntry) -> String?,
-    showOwner: (() -> Unit)? = null,
-) : ResultDialog<Unit>("Edit file") {
-    override val confirmDiscard = true
-
-    /** F7: closed to show the file as text next. */
-    var viewNext = false
-        private set
-
-    private val place = Label("").setForegroundColor(Colors.url)
-    private val sha = Label("")
-    private val status = Label("")
-    private val error = ErrorLabel()
-    private var ownerButton: KeyButton? = null
-
-    init {
-        val s = model.state.value
-        val title = field(s.title).apply { setTextChangeListener { _, _ -> model.set(FileFormModel.Field.TITLE, text); draw() } }
-        val note = field(s.note, rows = 3).apply { setTextChangeListener { _, _ -> model.set(FileFormModel.Field.NOTE, text); draw() } }
-        layout(
-            Panel(LinearLayout(Direction.VERTICAL)).apply {
-                addComponent(Form().apply {
-                    row("Title", Colors.title, title)
-                    note(Label(""))
-                    row("Note", Colors.note, note)
-                    note(hint("A new title asks the Trezor once: shown when decrypting."))
-                    note(Label(""))
-                    row("Imported from", Colors.url, place)
-                    row("SHA-256", null, sha)
-                    row("Content", null, status)
-                    s.owner?.let { owner ->
-                        note(Label(""))
-                        if (showOwner != null) {
-                            val button = KeyButton(owner, maxWidth = 40) {
-                                showOwner()
-                                model.ownerChanged()
-                                draw()
-                            }
-                            ownerButton = button
-                            row("Belongs to", Colors.title, Panel(LinearLayout(Direction.HORIZONTAL)).apply { addComponent(button) })
-                        } else {
-                            row("Belongs to", Colors.title, Label(owner))
-                        }
-                    }
-                }, FILL)
-                addComponent(error)
-            },
-        )
-        draw()
-    }
-
-    /** Draws the state: where it came from, its checksum, how the file there compares, the keys. */
-    private fun draw() {
-        val s = model.state.value
-        // Fits 80 columns: the path cut on the left, the checksum on two lines.
-        place.text = s.file.path?.let { shortPath(kotlin.io.path.Path(it), VALUE_WIDTH) } ?: "not known"
-        sha.text = s.file.sha256?.chunked(32)?.joinToString("\n") ?: "not known"
-        status.text = s.status.text
-        status.setForegroundColor(when (s.status) {
-            FileStatus.SAME -> Colors.available
-            FileStatus.CHANGED, FileStatus.MISSING -> Colors.warning
-            FileStatus.UNKNOWN -> Colors.hint
-        })
-        s.owner?.let { ownerButton?.text = it }
-        error.text = s.error.orEmpty()
-        setKeys(*s.keys.map { key -> Key(KeyType.entries[KeyType.F1.ordinal + key.fKey - 1], key.label) { press(key.action) }.apply { if (key.danger) danger() } }.toTypedArray())
-        refit()
-    }
-
-    private fun press(action: FileFormModel.Action) {
-        val file = model.state.value.file
-        when (action) {
-            FileFormModel.Action.HELP -> help()
-            FileFormModel.Action.SAVE -> act { model.save() }
-            FileFormModel.Action.EXPORT -> chooseExport(file)?.let { target -> act { model.export(target) } }
-            FileFormModel.Action.REIMPORT -> chooseSource(file)?.let { source -> act { model.reimport(source) } }
-            FileFormModel.Action.RESTORE -> act { model.restore() }
-            FileFormModel.Action.UPDATE -> act { model.reimport(null) }
-            // To the trash: no question; in the trash, for good: asked first.
-            FileFormModel.Action.DELETE -> {
-                val question = model.deleteQuestion
-                if (question != null && !confirmDelete(textGUI as WindowBasedTextGUI, "Delete for good", question)) return
-                model.delete()
-            }
-            FileFormModel.Action.VIEW -> {
-                // Asks first if the title or note was changed.
-                if (!mayDiscard()) return
-                viewNext = true
-                return close()
-            }
-            FileFormModel.Action.CANCEL -> return cancel()
-        }
-        draw()
-        if (model.state.value.done) finish(Unit)
-    }
-
-    private companion object {
-        /** What's left of 80 columns beside "Imported from". */
-        const val VALUE_WIDTH = 57
-    }
-
-    /** F1: what the fields and keys do. Fits 80×24: one line each. */
-    private fun help() {
-        val body = Panel(LinearLayout(Direction.VERTICAL)).apply {
-            addComponent(heading("Fields"))
-            addComponent(helpTable(listOf(
-                "Title" to "the Trezor shows it when decrypting; not the file name",
-                "Note" to "not secret; searchable",
-                "Imported from" to "where it was imported from, on this computer",
-                "SHA-256" to "the checksum of the content in the vault",
-                "Content" to "the file there, by checksum: same, changed or missing",
-                "Belongs to" to "the password it's attached to; its button shows it",
-            ), keys = false))
-            addComponent(EmptySpace())
-            addComponent(heading("Keys"))
-            addComponent(helpTable(listOf(
-                "F2" to "save the title and note",
-                "F3" to "export: decrypt a copy to a place you choose (confirm)",
-                "F4" to "re-import: a file you choose becomes the content",
-                "F5" to "restore: decrypt it back to where it came from (confirm)",
-                "F6" to "update: import the changed file there again",
-                "F7" to "view: shown as text (decrypted into memory), to edit too",
-                "F8" to "to the trash; there, delete it for good (asks first)",
-                "F10, Esc" to "close",
-            ), keys = true))
-        }
-        TextDialog("Help: Edit file", body).showDialog(textGUI as WindowBasedTextGUI)
-    }
-}
-
 /** Shows what an import will do and asks to go ahead. */
 internal class ImportPlanDialog(plan: ImportPlan, skipped: List<String>) : ResultDialog<Boolean>("Import") {
     init {
@@ -1126,7 +983,7 @@ internal fun showHelp(gui: WindowBasedTextGUI) {
     val body = Panel(LinearLayout(Direction.VERTICAL)).apply {
         addComponent(heading("Items: passwords, cards, seeds, files"))
         addComponent(keys(
-            "Enter, F2" to "reveal (confirm, if protected: ✓ in P); a file: view it\nas text (Item › Export… saves a copy)",
+            "Enter, F2" to "reveal (confirm, if protected: ✓ in P); a file: open it\n(its text, title, note; Item › Export… saves a copy)",
             "F3" to "copy the password or card number; cleared after ${tpm2.app.SystemClipboard.CLEAR_AFTER_SECONDS} s",
             "F4" to "edit (a password's form: F4 reveals it)",
             "F6" to "show one type: all, passwords, cards… (or click one, under Search)",

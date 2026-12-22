@@ -162,9 +162,9 @@ object Commands {
         Command(CommandId.NEW_FILE, MenuId.NEW, 0, { "File…" }, enabled = { it.vaultOpen }),
 
         Command(
-            CommandId.REVEAL, MenuId.ITEM, 0, { if (it.selected == ItemKind.FILE) "View" else "Reveal" },
+            CommandId.REVEAL, MenuId.ITEM, 0, { if (it.selected == ItemKind.FILE) "Open" else "Reveal" },
             listOf(Shortcut(Key.F(2)), Shortcut(Key.Enter, listOnly = true)),
-            keyBar = { if (it.selected == ItemKind.FILE) "View" else "Reveal" },
+            keyBar = { if (it.selected == ItemKind.FILE) "Open" else "Reveal" },
             enabled = { it.selected != null && it.marked == 0 },
         ),
         // A file decrypted to a file (View shows it as text, in memory only).

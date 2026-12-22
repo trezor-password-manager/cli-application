@@ -82,6 +82,7 @@ class AppSession(private val ports: AppPorts) {
     internal val notices: Notices get() = ports.notices
     internal val questions: Questions get() = ports.questions
     internal val clipboard: Clipboard get() = ports.clipboard
+    internal val localFiles: LocalFiles get() = ports.localFiles
 
     /** The open vault; `null`: none. */
     var vault: Vault? = null

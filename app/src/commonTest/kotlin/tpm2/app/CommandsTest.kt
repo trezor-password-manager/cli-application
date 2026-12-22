@@ -51,7 +51,7 @@ class CommandsTest {
         // A seed isn't copied; a file is exported.
         assertFalse(Commands.menu(MenuId.ITEM, open.copy(selected = ItemKind.SEED)).filterIsInstance<MenuLine.Item>().single { it.command.id == CommandId.COPY_PASSWORD }.enabled)
         val fileMenu = Commands.menu(MenuId.ITEM, open.copy(selected = ItemKind.FILE)).filterIsInstance<MenuLine.Item>()
-        assertEquals(listOf("View", "Export…"), fileMenu.take(2).map { it.label })
+        assertEquals(listOf("Open", "Export…"), fileMenu.take(2).map { it.label })
         assertTrue(fileMenu[1].enabled)
         assertTrue(Commands.menu(MenuId.ITEM, open.copy(selected = ItemKind.LOGIN)).filterIsInstance<MenuLine.Item>().none { it.command.id == CommandId.EXPORT_FILE }, "only for a file")
         // View: the type shown is ticked, the settings show whether they're on.
