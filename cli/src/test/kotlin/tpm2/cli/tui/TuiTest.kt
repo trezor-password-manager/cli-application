@@ -183,7 +183,7 @@ class TuiTest {
         val ui = thread { runTui(TerminalScreen(terminal), Target(folder, personal, workspace)) { trezor } }
         waitFor(terminal) { "GitHub" in it }
         terminal.addInput(KeyStroke('v', false, true)); terminal.addInput(KeyStroke('m', false, false)) // Vault › Merge with vault
-        waitFor(terminal) { "Merge which copy" in it && "Laptop" in it && "Another folder…" in it }
+        waitFor(terminal) { "Merge which vault" in it && "Laptop" in it && "Another folder…" in it }
         terminal.addInput(KeyStroke(KeyType.Enter))
         val dialog = waitFor(terminal) { "Merge with “Laptop”" in it }
         assertTrue("added here: Shop" in dialog && "F2 Merge" in dialog, dialog)

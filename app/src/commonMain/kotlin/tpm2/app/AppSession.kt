@@ -181,21 +181,22 @@ class AppSession(private val ports: AppPorts) {
 
     /**
      * Vault › Merge with vault: the copies of the open vault (made with Save as, or copies of those)
-     * in the data folders [folders] and ([withOwn]) the open vault's own; no Trezor. `null`: none
-     * open, or failed.
+     * and the other vaults of its seed (made with another Trezor of the same seed, say), in the data
+     * folders [folders] and ([withOwn]) the open vault's own; no confirmation. `null`: none open, or
+     * failed.
      */
     suspend fun mergeCopies(folders: List<String>, withOwn: Boolean = true): List<VaultCopy>? {
         val vault = vault ?: return null
         val source = source ?: return null
         val all = ((if (withOwn) listOfNotNull(source.dataFolder) else emptyList()) + folders).distinct()
-        return attempt { ports.tasks.run("Looking for copies of this vault…") { source.copies(vault, all) } }
+        return attempt { ports.tasks.run("Looking for vaults to merge…") { source.copies(vault, all) } }
     }
 
     /** What merging [copy] into the open vault would do (nothing changes yet); `null` if it can't be read. */
     suspend fun previewMerge(copy: VaultCopy): MergePlan? {
         val vault = vault ?: return null
         val source = source ?: return null
-        val plan = attempt { ports.tasks.run("Comparing “${copy.label.ifEmpty { copy.id.take(8) }}” with this vault…") { source.planMerge(vault, copy) } } ?: return null
+        val plan = attempt { ports.tasks.run("Comparing “${copy.label.ifEmpty { copy.id.take(8) }}” with this vault…" + if (copy.copy) "" else " (confirm on the Trezor: it has its own key)") { source.planMerge(vault, copy) } } ?: return null
         appLog.info {
             "merge preview from ${copy.id.take(8)}: " + MergeGroup.entries.joinToString { "${plan.count(it)} ${it.name.lowercase()}" } + ", ${plan.kept} kept"
         }

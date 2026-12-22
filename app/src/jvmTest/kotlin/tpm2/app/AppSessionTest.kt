@@ -149,14 +149,15 @@ class AppSessionTest {
             copy.edit(id("GitHub"), password = "pw2")
             copy.setTrashed(id("Safe"), true)
         }
-        // Not offered: the open vault itself, and a vault that isn't a copy.
+        // Not offered: the open vault itself. Another vault of the same seed is, as such.
         Vault.create(trezor, "Other") { AppFolder(usb).vault(it).storage() }.close()
         val before = trezor.confirmations
-        val copies = session.mergeCopies(listOf(usb.toString()))!!
-        assertEquals(listOf("Laptop"), copies.map { it.label })
+        val found = session.mergeCopies(listOf(usb.toString()))!!
+        assertEquals(listOf("Laptop" to "copy", "Other" to "same seed"), found.map { it.label to it.kind }.sortedBy { it.first })
+        val copies = found.filter { it.copy }
         // A vault's own folder, or its vaults/, chosen instead of the data folder: the same.
-        assertEquals(copies, session.mergeCopies(listOf(usb.resolve("vaults").toString()), withOwn = false))
-        assertEquals(copies, session.mergeCopies(listOf(usb.resolve("vaults/$copyId").toString()), withOwn = false))
+        assertEquals(found.toSet(), session.mergeCopies(listOf(usb.resolve("vaults").toString()), withOwn = false)!!.toSet())
+        assertEquals(found.toSet(), session.mergeCopies(listOf(usb.resolve("vaults/$copyId").toString()), withOwn = false)!!.toSet())
 
         val plan = session.previewMerge(copies.single())!!
         val model = MergeModel(copies.single(), plan)

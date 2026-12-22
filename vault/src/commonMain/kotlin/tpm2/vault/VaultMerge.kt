@@ -40,6 +40,8 @@ class MergePlan internal constructor(
     internal val files: Map<MergeGroup, List<StoredFile>>,
     /** The latest time anything there was changed: changes made here go after it. */
     internal val latest: Long,
+    /** Another vault of the same seed's new items already here (by title, username and kind): left out. */
+    val alreadyHere: Int = 0,
 ) {
     fun count(group: MergeGroup): Int = items[group].orEmpty().size
 
@@ -52,15 +54,27 @@ class MergePlan internal constructor(
 }
 
 /** Works out [MergePlan] for [here] (this vault's content) and [there] (the other's). */
-internal fun planMerge(here: VaultContent, there: VaultContent, fromId: String, fromLabel: String): MergePlan {
+internal fun planMerge(here: VaultContent, there: VaultContent, fromId: String, fromLabel: String, byName: Boolean = false): MergePlan {
     val entries = MergeGroup.entries.associateWith { mutableListOf<StoredEntry>() }
     val files = MergeGroup.entries.associateWith { mutableListOf<StoredFile>() }
     var kept = 0
+    var alreadyHere = 0
     val ours = here.entries.associateBy { it.id }
+    // Another vault ([byName]): a new item already here by its name is left out; its files go to the one here.
+    fun nameOf(e: StoredEntry) = Triple(e.current.title.trim().lowercase(), e.current.username, e.kind)
+    val ourNames = if (!byName) emptyMap() else here.entries.filter { it.visible && !it.trashed }.associateBy(::nameOf)
+    val sameAs = mutableMapOf<String, String>()
     for (b in there.entries) {
         val a = ours[b.id]
         if (a == null) {
-            if (b.visible && !b.trashed) entries.getValue(MergeGroup.NEW) += b
+            if (!b.visible || b.trashed) continue
+            val named = if (byName) ourNames[nameOf(b)] else null
+            if (named != null) {
+                sameAs[b.id] = named.id
+                alreadyHere++
+            } else {
+                entries.getValue(MergeGroup.NEW) += b
+            }
             continue
         }
         val ourVersions = a.versions.map { it.id }.toSet()
@@ -83,9 +97,20 @@ internal fun planMerge(here: VaultContent, there: VaultContent, fromId: String, 
         }
     }
     val ourFiles = here.files.associateBy { it.id }
-    for (b in there.files) {
-        val a = ourFiles[b.id]
+    val newIds = entries.getValue(MergeGroup.NEW).map { it.id }.toSet()
+    for (b0 in there.files) {
+        val a = ourFiles[b0.id]
+        // Another vault's file: attached to the item here it's the same as, or to none if that isn't here.
+        val b = if (!byName || a != null || b0.entryId == null) b0 else when (val owner = b0.entryId) {
+            in sameAs -> b0.copy(entryId = sameAs.getValue(owner))
+            in newIds, in ours -> b0
+            else -> b0.copy(entryId = null)
+        }
+        val duplicate = byName && a == null && here.files.any { f ->
+            !f.removed && f.entryId == b.entryId && (if (f.sha256 != null && b.sha256 != null) f.sha256 == b.sha256 else f.name == b.name && f.size == b.size)
+        }
         when {
+            duplicate -> if (!b.removed && !b.trashed) alreadyHere++
             a == null -> if (!b.removed && !b.trashed) files.getValue(MergeGroup.NEW) += b
             a.removed || b.at <= a.at -> {} // as it was, or changed here later
             !a.trashed && (b.removed || b.trashed) -> files.getValue(MergeGroup.DELETED) += a
@@ -97,8 +122,11 @@ internal fun planMerge(here: VaultContent, there: VaultContent, fromId: String, 
     val items = MergeGroup.entries.associateWith { g ->
         (entries.getValue(g).map { it.item() } + files.getValue(g).map { it.item() }).sortedBy { it.title.lowercase() }
     }
-    vaultLog.debug { "merge plan from ${fromId.take(8)}: " + items.entries.joinToString { (g, i) -> "${i.size} ${g.name.lowercase()}" } + ", $kept kept" }
-    return MergePlan(fromId, fromLabel, items, kept, entries, files, there.latest())
+    vaultLog.debug {
+        "merge plan from ${fromId.take(8)}: " + items.entries.joinToString { (g, i) -> "${i.size} ${g.name.lowercase()}" } + ", $kept kept" +
+            if (byName) ", $alreadyHere already here" else ""
+    }
+    return MergePlan(fromId, fromLabel, items, kept, entries, files, there.latest(), alreadyHere)
 }
 
 /** Whether a file's record says something else than [other]'s (its name, note, entry, trash, origin). */
