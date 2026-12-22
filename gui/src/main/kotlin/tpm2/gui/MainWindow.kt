@@ -25,6 +25,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -366,8 +367,11 @@ private val LETTER_KEYS: Map<Char, ComposeKey> = listOf(
 private fun SearchRow(gui: Gui, list: ListState) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        // Its name before it, as a form's fields have theirs.
+        // Its name before it, as a form's fields have theirs, with what it searches: all, or a type
+        // (F6 the next; a click, the types to choose from); in the trash, the trash.
         Text("Search", color = colors.onSurface)
+        Spacer(Modifier.width(6.dp))
+        if (list.trash) Text("trash", color = colors.error, fontWeight = FontWeight.Bold) else TypeChoice(gui, list)
         Spacer(Modifier.width(10.dp))
         SearchField(list.search, list.vaultOpen, Modifier.weight(1f)) { text -> gui.run { if (this.list.value.search != text) search(text) } }
         Spacer(Modifier.width(8.dp))
@@ -386,6 +390,33 @@ private fun SearchRow(gui: Gui, list: ListState) {
         }
         Spacer(Modifier.width(12.dp))
         Text(list.countText, color = if (list.searchError != null) colors.error else colors.onSurface)
+    }
+}
+
+/** What the list shows, all or a type: a button, its menu the types (the one shown ticked). */
+@Composable
+private fun TypeChoice(gui: Gui, list: ListState) {
+    var open by remember { mutableStateOf(false) }
+    val types = listOf(null to tpm2.app.CommandId.SHOW_ALL) + listOf(
+        ItemKind.LOGIN to tpm2.app.CommandId.SHOW_PASSWORDS, ItemKind.CARD to tpm2.app.CommandId.SHOW_CARDS,
+        ItemKind.SEED to tpm2.app.CommandId.SHOW_SEEDS, ItemKind.FILE to tpm2.app.CommandId.SHOW_FILES,
+    )
+    fun name(kind: ItemKind?) = kind?.plural?.lowercase() ?: "all"
+    Box {
+        LookButton(
+            name(list.typeFilter) + "  ▾", { open = !open }, enabled = list.vaultOpen,
+            labelColor = MaterialTheme.colorScheme.primary,
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = Look.corner) {
+            Scaled { Column {
+                for ((kind, command) in types) {
+                    LookMenuItem(
+                        name(kind), { open = false; gui.command(command) },
+                        checked = list.typeFilter == kind, shortcut = if (kind == null) "F6 next" else "",
+                    )
+                }
+            } }
+        }
     }
 }
 

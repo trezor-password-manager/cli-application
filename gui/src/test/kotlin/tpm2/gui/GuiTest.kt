@@ -384,6 +384,29 @@ class GuiTest {
     }
 
     @Test
+    fun theSearchLineSaysWhatItSearches() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        waitForIdle()
+        onNodeWithText("all  ▾").performClick()
+        waitForIdle()
+        onNodeWithText("passwords").performClick()
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.typeFilter == ItemKind.LOGIN }
+        waitForIdle()
+        onNodeWithText("passwords  ▾").assertExists()
+        onNodeWithText("Visa").assertDoesNotExist()
+        gui.command(tpm2.app.CommandId.NEXT_TYPE) // F6
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.typeFilter == ItemKind.CARD }
+        waitForIdle()
+        onNodeWithText("cards  ▾").assertExists()
+        gui.command(tpm2.app.CommandId.SHOW_TRASH)
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.trash }
+        waitForIdle()
+        onNodeWithText("trash").assertExists()
+        gui.close()
+    }
+
+    @Test
     fun enterShowsAFileAsTextInPlaceOfTheList() = runComposeUiTest {
         val gui = started()
         setContent { MainContent(gui) }
@@ -1091,6 +1114,9 @@ class GuiTest {
             scene.close()
         }
         picture("main")
+        runBlocking { gui.run { showType(ItemKind.LOGIN) }.join() }
+        picture("type-passwords")
+        runBlocking { gui.run { showType(null) }.join() }
         val notes = dir.resolve("server-notes.txt").also { Files.writeString(it, "# Prod server\nhost: 10.0.0.12\nuser: deploy\n\nRotate the key every 90 days.\n") }
         runBlocking { gui.run { addFile(notes.toString()) }.join() }
         gui.command(tpm2.app.CommandId.REVEAL)
