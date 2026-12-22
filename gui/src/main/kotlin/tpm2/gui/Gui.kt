@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import tpm2.app.asBrowserLinks
 import tpm2.app.AppLog
+import tpm2.app.TextFileModel
 import tpm2.app.AppPorts
 import tpm2.app.AppSession
 import tpm2.app.CommandId
@@ -679,14 +680,17 @@ class Gui(
             CommandId.ABOUT -> textFlow.value = "About" to ABOUT
             CommandId.OPEN_VAULT -> { run { chooseVault() } }
             CommandId.REVEAL -> {
-                // A file: Enter decrypts it to a place chosen (the Trezor confirms).
-                val selected = session.list.value.selected
-                if (selected?.kind == ItemKind.FILE) {
-                    val file = session.vault?.files?.find { it.id == selected.id } ?: return
-                    exportTarget(file)?.let { target -> run { exportFile(file, target) } }
+                // A file: shown as text in place of the list (decrypted into memory; the Trezor confirms).
+                val file = selectedFile()
+                if (file != null) {
+                    run { viewFile(file, detached = false) }
                 } else {
                     run { list.value.selected?.let { showRevealed(it, all = false) } }
                 }
+            }
+            CommandId.EXPORT_FILE -> {
+                val file = selectedFile() ?: return
+                exportTarget(file)?.let { target -> run { exportFile(file, target) } }
             }
             // F7: a new item of the type shown, or (showing all) the New menu.
             CommandId.NEW -> session.list.value.typeFilter?.let { add(it) } ?: openMenu(MenuId.NEW, byKey = true)
@@ -1048,11 +1052,101 @@ class Gui(
         fileFlow.value = model
     }
 
-    /** A click on an attached file in the reveal window: its window (not when that shows the file window's item). */
+    /** A click on an attached file in the reveal window: shown as text, in a window of its own (the reveal window stays). */
     fun revealedFile(file: FileEntry) {
         val reveal = revealFlow.value ?: return
         if (revealForFile != null) return say("Its window is open already, under this one.", error = false)
-        run { showFile(file, fromOwner = true) { old, now -> reveal.fileChanged(old, now) } }
+        run { viewFile(file, detached = true, fromOwner = true) { old, now -> reveal.fileChanged(old, now) } }
+    }
+
+    private fun selectedFile(): FileEntry? =
+        session.list.value.selected?.takeIf { it.kind == ItemKind.FILE }?.let { e -> session.vault?.files?.find { it.id == e.id } }
+
+    /** A file shown as text ([TextFileModel]): in place of the list, or in a window of its own ([textDetached]); `null`: none. */
+    private val textFileFlow = MutableStateFlow<TextFileModel?>(null)
+    val textFile: StateFlow<TextFileModel?> = textFileFlow.asStateFlow()
+    private val textDetachedFlow = MutableStateFlow(false)
+    val textDetached: StateFlow<Boolean> = textDetachedFlow.asStateFlow()
+    private var textOpener: ((old: String, now: FileEntry?) -> Unit)? = null
+    private var textFromOwner = false
+
+    /** Shown in place of the list (not in its own window), taking the F-keys. */
+    fun textInPlace(): Boolean = textFileFlow.value != null && !textDetachedFlow.value
+
+    /**
+     * [file] decrypted into memory and shown as text ([detached]: in its own window); one that isn't
+     * text is exported instead, if wanted. [opened] hears what was saved (a new ID).
+     */
+    private suspend fun AppSession.viewFile(
+        file: FileEntry, detached: Boolean, fromOwner: Boolean = false, opened: ((old: String, now: FileEntry?) -> Unit)? = null,
+    ) {
+        textFileFlow.value?.let { open ->
+            if (open.state.value.editing && open.state.value.changed) return say("“${open.state.value.file.name}” is being edited: save or cancel it first.", error = false)
+            closeText(open)
+        }
+        val model = TextFileModel(this, file, canDetach = true)
+        when (model.open()) {
+            TextFileModel.Opened.NOTHING -> {}
+            // The file chooser on the window's thread.
+            TextFileModel.Opened.EXPORT -> javax.swing.SwingUtilities.invokeLater {
+                exportTarget(file)?.let { target -> this@Gui.run { exportFile(file, target) } }
+            }
+            TextFileModel.Opened.TEXT -> {
+                textOpener = opened
+                textFromOwner = fromOwner
+                textVault = vault?.id
+                textDetachedFlow.value = detached
+                textFileFlow.value = model
+            }
+        }
+    }
+
+    /** A key or button of the file shown as text. */
+    fun textAction(action: TextFileModel.Action) {
+        val model = textFileFlow.value ?: return
+        when (action) {
+            TextFileModel.Action.HELP -> textFlow.value = "Help: View file" to TEXT_HELP
+            TextFileModel.Action.EDIT -> model.edit()
+            TextFileModel.Action.SAVE -> run {
+                val old = model.state.value.file
+                if (!model.save()) return@run
+                val now = model.state.value.file
+                textOpener?.invoke(old.id, now) ?: select(now.id)
+            }
+            TextFileModel.Action.DETACH -> textDetachedFlow.value = true
+            // Its window instead (title, note, export, re-import).
+            TextFileModel.Action.FILE -> run {
+                val file = model.state.value.file
+                val opener = textOpener
+                val fromOwner = textFromOwner
+                model.close()
+                closeText(model)
+                showFile(file, fromOwner, opener)
+            }
+            TextFileModel.Action.CLOSE -> run {
+                model.cancelQuestion?.let { question -> if (!questions.confirm("Discard changes?", question)) return@run }
+                model.cancel()
+                if (model.state.value.done) closeText(model)
+            }
+        }
+    }
+
+    /** The vault of the file shown. */
+    @Volatile private var textVault: String? = null
+
+    /** Vault [id] is open now ([open]; `false`: none): a file shown of another vault goes (a change in it dropped). */
+    fun vaultShown(id: String?, open: Boolean) {
+        val model = textFileFlow.value ?: return
+        if (open && id == textVault) return
+        model.close()
+        closeText(model)
+    }
+
+    private fun closeText(model: TextFileModel) {
+        if (textFileFlow.value !== model) return
+        textFileFlow.value = null
+        textOpener = null
+        textDetachedFlow.value = false
     }
 
     /** A key or button in the file window. */
@@ -1386,6 +1480,7 @@ class Gui(
             val form = formFlow.value
             formFlow.value = null
             fileFlow.value = null
+            textFileFlow.value = null
             settingsWindowFlow.value = null
             newVaultFlow.value = null
             importFlow.value = null
@@ -1464,6 +1559,16 @@ class Gui(
             The list shows the vaults in the folder shown and in the folders used recently, with
             where each one is (Path). F6 Clear history forgets the recent folders: then only the
             folder shown (and the one in use) are listed.
+        """.trimIndent()
+
+        val TEXT_HELP = """
+            The file decrypted into memory only: nothing is written to the disk. It's shown to read.
+
+            F4  edit the text; F2 saves it (encrypted again; the Trezor isn't asked)
+            F6  detach: in a window of its own, the list back in this one
+            F7  the file's window: title, note, export, re-import
+            F10, Esc  editing: cancel (asks if changed); reading: close
+            Item › Export… (in the list) decrypts a copy to a file.
         """.trimIndent()
 
         val FILE_HELP = """

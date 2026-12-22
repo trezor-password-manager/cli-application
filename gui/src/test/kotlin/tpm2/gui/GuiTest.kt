@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.layout.onSizeChanged
@@ -366,13 +367,63 @@ class GuiTest {
         waitUntil(timeoutMillis = 5_000) { gui.reveal.value != null }
         val attached = gui.reveal.value!!.state.value.files.single()
         gui.revealedFile(attached)
+        // Shown as text first, in a window of its own (the reveal window stays); F7 its window.
+        waitUntil(timeoutMillis = 5_000) { gui.textFile.value != null }
+        assertTrue(gui.textDetached.value)
+        assertEquals("one", gui.textFile.value!!.state.value.text)
+        gui.textAction(tpm2.app.TextFileModel.Action.FILE)
         waitUntil(timeoutMillis = 5_000) { gui.file.value != null }
+        assertEquals(null, gui.textFile.value)
         assertTrue(gui.fileFromOwner)
         assertEquals("GitHub", gui.file.value!!.state.value.owner)
         gui.fileAction(tpm2.app.FileFormModel.Action.CANCEL)
         waitUntil(timeoutMillis = 5_000) { gui.file.value == null }
         gui.revealAction(tpm2.app.RevealModel.Action.CLOSE)
         waitUntil(timeoutMillis = 5_000) { gui.reveal.value == null }
+        gui.close()
+    }
+
+    @Test
+    fun enterShowsAFileAsTextInPlaceOfTheList() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        val source = dir.resolve("notes.txt").also { Files.writeString(it, "alpha\nbeta\n") }
+        runBlocking { gui.run { addFile(source.toString()) }.join() }
+        waitForIdle()
+        assertEquals(2, onAllNodesWithText("View").fetchSemanticsNodes().size, "the menu's, and F2's on a file")
+        gui.command(tpm2.app.CommandId.REVEAL)
+        waitUntil(timeoutMillis = 5_000) { gui.textFile.value != null }
+        waitForIdle()
+        assertFalse(gui.textDetached.value)
+        assertTrue(gui.textInPlace())
+        onNodeWithText("2 lines · 11 B").assertExists()
+        onNodeWithText("Search").assertExists() // the search stays; the list goes
+        onNodeWithText("GitHub").assertDoesNotExist()
+        // Reading: typing changes nothing; F4 edits, F2 saves.
+        onNodeWithTag("text file").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.IsEditable, false))
+        onNodeWithText("Edit").performClick()
+        waitForIdle()
+        onNodeWithText("editing", substring = true).assertExists()
+        onNodeWithTag("text file").performTextInput("gamma\n")
+        waitUntil(timeoutMillis = 5_000) { gui.textFile.value!!.state.value.changed }
+        val model = gui.textFile.value!!
+        onNodeWithText("Save").performClick()
+        waitUntil(timeoutMillis = 5_000) { !model.state.value.editing }
+        assertTrue("gamma" in model.state.value.text, model.state.value.text)
+        val saved = model.state.value.file
+        assertEquals(saved.id, gui.session.list.value.selectedId, "the file, saved (a new ID), still selected")
+        // F6: in a window of its own, the list back here.
+        gui.textAction(tpm2.app.TextFileModel.Action.DETACH)
+        waitForIdle()
+        onNodeWithText("GitHub").assertExists()
+        gui.textAction(tpm2.app.TextFileModel.Action.CLOSE)
+        waitUntil(timeoutMillis = 5_000) { gui.textFile.value == null }
+        assertEquals("alpha\nbeta\n", Files.readString(source), "the original untouched")
+        // Item › Export… for a file.
+        onNodeWithText("Item").performClick()
+        waitForIdle()
+        onNodeWithText("Export…").assertExists()
+        gui.openMenu(null)
         gui.close()
     }
 
@@ -1040,6 +1091,15 @@ class GuiTest {
             scene.close()
         }
         picture("main")
+        val notes = dir.resolve("server-notes.txt").also { Files.writeString(it, "# Prod server\nhost: 10.0.0.12\nuser: deploy\n\nRotate the key every 90 days.\n") }
+        runBlocking { gui.run { addFile(notes.toString()) }.join() }
+        gui.command(tpm2.app.CommandId.REVEAL)
+        runBlocking { while (gui.textFile.value == null) kotlinx.coroutines.delay(20) }
+        picture("text-file")
+        gui.textAction(tpm2.app.TextFileModel.Action.EDIT)
+        picture("text-file-editing")
+        gui.textAction(tpm2.app.TextFileModel.Action.CLOSE)
+        runBlocking { gui.run { val id = list.value.items.single { it.kind == ItemKind.FILE }.id; trash(id); delete(id) }.join() }
         runBlocking { gui.run { search("github"); searchOr("type:card") }.join() }
         picture("search-or")
         runBlocking { gui.run { search(""); searchOr(null) }.join() }
