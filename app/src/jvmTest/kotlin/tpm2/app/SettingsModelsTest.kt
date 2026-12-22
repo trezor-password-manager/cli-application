@@ -37,13 +37,15 @@ class SettingsModelsTest {
         val config = FakeConfig()
         val model = ComputerSettingsModel(config)
         model.set(ComputerSettingsModel.Switch.SHOW_TIME, true)
+        assertTrue(model.state.value.on(ComputerSettingsModel.Switch.ASK_PASSPHRASE), "asked, unless turned off")
+        model.set(ComputerSettingsModel.Switch.ASK_PASSPHRASE, false)
         model.setListDate(tpm2.vault.ListDate.USED)
         model.setClipboardSeconds("2")
         assertFalse(model.save())
         assertTrue(model.state.value.error!!.contains("5 to 600 seconds"))
         model.setClipboardSeconds("45")
         assertTrue(model.save())
-        assertEquals(Settings(showTime = true, listDate = tpm2.vault.ListDate.USED, clipboardSeconds = 45), config.settings)
+        assertEquals(Settings(showTime = true, askPassphrase = false, listDate = tpm2.vault.ListDate.USED, clipboardSeconds = 45), config.settings)
 
         val generator = GeneratorSettingsModel(config)
         GeneratorSettingsModel.Kind.entries.forEach { generator.set(it, false) }
@@ -53,6 +55,31 @@ class SettingsModelsTest {
         assertTrue(generator.save())
         assertEquals(12, config.settings.generator.length)
         assertTrue(config.settings.showTime, "the rest kept")
+    }
+
+    @Test
+    fun thePassphraseIsAskedOnlyWhenSetSo() {
+        var asked = 0
+        val prompts = object : DevicePrompts {
+            override fun pin(kind: PinKind): String? = null
+            override fun passphrase(): PassphraseAnswer? = PassphraseAnswer.Typed("hidden").also { asked++ }
+        }
+        var ask = true
+        val device = prompts.askingPassphrase { ask }
+        assertEquals("hidden", (device.passphrase() as PassphraseAnswer.Typed).passphrase)
+        ask = false // the setting turned off later counts too
+        assertEquals("", (device.passphrase() as PassphraseAnswer.Typed).passphrase, "the standard wallet")
+        assertEquals(1, asked)
+    }
+
+    @Test
+    fun aPairedBrowserShowsWhenItWasPaired() {
+        val link = tpm2.vault.BrowserLink("b1", "Firefox", "00", 0L)
+        val model = ComputerSettingsModel(object : ComputerConfig by FakeConfig() {
+            override val browsers = listOf(link)
+        })
+        assertEquals(listOf(link), model.browsers.value)
+        assertEquals("paired " + formatDate(0L), model.pairedText(link))
     }
 
     @Test

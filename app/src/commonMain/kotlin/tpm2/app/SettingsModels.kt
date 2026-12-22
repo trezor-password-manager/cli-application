@@ -166,7 +166,7 @@ class VaultSettingsModel(
  */
 class ComputerSettingsModel(private val config: ComputerConfig) {
     enum class Action { HELP, SAVE, CANCEL }
-    enum class Switch { PRIVACY, SHOW_TIME, SHOW_DETAILS, SEARCH_WHOLE_WORDS, SEARCH_HISTORY, DEBUG_LOG, BROWSER }
+    enum class Switch { PRIVACY, ASK_PASSPHRASE, SHOW_TIME, SHOW_DETAILS, SEARCH_WHOLE_WORDS, SEARCH_HISTORY, DEBUG_LOG, BROWSER }
 
     data class State(
         val switches: Map<Switch, Boolean>,
@@ -183,7 +183,7 @@ class ComputerSettingsModel(private val config: ComputerConfig) {
     private val stateFlow = config.settings.let { s ->
         MutableStateFlow(State(
             mapOf(
-                Switch.PRIVACY to s.privacyMode, Switch.SHOW_TIME to s.showTime, Switch.SHOW_DETAILS to s.showDetails,
+                Switch.PRIVACY to s.privacyMode, Switch.ASK_PASSPHRASE to s.askPassphrase, Switch.SHOW_TIME to s.showTime, Switch.SHOW_DETAILS to s.showDetails,
                 Switch.SEARCH_WHOLE_WORDS to s.searchWholeWords, Switch.SEARCH_HISTORY to s.searchHistory,
                 Switch.DEBUG_LOG to s.debugLog, Switch.BROWSER to s.browser,
             ),
@@ -207,6 +207,9 @@ class ComputerSettingsModel(private val config: ComputerConfig) {
     private val browsersFlow = MutableStateFlow(config.browsers)
     val browsers: StateFlow<List<tpm2.vault.BrowserLink>> = browsersFlow.asStateFlow()
 
+    /** When [link] was paired, as shown beside it: `paired 22.12.2026`. */
+    fun pairedText(link: tpm2.vault.BrowserLink): String = "paired " + formatDate(link.added)
+
     /** Unpairs browser [id] right away (not on Save): it can't ask any more. */
     fun unpair(id: String) {
         config.unpair(id)
@@ -218,7 +221,7 @@ class ComputerSettingsModel(private val config: ComputerConfig) {
     /** Checks and saves them (the front end applies them then). */
     fun save(): Boolean {
         val settings = config.settings.copy(
-            privacyMode = now.on(Switch.PRIVACY), showTime = now.on(Switch.SHOW_TIME), listDate = now.listDate, showDetails = now.on(Switch.SHOW_DETAILS),
+            privacyMode = now.on(Switch.PRIVACY), askPassphrase = now.on(Switch.ASK_PASSPHRASE), showTime = now.on(Switch.SHOW_TIME), listDate = now.listDate, showDetails = now.on(Switch.SHOW_DETAILS),
             debugLog = now.on(Switch.DEBUG_LOG), clipboardSeconds = now.clipboardSeconds.toIntOrNull() ?: 0,
             browser = now.on(Switch.BROWSER),
             searchWholeWords = now.on(Switch.SEARCH_WHOLE_WORDS), searchHistory = now.on(Switch.SEARCH_HISTORY),

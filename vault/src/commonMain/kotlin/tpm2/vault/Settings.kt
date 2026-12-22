@@ -16,6 +16,11 @@ data class Settings(
      * Off: passwords are typed once in plain sight and shown as soon as they are revealed.
      */
     val privacyMode: Boolean = true,
+    /**
+     * Opening a vault asks for the Trezor's passphrase (when the Trezor wants one); off: the empty
+     * one is given without asking, the standard wallet.
+     */
+    val askPassphrase: Boolean = true,
     val generator: GeneratorSettings = GeneratorSettings(),
     /** The list shows when entries changed to the minute, not just the day. */
     val showTime: Boolean = false,

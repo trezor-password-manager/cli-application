@@ -151,6 +151,10 @@ internal class ComputerSettingsDialog(private val model: ComputerSettingsModel, 
             addComponent(heading("This computer"))
             addComponent(Form().apply {
                 row("Privacy mode", null, box(ComputerSettingsModel.Switch.PRIVACY))
+                row("Ask for the passphrase", null, Panel(LinearLayout(Direction.HORIZONTAL)).apply {
+                    addComponent(box(ComputerSettingsModel.Switch.ASK_PASSPHRASE))
+                    addComponent(hint("off: the standard wallet, not asked"))
+                })
                 row("Show the time in the list", null, box(ComputerSettingsModel.Switch.SHOW_TIME))
                 // As wide as the longest choice (in a panel: a form's row would stretch it).
                 row("Date to show", null, Panel(LinearLayout(Direction.HORIZONTAL)).apply {
@@ -179,7 +183,10 @@ internal class ComputerSettingsDialog(private val model: ComputerSettingsModel, 
                 fun fill() {
                     paired.removeAllComponents()
                     for (b in model.browsers.value) {
-                        paired.row(b.name, null, KeyButton("Remove") { model.unpair(b.id); fill() })
+                        paired.row(b.name, null, Panel(LinearLayout(Direction.HORIZONTAL).setSpacing(2)).apply {
+                            addComponent(hint(model.pairedText(b)))
+                            addComponent(KeyButton("Remove") { model.unpair(b.id); fill() })
+                        })
                     }
                     if (model.browsers.value.isEmpty()) paired.note(hint("No browser paired."))
                 }
@@ -208,6 +215,7 @@ internal class ComputerSettingsDialog(private val model: ComputerSettingsModel, 
                 textGUI as WindowBasedTextGUI, SettingsPage.COMPUTER,
                 "This computer: these settings stay here",
                 "Privacy mode" to "on: passwords masked, typed twice, shown on request\noff: typed once, shown when revealed",
+                "Ask passphrase" to "opening a vault asks for the Trezor's passphrase;\noff: none is asked, the standard wallet (a vault of\na hidden wallet then doesn't open)",
                 "Show the time" to "the list's date column to the minute",
                 "Date to show" to "the list's date, and its order (newest first): when\nlast modified; last used (revealed, copied, filled\nin or changed: the ones used often come on top);\nor created",
                 "Show details" to "the selected item under the list; off: the list\ntakes the room",
@@ -215,7 +223,7 @@ internal class ComputerSettingsDialog(private val model: ComputerSettingsModel, 
                 "Prev. versions" to "an item shows if an older version matches (title,\nusername, URLs, public note): a renamed login, an old address",
                 "Clear copied" to "seconds a copied password stays in the clipboard\n(${Settings.MIN_CLIPBOARD_SECONDS}–${Settings.MAX_CLIPBOARD_SECONDS})",
                 "Debug detail" to "more in the log, to find a problem; never secrets",
-                "Browser ext." to "a browser extension may pair (you allow it here), then\nask for the logins of the page shown; a password goes\nonly to its own site, through the Trezor if protected",
+                "Browser ext." to "a browser extension may pair (you allow it here), then\nask for the logins of the page shown; a password goes\nonly to its own site, through the Trezor if protected.\nThe paired ones show when they were paired; Remove\nunpairs one at once",
                 "Settings, Log" to "the files: select and Ctrl+C to copy a path",
             )
             ComputerSettingsModel.Action.SAVE -> model.save()
