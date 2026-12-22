@@ -48,6 +48,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import tpm2.app.FileScreenModel
+import tpm2.app.TextViewModel
 import tpm2.vault.FileStatus
 import androidx.compose.ui.input.key.Key as ComposeKey
 
@@ -122,7 +123,7 @@ internal fun FileScreen(gui: Gui, model: FileScreenModel, modifier: Modifier, de
                 }
             } ?: Row { Spacer(Modifier.weight(1f)); Text(s.info, color = colors.onSurfaceVariant) }
         }
-        if (s.findOpen) FindBar(model, s)
+        if (s.findOpen) FindBar(s.findQuery, s.findText, s.matches.isNotEmpty(), { model.state.value.findQuery to model.state.value.matches.isEmpty() }, model::find, model::findNext, model::closeFind)
         Box(Modifier.weight(1f).fillMaxWidth().border(1.dp, if (s.editing) colors.primary else colors.outlineVariant, Look.corner)) {
             if (s.notShown != null) {
                 Text(s.notShownText, Modifier.padding(12.dp), color = colors.onSurfaceVariant)
@@ -167,11 +168,16 @@ internal fun FileScreen(gui: Gui, model: FileScreenModel, modifier: Modifier, de
 
 /** F7, Ctrl+F: what to find, how many there are; Enter (↓) the next, Shift+Enter (↑) the one before, Esc closes it. */
 @Composable
-private fun FindBar(model: FileScreenModel, s: FileScreenModel.State) {
+internal fun FindBar(
+    findQuery: String, findText: String, hasMatches: Boolean,
+    /** What's looked for now, and whether nothing's found (as the model has it now). */
+    current: () -> Pair<String, Boolean>,
+    find: (String) -> Unit, next: (Int) -> Unit, close: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
-    val query = rememberTextFieldState(s.findQuery, initialSelection = androidx.compose.ui.text.TextRange(0, s.findQuery.length))
+    val query = rememberTextFieldState(findQuery, initialSelection = androidx.compose.ui.text.TextRange(0, findQuery.length))
     val focus = remember { FocusRequester() }
-    LaunchedEffect(query) { snapshotFlow { query.text.toString() }.collect { if (it != model.state.value.findQuery || model.state.value.matches.isEmpty()) model.find(it) } }
+    LaunchedEffect(query) { snapshotFlow { query.text.toString() }.collect { val (now, none) = current(); if (it != now || none) find(it) } }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Find", Modifier.width(NAME_WIDTH - 6.dp), color = colors.primary)
@@ -184,19 +190,19 @@ private fun FindBar(model: FileScreenModel, s: FileScreenModel.State) {
             modifier = Modifier.width(320.dp).focusRequester(focus).testTag("find").onPreviewKeyEvent { event ->
                 if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
-                    ComposeKey.Enter, ComposeKey.NumPadEnter -> model.findNext(if (event.isShiftPressed) -1 else +1)
-                    ComposeKey.DirectionDown -> model.findNext(+1)
-                    ComposeKey.DirectionUp -> model.findNext(-1)
-                    ComposeKey.Escape -> model.closeFind()
+                    ComposeKey.Enter, ComposeKey.NumPadEnter -> next(if (event.isShiftPressed) -1 else +1)
+                    ComposeKey.DirectionDown -> next(+1)
+                    ComposeKey.DirectionUp -> next(-1)
+                    ComposeKey.Escape -> close()
                     else -> return@onPreviewKeyEvent false
                 }
                 true
             },
         )
-        Text(s.findText, color = if (s.findText == "not found") colors.error else colors.onSurface)
-        LookButton("↑", { model.findNext(-1) }, enabled = s.matches.isNotEmpty())
-        LookButton("↓", { model.findNext(+1) }, enabled = s.matches.isNotEmpty())
-        LookButton("✕", model::closeFind)
+        Text(findText, color = if (findText == "not found") colors.error else colors.onSurface)
+        LookButton("↑", { next(-1) }, enabled = hasMatches)
+        LookButton("↓", { next(+1) }, enabled = hasMatches)
+        LookButton("✕", close)
     }
 }
 
@@ -230,4 +236,60 @@ private fun TextInput(value: String, onChange: (String) -> Unit, modifier: Modif
 internal fun homeShort(path: String): String {
     val home = System.getProperty("user.home")
     return if (path.startsWith(home)) "~" + path.removePrefix(home) else path
+}
+
+/**
+ * A text to read (see [TextViewModel]): the log, what a merge would do. In a fixed-width font, to
+ * select and copy; F7 (Ctrl+F) finds in it. In a window of its own.
+ */
+@Composable
+internal fun TextScreen(gui: Gui, model: TextViewModel, modifier: Modifier) {
+    val s by model.state.collectAsState()
+    val colors = MaterialTheme.colorScheme
+    val text = rememberTextFieldState(model.text, initialSelection = androidx.compose.ui.text.TextRange(if (model.fromEnd) model.text.length else 0))
+    val scroll = rememberScrollState()
+    var layout by remember { mutableStateOf<(() -> androidx.compose.ui.text.TextLayoutResult?)?>(null) }
+    val highlight = colors.tertiary.copy(alpha = 0.45f)
+    LaunchedEffect(s.found, s.findOpen) {
+        val found = s.found ?: return@LaunchedEffect
+        val result = layout?.invoke() ?: return@LaunchedEffect
+        val top = result.getLineTop(result.getLineForOffset(found.first)).toInt()
+        val bottom = result.getLineBottom(result.getLineForOffset(found.last)).toInt()
+        if (top < scroll.value || bottom > scroll.value + scroll.viewportSize) scroll.animateScrollTo((top - scroll.viewportSize / 3).coerceAtLeast(0))
+    }
+    // A log from its end: its latest lines in sight.
+    if (model.fromEnd) LaunchedEffect(Unit) { kotlinx.coroutines.delay(50); scroll.scrollTo(scroll.maxValue) }
+    Column(modifier.padding(horizontal = 8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(model.title, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(16.dp))
+            Text(model.info, color = colors.onSurfaceVariant, maxLines = 1)
+        }
+        if (s.findOpen) FindBar(s.findQuery, s.findText, s.matches.isNotEmpty(), { model.state.value.findQuery to model.state.value.matches.isEmpty() }, model::find, model::findNext, model::closeFind)
+        Box(Modifier.weight(1f).fillMaxWidth().border(1.dp, colors.outlineVariant, Look.corner)) {
+            BasicTextField(
+                text,
+                readOnly = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface, fontFamily = FontFamily.Monospace),
+                cursorBrush = SolidColor(Color.Transparent),
+                lineLimits = TextFieldLineLimits.MultiLine(),
+                scrollState = scroll,
+                onTextLayout = { getResult -> layout = getResult },
+                modifier = Modifier.fillMaxSize().padding(start = 8.dp, top = 6.dp, bottom = 6.dp, end = 14.dp).testTag("text view")
+                    .drawBehind {
+                        val found = s.found?.takeIf { s.findOpen } ?: return@drawBehind
+                        val result = layout?.invoke() ?: return@drawBehind
+                        if (found.last >= result.layoutInput.text.length) return@drawBehind
+                        clipRect { translate(0f, -scroll.value.toFloat()) { drawPath(result.getPathForRange(found.first, found.last + 1), highlight) } }
+                    },
+            )
+            VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(10.dp))
+        }
+        HorizontalDivider(Modifier.padding(top = 6.dp))
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            for (k in model.keys.filter { it.fKey != 10 }) LookButton(k.label, { gui.textAction(model, k.action) }, key = "F${k.fKey}")
+            Spacer(Modifier.weight(1f))
+            model.keys.firstOrNull { it.fKey == 10 }?.let { k -> LookButton(k.label, { gui.textAction(model, k.action) }, key = "F10") }
+        }
+    }
 }

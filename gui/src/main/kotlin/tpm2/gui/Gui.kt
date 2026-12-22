@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import tpm2.app.asBrowserLinks
 import tpm2.app.AppLog
+import tpm2.app.TextViewModel
 import tpm2.app.AppPorts
 import tpm2.app.AppSession
 import tpm2.app.CommandId
@@ -608,15 +609,44 @@ class Gui(
 
     /** Vault › Import: an export chosen (Bitwarden, Firefox, Chrome), what importing it will do shown first. */
     private fun import() {
+        submenuFlow.value = CommandId.IMPORT
+    }
+
+    /** Imports an export of [source]: chosen (the chooser says how to get it), what importing it would do shown first. */
+    private fun import(source: tpm2.app.ImportSource) {
         if (session.vault == null) return
         val home = java.io.File(System.getProperty("user.home"))
         val start = java.io.File(home, "Downloads").takeIf { it.isDirectory } ?: home
-        val path = chooseOpenFile("Import passwords: Bitwarden's .json or .csv export, Firefox's or Chrome's passwords .csv", start) ?: return
-        importFrom(path)
+        val path = chooseOpenFile("Import from ${source.title} · ${source.hint}", start) ?: return
+        importFrom(path, source)
     }
 
-    /** What importing the export at [path] will do: shown, to go ahead or not. */
-    internal fun importFrom(path: String) = run { previewImport(path)?.let { importFlow.value = it } }
+    /** What importing the export at [path] (of [source]; `null`: guessed) will do: shown, to go ahead or not. */
+    internal fun importFrom(path: String, source: tpm2.app.ImportSource? = null) = run { previewImport(path, source)?.let { importFlow.value = it } }
+
+    /** A submenu open (Import ▸), by the command it's of; `null`: none. */
+    private val submenuFlow = MutableStateFlow<CommandId?>(null)
+    val submenu: StateFlow<CommandId?> = submenuFlow.asStateFlow()
+
+    fun closeSubmenu() {
+        submenuFlow.value = null
+    }
+
+    /** Texts to read, each in a window of its own (the log; what a merge would do). */
+    private val textsFlow = MutableStateFlow<List<TextViewModel>>(emptyList())
+    val texts: StateFlow<List<TextViewModel>> = textsFlow.asStateFlow()
+
+    fun showText(model: TextViewModel) {
+        textsFlow.value = textsFlow.value + model
+    }
+
+    /** A key or button of a text's window. */
+    fun textAction(model: TextViewModel, action: TextViewModel.Action) {
+        when (action) {
+            TextViewModel.Action.FIND -> model.openFind()
+            TextViewModel.Action.CLOSE -> textsFlow.value = textsFlow.value - model
+        }
+    }
 
     /** The import's plan answered: go ahead, or not. */
     fun importAnswer(go: Boolean) {
@@ -740,7 +770,10 @@ class Gui(
             CommandId.VAULT_SETTINGS -> showSettings(SettingsPage.VAULT)
             CommandId.SETTINGS -> showSettings(SettingsPage.COMPUTER)
             CommandId.GENERATOR_SETTINGS -> showSettings(SettingsPage.GENERATOR)
-            CommandId.IMPORT -> import()
+            // Import ▸: its submenu, where the menu was.
+            CommandId.IMPORT -> submenuFlow.value = CommandId.IMPORT
+            CommandId.IMPORT_BITWARDEN, CommandId.IMPORT_FIREFOX, CommandId.IMPORT_CHROME -> import(tpm2.app.Commands.importSource(id)!!)
+            CommandId.SHOW_LOG -> showText(tpm2.app.TextViewModel.ofLog(tpm2.app.AppLog.file.toString(), { java.nio.file.Files.readString(tpm2.app.AppLog.file) }))
             CommandId.SAVE_AS -> run {
                 val (name, folder) = waitFor<Pair<String, String>?> { Ask.SaveAs(copyName, dataFolder.orEmpty(), it) } ?: return@run
                 saveAs(name, folder) ?: return@run

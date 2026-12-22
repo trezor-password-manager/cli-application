@@ -718,9 +718,32 @@ class GuiTest {
         waitForIdle()
         onNodeWithText("Merge with “Laptop”").assertExists()
         onNodeWithText("added here: Shop").assertExists()
+        // F3 Details: item by item, in a window of its own.
+        onNodeWithText("Details").performClick()
+        waitUntil(timeoutMillis = 5_000) { gui.texts.value.size == 1 }
+        assertTrue("NEW (1): added here" in gui.texts.value.single().text)
+        gui.textAction(gui.texts.value.single(), tpm2.app.TextViewModel.Action.CLOSE)
         (gui.ask.value as Ask.Merge).answer.complete(true)
         waitUntil(timeoutMillis = 5_000) { gui.session.list.value.items.any { it.title == "Shop" } }
         assertEquals("Merged from “Laptop”: 1 new", gui.message.value?.text)
+        gui.close()
+    }
+
+    @Test
+    fun importIsASubmenuAndTheLogCanBeRead() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        gui.command(tpm2.app.CommandId.IMPORT)
+        waitForIdle()
+        onNodeWithText("Firefox…").assertExists()
+        onNodeWithText("Chrome, Edge, Brave…").assertExists()
+        onNodeWithText("Bitwarden…").performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Escape) }
+        waitForIdle()
+        onNodeWithText("Firefox…").assertDoesNotExist()
+        gui.command(tpm2.app.CommandId.SHOW_LOG)
+        waitUntil(timeoutMillis = 5_000) { gui.texts.value.size == 1 }
+        assertEquals("Log", gui.texts.value.single().title)
+        assertTrue(gui.texts.value.single().fromEnd)
         gui.close()
     }
 
@@ -1169,6 +1192,14 @@ class GuiTest {
             scene.close()
         }
         picture("main")
+        run {
+            val text = tpm2.app.TextViewModel("Merge with “belt2”", "“belt2” is another vault of the same seed …\n\nNEW (2): added here\n  Pass  Shop · me   there 2026-12-20 10:00\n  Pass  Bank · me   there 2026-12-21 11:00\n\nALREADY HERE (1): the same title, username and kind (or import): left out\n  Pass  GitHub · pavel   there 2026-12-01 09:00, here 2026-12-10 08:00   URLs, password? (?: protected there, not told without the Trezor)\n", "another vault of the same seed")
+            text.openFind(); text.find("bank")
+            val scene = ImageComposeScene(1100, 500) { androidx.compose.material3.MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme()) { androidx.compose.material3.Surface { TextScreen(gui, text, androidx.compose.ui.Modifier) } } }
+            repeat(3) { scene.render(it * 16_000_000L) }
+            Path.of("screenshots").createDirectories().resolve("text-view.png").writeBytes(scene.render(1_000_000_000L).encodeToData()!!.bytes)
+            scene.close()
+        }
         runBlocking { gui.run { showType(ItemKind.LOGIN) }.join() }
         picture("type-passwords")
         runBlocking { gui.run { showType(null) }.join() }

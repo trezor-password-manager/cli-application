@@ -93,7 +93,7 @@ fun Dialogs(gui: Gui) {
         is Ask.Confirm -> ConfirmDialog(shown)
         is Ask.SaveAs -> SaveAsDialog(shown)
         is Ask.MergeFrom -> MergeFromDialog(shown)
-        is Ask.Merge -> MergeDialog(shown)
+        is Ask.Merge -> MergeDialog(shown, gui)
         null -> busy?.let { BusyDialog(gui, it) }
     }
     if (ask == null && busy == null) {
@@ -297,7 +297,7 @@ private fun MergeFromDialog(ask: Ask.MergeFrom) {
 
 /** Vault › Merge with vault, a copy chosen (see [tpm2.app.MergeModel]): a box per group to merge or not. */
 @Composable
-private fun MergeDialog(ask: Ask.Merge) {
+private fun MergeDialog(ask: Ask.Merge, gui: Gui) {
     val model = ask.model
     val chosen by model.state.collectAsState()
     var help by remember(ask) { mutableStateOf(false) }
@@ -308,6 +308,7 @@ private fun MergeDialog(ask: Ask.Merge) {
         onDismiss = { ask.answer.complete(false) },
         keys = listOf(
             DialogKey("F1", "Help") { help = !help },
+            DialogKey("F3", "Details") { gui.showText(model.report()) },
             DialogKey("Esc", "Cancel") { ask.answer.complete(false) },
             DialogKey("Enter", "Merge", primary = true, positive = true, enabled = chosen.isNotEmpty()) { merge() },
         ),
@@ -317,6 +318,7 @@ private fun MergeDialog(ask: Ask.Merge) {
             when (event.key) {
                 ComposeKey.F1 -> help = !help
                 ComposeKey.F2 -> merge()
+                ComposeKey.F3 -> gui.showText(model.report())
                 ComposeKey.F10 -> ask.answer.complete(false)
                 else -> return@LookDialog false
             }

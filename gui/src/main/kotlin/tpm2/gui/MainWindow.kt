@@ -155,6 +155,20 @@ fun ApplicationScope.MainWindow(gui: Gui) {
         // Once the window shows: the vault, whose Trezor prompts it shows.
         LaunchedEffect(Unit) { gui.start() }
     }
+    // Texts to read (the log, what a merge would do): a window each.
+    val texts by gui.texts.collectAsState()
+    for (text in texts) {
+        key(text) {
+            Window(
+                onCloseRequest = { gui.textAction(text, tpm2.app.TextViewModel.Action.CLOSE) },
+                title = text.title + " · Trezor Password Manager",
+                state = androidx.compose.ui.window.rememberWindowState(width = 1000.dp, height = 720.dp),
+                onPreviewKeyEvent = { event -> textKey(gui, text, event) },
+            ) {
+                Themed(gui) { TextScreen(gui, text, Modifier.fillMaxSize().padding(top = 4.dp)) }
+            }
+        }
+    }
     // A file's screen, detached (F9 To Window): a window of its own.
     val fileShown by gui.file.collectAsState()
     val detached by gui.fileDetached.collectAsState()
@@ -185,6 +199,19 @@ private fun Themed(gui: Gui, content: @Composable () -> Unit) {
             Scaled { Surface(Modifier.fillMaxSize()) { content() } }
         }
     }
+}
+
+/** A key for a text's window: F7 (Ctrl+F) Find, Esc closes the find bar, then (as F10) the window. */
+private fun textKey(gui: Gui, model: tpm2.app.TextViewModel, event: KeyEvent): Boolean {
+    if (event.type != KeyEventType.KeyDown) return false
+    val action = when {
+        event.key == ComposeKey.Escape && model.state.value.findOpen -> return true.also { model.closeFind() }
+        event.key == ComposeKey.Escape || event.key == ComposeKey.F10 -> tpm2.app.TextViewModel.Action.CLOSE
+        event.key == ComposeKey.F7 || (event.isCtrlPressed && event.key == ComposeKey.F) -> tpm2.app.TextViewModel.Action.FIND
+        else -> return false
+    }
+    gui.textAction(model, action)
+    return true
 }
 
 /** A key for the file's screen: its F-keys, and Esc (as F10). Others go to the fields. */
@@ -227,6 +254,12 @@ fun MainContent(gui: Gui, listFocused: (Boolean) -> Unit = {}) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 MenuBar(gui, state)
+                // A submenu (Import ▸): beside the menu it's in.
+                val submenu by gui.submenu.collectAsState()
+                submenu?.let { parent ->
+                    val at = with(LocalDensity.current) { IntOffset(170.dp.roundToPx(), 110.dp.roundToPx()) }
+                    PointMenu(at, gui::closeSubmenu, Commands.submenu(parent, state).toPointItems(gui::command))
+                }
                 // Another vault, or none: the file shown goes.
                 LaunchedEffect(opened.id, opened.open) { gui.vaultShown(opened.id, opened.open) }
                 val fileShown by gui.file.collectAsState()
