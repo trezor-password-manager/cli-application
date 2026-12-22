@@ -1,35 +1,4 @@
 
-//in multiselection add deselect all, allow select range with shift
-
-//in gui allow to drag column widths, remember it as window position
-
-//remove f6 filter from gui ( we have it in menu )
-
-//in tools, this computer add checkbox "search match whole words only" and search in previous versions
-
-
-
-//in edit, add purge versions (between pgupdown) it would create new record from last version and trash current one
-//
-// rename "delete" to "trash", when in reveal in trash, rename delete to delete for good, remove edit
-
-// add small clear button inside search textfield in gui only
-
-//in vault make new menu entry save as, which would create copy of whole vault, we use same trezor here, so no re-crypting
-
-
-====================================================================
-//open vault should show date created and changed. path as last column which can stretch then
-// can be improved
-
-in vault add new entry "merge with vault" so user can select another vault and, which should show how many new items, how may updates and deletes, updates should honor timestamps, user should
-choose for each group (new, update, delete) what should be merged
-
-//add "clone" button to items (except files) only in edit dialogs, which create new item from opened, without versions
-//add copy username to f buttons in, it is already in right click, so we are consistent
-
-date in main list - user should be able to switch it to last used date, so when used often items come on top, it can go either to
-table header as dropdown which would be ok in gui, but ugly in tui and tools this computer
 
 if there is totp, we should show it in browser (add new "code" button with countdown timer)
 
