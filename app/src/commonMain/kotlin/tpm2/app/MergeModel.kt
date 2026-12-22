@@ -13,7 +13,7 @@ import tpm2.vault.MergePlan
  * [chosen].
  */
 class MergeModel(val copy: VaultCopy, val plan: MergePlan) {
-    enum class Action { HELP, MERGE, CANCEL }
+    enum class Action { HELP, MERGE, DETAILS, CANCEL }
 
     /** A group as shown: how many, which (the first few names), what merging it does. */
     data class Row(val group: MergeGroup, val count: Int, val names: String, val does: String, val checked: Boolean) {
@@ -62,6 +62,7 @@ class MergeModel(val copy: VaultCopy, val plan: MergePlan) {
         get() = listOfNotNull(
             FormKey(Action.HELP, 1, "Help"),
             if (canMerge) FormKey(Action.MERGE, 2, "Merge") else null,
+            FormKey(Action.DETAILS, 3, "Details"),
             FormKey(Action.CANCEL, 10, "Cancel"),
         )
 
@@ -78,6 +79,38 @@ class MergeModel(val copy: VaultCopy, val plan: MergePlan) {
             "moved to the trash here (restore them from there, or delete them for good).\n" +
             "The other vault isn't changed. A copy needs no confirmation on the Trezor; another vault\n" +
             "of the seed is opened with its own key: the Trezor confirms once."
+
+    /** F3 Details: what merging does, item by item, as a text to read (find in it). */
+    fun report(): TextViewModel = TextViewModel("Merge with “$name”", reportText(), if (plan.otherVault) "another vault of the same seed" else "a copy of this vault")
+
+    private fun reportText(): String = buildString {
+        fun date(t: Long?) = if (t == null || t <= 0) "" else formatTime(t)
+        fun line(i: tpm2.vault.MergeItem, here: Boolean = false) {
+            append("  ").append(ItemText.type(i.kind).padEnd(5)).append(' ').append(i.title)
+            if (i.username.isNotEmpty()) append(" · ").append(i.username)
+            if (i.changed > 0) append("   there ").append(date(i.changed))
+            if (here && i.hereChanged != null) append(", here ").append(date(i.hereChanged))
+            if (i.differs.isNotEmpty()) append("   ").append(i.differs)
+            append('\n')
+        }
+        append(if (plan.otherVault) "“$name” is another vault of the same seed: its items aren't this vault's\n" +
+            "(they have their own identity), so none is updated or deleted the first time; those already\n" +
+            "here by title, username and kind (or the same import) are left out.\n\n"
+        else "“$name” is a copy of this vault: items match by identity.\n\n")
+        for (g in MergeGroup.entries) {
+            val items = plan.items[g].orEmpty()
+            append("${g.title.uppercase()} (${items.size}): ${does(g)}\n")
+            items.forEach { line(it) }
+            append('\n')
+        }
+        append("KEPT (${plan.keptItems.size}): changed there, and here later: they stay as they are here\n")
+        plan.keptItems.forEach { line(it, here = true) }
+        if (plan.otherVault) {
+            append("\nALREADY HERE (${plan.alreadyHereItems.size}): the same title, username and kind (or import): left out\n")
+            plan.alreadyHereItems.forEach { line(it, here = true) }
+            plan.onlyHere?.let { append("\nONLY HERE: ${Commands.itemsText(it)} this vault has that “$name” hasn't.\n") }
+        }
+    }
 
     private fun does(group: MergeGroup) = when (group) {
         MergeGroup.NEW -> "added here"

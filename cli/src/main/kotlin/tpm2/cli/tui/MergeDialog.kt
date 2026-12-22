@@ -45,6 +45,7 @@ internal class MergeDialog(private val model: MergeModel) : ResultDialog<Boolean
         when (action) {
             MergeModel.Action.HELP -> TextDialog("Help: merging", Label(model.help)).showDialog(textGUI as WindowBasedTextGUI)
             MergeModel.Action.MERGE -> if (model.canMerge) finish(true)
+            MergeModel.Action.DETAILS -> TextViewDialog(model.report()).showDialog(textGUI as WindowBasedTextGUI)
             MergeModel.Action.CANCEL -> cancel()
         }
     }

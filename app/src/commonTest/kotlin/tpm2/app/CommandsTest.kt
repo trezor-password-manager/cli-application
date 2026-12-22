@@ -50,6 +50,11 @@ class CommandsTest {
         assertEquals("F3  Ctrl+C", copy.shortcut)
         // A seed isn't copied; a file is exported.
         assertFalse(Commands.menu(MenuId.ITEM, open.copy(selected = ItemKind.SEED)).filterIsInstance<MenuLine.Item>().single { it.command.id == CommandId.COPY_PASSWORD }.enabled)
+        // Import ▸: a submenu of where from.
+        assertTrue(Commands.hasSubmenu(CommandId.IMPORT))
+        assertEquals(listOf("Bitwarden…", "Firefox…", "Chrome, Edge, Brave…"), Commands.submenu(CommandId.IMPORT, open).filterIsInstance<MenuLine.Item>().map { it.label })
+        assertEquals(ImportSource.FIREFOX, Commands.importSource(CommandId.IMPORT_FIREFOX))
+        assertTrue(Commands.menu(MenuId.VAULT, open).filterIsInstance<MenuLine.Item>().none { it.command.parent != null }, "not in the menu itself")
         val fileMenu = Commands.menu(MenuId.ITEM, open.copy(selected = ItemKind.FILE)).filterIsInstance<MenuLine.Item>()
         assertEquals(listOf("Open", "Export…"), fileMenu.take(2).map { it.label })
         assertTrue(fileMenu[1].enabled)
@@ -64,7 +69,7 @@ class CommandsTest {
     @Test
     fun newIsAMenuOfItsOwnAndTheSettingsAreWindowsInTools() {
         assertEquals(listOf("Password…", "Card…", "Seed…", "File…"), Commands.menu(MenuId.NEW, open).map { (it as MenuLine.Item).label })
-        assertEquals(listOf("This computer…", "Password generator…", "Sync places…"), Commands.menu(MenuId.TOOLS, open).map { (it as MenuLine.Item).label })
+        assertEquals(listOf("This computer…", "Password generator…", "Sync places…", "-", "Show the log"), Commands.menu(MenuId.TOOLS, open).map { (it as? MenuLine.Item)?.label ?: "-" })
         assertEquals(listOf(MenuId.VAULT, MenuId.NEW, MenuId.ITEM, MenuId.VIEW, MenuId.TOOLS, MenuId.HELP), MenuId.entries)
         assertEquals(CommandId.NEW, Commands.forKey(Key.F(7), open, inList = false))
     }

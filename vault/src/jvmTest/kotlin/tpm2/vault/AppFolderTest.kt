@@ -137,6 +137,10 @@ class AppFolderTest {
             assertEquals(before + 1, device.confirmations, "opening it: its own key")
             assertEquals(listOf("Bank", "bank.txt", "gh.txt", "Wifi"), plan.items.getValue(MergeGroup.NEW).map { it.title })
             assertEquals(1, plan.alreadyHere, "GitHub: already here")
+            assertEquals("GitHub", plan.alreadyHereItems.single().title)
+            assertTrue("password" in plan.alreadyHereItems.single().differs, plan.alreadyHereItems.single().differs)
+            assertEquals(0, plan.onlyHere, "nothing only here: GitHub is there too")
+            assertTrue(plan.otherVault)
             assertEquals(4, main.merge(plan, setOf(MergeGroup.NEW), other, here))
 
             assertEquals(Secret("pin", note = "codes"), main.reveal(bank).latest.secret, "its key is the seed's")
