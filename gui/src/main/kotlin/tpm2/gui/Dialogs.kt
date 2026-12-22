@@ -255,7 +255,7 @@ private fun MergeFromDialog(ask: Ask.MergeFrom) {
     var selected by remember(ask) { mutableStateOf(0) }
     val choose = { ask.copies.getOrNull(selected)?.let { ask.answer.complete(MergePick.Copy(it)) } }
     val elsewhere = {
-        chooseFolder("Folder with a copy of this vault", java.io.File(System.getProperty("user.home")))
+        chooseFolder("Folder with a vault to merge", java.io.File(System.getProperty("user.home")))
             ?.let { ask.answer.complete(MergePick.Folder(it)) }
     }
     LookDialog(
@@ -277,7 +277,7 @@ private fun MergeFromDialog(ask: Ask.MergeFrom) {
             true
         },
     ) {
-        Text(if (ask.copies.isEmpty()) "No copy of this vault (Vault › Save as) in the recent folders." else "Merge which copy of this vault into it?")
+        Text(if (ask.copies.isEmpty()) "No copy of this vault (Vault › Save as), nor another vault of its seed, in the recent folders." else "Merge which vault into this one?")
         Spacer(Modifier.height(10.dp))
         ask.copies.forEachIndexed { i, copy ->
             Row(
@@ -287,6 +287,7 @@ private fun MergeFromDialog(ask: Ask.MergeFrom) {
                     .padding(horizontal = 6.dp, vertical = 3.dp),
             ) {
                 Text(copy.label.ifEmpty { copy.id.take(8) }, Modifier.width(200.dp), color = colors.onSurface)
+                Text(copy.kind, Modifier.width(90.dp), color = if (copy.copy) colors.onSurfaceVariant else colors.primary)
                 Text(copy.changed?.let { tpm2.app.formatTime(it) }.orEmpty(), Modifier.width(150.dp), color = colors.onSurfaceVariant)
                 Text(homeShort(copy.folder), color = palette().url, maxLines = 1)
             }

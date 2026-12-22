@@ -764,7 +764,7 @@ class Gui(
             is MergePick.Folder -> {
                 val found = mergeCopies(listOf(pick.path), withOwn = false) ?: return
                 when (found.size) {
-                    0 -> return notices.problem(Exception("No copy of this vault in ${pick.path}.\n\nOnly copies made with Vault › Save as (or copies of those) can be merged."))
+                    0 -> return notices.problem(Exception("No vault to merge in ${pick.path}.\n\nCopies of this vault (Vault › Save as, or copies of those) and other vaults of its seed can be merged."))
                     1 -> found.single()
                     else -> (waitFor<MergePick?> { Ask.MergeFrom(found, elsewhere = false, it) } as? MergePick.Copy)?.copy ?: return
                 }
