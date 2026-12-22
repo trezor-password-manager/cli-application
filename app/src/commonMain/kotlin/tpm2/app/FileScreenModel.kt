@@ -62,6 +62,8 @@ class FileScreenModel(private val session: AppSession, file: FileEntry, private 
     }
 
     private val stateFlow = MutableStateFlow(State(file))
+    /** Opened editable (F4 in the list): Cancel closes it, not back to reading. */
+    private var openedEditing = false
     val state: StateFlow<State> = stateFlow.asStateFlow()
     private val now get() = stateFlow.value
     private var bom = false
@@ -105,7 +107,10 @@ class FileScreenModel(private val session: AppSession, file: FileEntry, private 
                 content.fill(0)
             }
         }
-        if (edit) edit()
+        if (edit) {
+            openedEditing = true
+            edit()
+        }
         return true
     }
 
@@ -174,6 +179,7 @@ class FileScreenModel(private val session: AppSession, file: FileEntry, private 
         if (s.title.trim() != file.name || s.note.trim() != file.publicNote) {
             file = session.editFile(file, s.title.trim(), s.note.trim()) ?: return false
         }
+        openedEditing = false // read now: Cancel closes it from here
         stateFlow.value = now.copy(file = file, title = file.name, note = file.publicNote, editing = false, status = session.fileStatus(file))
         session.notices.info("Saved “${file.name}”.")
         return true
@@ -182,9 +188,12 @@ class FileScreenModel(private val session: AppSession, file: FileEntry, private 
     /** What to ask before [cancel] (editing, with a change); `null`: nothing. */
     val cancelQuestion: String? get() = if (now.editing && now.changed) "Discard the changes to “${now.file.name}”?" else null
 
-    /** F10: editing, back to reading (the changes dropped: ask [cancelQuestion] first); reading, closes it. */
+    /**
+     * F10: editing, back to reading (the changes dropped: ask [cancelQuestion] first); reading, or
+     * opened editable, closes it.
+     */
     fun cancel() {
-        stateFlow.value = if (now.editing) revert().copy(editing = false) else now.copy(done = true)
+        stateFlow.value = if (now.editing && !openedEditing) revert().copy(editing = false) else revert().copy(editing = false, done = true)
     }
 
     /** Closes it (its window closed, the vault locked): a change dropped. */
@@ -199,7 +208,7 @@ class FileScreenModel(private val session: AppSession, file: FileEntry, private 
 
     /** F6: what to ask first, if the file where it came from changed since: import that one again? */
     val reimportQuestion: String? get() = if (now.status == FileStatus.CHANGED) {
-        "“${now.file.path}” changed since it was imported.\nImport it again? (No: choose another file.)"
+        "“${now.file.path}” differs from the vault’s\n(changed since imported, or edited here).\nImport it again? (No: choose another file.)"
     } else {
         null
     }

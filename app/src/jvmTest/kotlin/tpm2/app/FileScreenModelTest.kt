@@ -80,7 +80,7 @@ class FileScreenModelTest {
         val again = FileScreenModel(session, file)
         assertTrue(again.open())
         assertEquals(FileStatus.CHANGED, again.state.value.status)
-        assertTrue(again.reimportQuestion!!.contains("changed since it was imported"))
+        assertTrue(again.reimportQuestion!!.contains("differs from the vault"))
         assertTrue(again.reimport(null))
         assertNotEquals(file.id, again.state.value.file.id, "a new content, a new ID")
         assertEquals(FileStatus.SAME, again.state.value.status)
@@ -127,7 +127,9 @@ class FileScreenModelTest {
         assertNotEquals(file.id, saved.id, "a new content, a new ID")
         assertEquals("Server notes" to "for the server", saved.name to saved.publicNote)
         assertEquals(owner, saved.entryId, "still attached")
-        assertEquals(FileStatus.UNKNOWN, model.state.value.status, "the file there isn't offered to replace it")
+        assertEquals(FileStatus.CHANGED, model.state.value.status, "the file there differs now")
+        val expected = java.security.MessageDigest.getInstance("SHA-256").digest("\uFEFFone\r\nthree\r\n".toByteArray()).joinToString("") { "%02x".format(it) }
+        assertEquals(expected, saved.sha256, "the new content's checksum")
         assertFalse(model.state.value.changed)
         assertFalse(model.state.value.editing)
         assertEquals("Saved “Server notes”.", ports.said.last())
@@ -150,6 +152,8 @@ class FileScreenModelTest {
         assertEquals("1 B", model.state.value.info)
         model.setText("typed") // not shown: no text to change
         assertEquals("", model.state.value.text)
+        model.cancel() // opened editable (F4 in the list): Cancel closes it
+        assertTrue(model.state.value.done)
         val bin = session.addFile(dir.resolve("data.dat").also { Files.write(it, byteArrayOf(1, 0, 2)) }.toString())!!
         val decrypted = FileScreenModel(session, bin)
         assertTrue(decrypted.open())
@@ -169,6 +173,9 @@ class FileScreenModelTest {
         model.setNote("scan, 2026")
         assertTrue(model.save())
         assertEquals(file.id, model.state.value.file.id, "the content unchanged: the same ID")
+        model.edit()
+        model.cancel()
+        assertFalse(model.state.value.done, "edited after reading: Cancel goes back to it")
         assertEquals("Passport" to "scan, 2026", session.vault!!.file(file.id).let { it.name to it.publicNote })
 
         assertTrue(model.delete())

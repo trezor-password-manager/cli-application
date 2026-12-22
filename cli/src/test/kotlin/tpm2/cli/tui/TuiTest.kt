@@ -1033,10 +1033,11 @@ class TuiTest {
             Thread.sleep(200)
         }
         terminal.addInput(KeyStroke(KeyType.Enter))
-        val changed = waitFor(terminal) { "F3 Export" in it && "changed since imported" in it }
+        val changed = waitFor(terminal) { "F3 Export" in it && "differs from the vault" in it }
         assertTrue(changed.lines().any { "Belongs to" in it && "Prod API" in it } && "<Prod API>" !in changed, "opened from the item: just its title\n$changed")
         assertTrue(changed.lines().any { "Imported from" in it && "cert.pem" in it }, changed)
         assertTrue(changed.lines().any { it.startsWith("│ CERT 1 ") }, "the vault's text\n$changed")
+        assertTrue(changed.lines().any { "SHA-256" in it && Regex("[0-9a-f]{32}").containsMatchIn(it) }, "the checksum\n$changed")
         for (k in listOf("F1 Help", "F3 Export", "F4 Edit", "F5 Restore", "F6 Re-import", "F8 Trash", "F10 Close")) assertTrue(k in changed, "$k\n$changed")
         terminal.addInput(KeyStroke(KeyType.F1))
         val help = waitFor(terminal) { "Help: File" in it }
@@ -1103,9 +1104,7 @@ class TuiTest {
         // F4 in the list: the same screen, editable at once.
         terminal.addInput(KeyStroke(KeyType.F4))
         waitFor(terminal) { "(editing)" in it && "gamma alpha" in it && "F2 Save" in it }
-        terminal.addInput(KeyStroke(KeyType.F10)) // nothing changed: reading
-        waitFor(terminal) { "(editing)" !in it && "F3 Export" in it }
-        terminal.addInput(KeyStroke(KeyType.F10))
+        terminal.addInput(KeyStroke(KeyType.F10)) // opened editable: one F10 closes it
         waitFor(terminal) { "F10 Quit" in it && "notes.txt" in it }
         terminal.addInput(KeyStroke(KeyType.F10))
         ui.join(5000)
@@ -1138,10 +1137,8 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.F4)) // its screen, editable at once
         val loose = waitFor(terminal) { "loose.txt (editing)" in it }
         assertTrue("Belongs to" !in loose, "a file of its own\n$loose")
-        terminal.addInput(KeyStroke(KeyType.Escape)) // nothing changed: back to reading
-        waitFor(terminal) { "F3 Export" in it }
-        terminal.addInput(KeyStroke(KeyType.Escape))
-        waitFor(terminal) { "F3 Export" !in it }
+        terminal.addInput(KeyStroke(KeyType.Escape)) // opened editable: closed at once
+        waitFor(terminal) { "F3 Export" !in it && "F10 Cancel" !in it }
         repeat(5) { terminal.addInput(KeyStroke(KeyType.Backspace)) }
         type(terminal, "cert")
         waitFor(terminal) { "1 of 3" in it && "cert.pem" in it }
