@@ -457,6 +457,20 @@ class GuiTest {
     }
 
     @Test
+    fun theDateCanBeWhenLastUsed() = runComposeUiTest {
+        val gui = started()
+        setContent { MainContent(gui) }
+        waitForIdle()
+        onNodeWithText("Modified ▼").assertExists()
+        gui.command(tpm2.app.CommandId.LIST_BY_USE)
+        waitUntil(timeoutMillis = 5_000) { gui.session.list.value.byUse }
+        waitForIdle()
+        onNodeWithText("Used ▼").assertExists()
+        gui.command(tpm2.app.CommandId.LIST_BY_USE)
+        waitUntil(timeoutMillis = 5_000) { !gui.session.list.value.byUse }
+    }
+
+    @Test
     fun aRightClickOnARowShowsItsMenu() = runComposeUiTest {
         val gui = started()
         setContent { MainContent(gui) }

@@ -133,6 +133,7 @@ fun ComputerSettingsWindow(gui: Gui, model: ComputerSettingsModel) {
     SettingsDialog("This computer", model.keys, gui::computerSettingsAction, { gui.computerSettingsAction(ComputerSettingsModel.Action.CANCEL) }) {
         CheckRow("Privacy mode", s.on(ComputerSettingsModel.Switch.PRIVACY)) { model.set(ComputerSettingsModel.Switch.PRIVACY, it) }
         CheckRow("Show the time in the list", s.on(ComputerSettingsModel.Switch.SHOW_TIME)) { model.set(ComputerSettingsModel.Switch.SHOW_TIME, it) }
+        CheckRow("Date: last used", s.on(ComputerSettingsModel.Switch.LIST_BY_USE)) { model.set(ComputerSettingsModel.Switch.LIST_BY_USE, it) }
         CheckRow("Show details under the list", s.on(ComputerSettingsModel.Switch.SHOW_DETAILS)) { model.set(ComputerSettingsModel.Switch.SHOW_DETAILS, it) }
         CheckRow("Search whole words only", s.on(ComputerSettingsModel.Switch.SEARCH_WHOLE_WORDS)) { model.set(ComputerSettingsModel.Switch.SEARCH_WHOLE_WORDS, it) }
         CheckRow("Search previous versions too", s.on(ComputerSettingsModel.Switch.SEARCH_HISTORY)) { model.set(ComputerSettingsModel.Switch.SEARCH_HISTORY, it) }
