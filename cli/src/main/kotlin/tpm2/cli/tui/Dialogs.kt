@@ -127,11 +127,13 @@ internal abstract class ResultDialog<T : Any>(title: String) : DialogWindow(titl
 
     /** F10 or Esc: closes without a result; with [confirmDiscard], asks first if a field was changed. */
     protected fun cancel() {
+        if (mayDiscard()) close()
+    }
+
+    /** Whether what was changed may go: nothing was, or the user says so (with [confirmDiscard]). */
+    protected fun mayDiscard(): Boolean {
         val gui = textGUI as? WindowBasedTextGUI
-        if (confirmDiscard && gui != null && changed() &&
-            !confirm(gui, "Discard changes?", "Close without saving what you changed?")
-        ) return
-        close()
+        return !(confirmDiscard && gui != null && changed()) || confirm(gui, "Discard changes?", "Close without saving what you changed?")
     }
 
     /** Takes [fields]' current values as their unchanged ones, e.g. after the dialog itself filled them in. */
@@ -773,6 +775,10 @@ internal class FileDialog(
 ) : ResultDialog<Unit>("Edit file") {
     override val confirmDiscard = true
 
+    /** F7: closed to show the file as text next. */
+    var viewNext = false
+        private set
+
     private val place = Label("").setForegroundColor(Colors.url)
     private val sha = Label("")
     private val status = Label("")
@@ -848,6 +854,12 @@ internal class FileDialog(
                 if (question != null && !confirmDelete(textGUI as WindowBasedTextGUI, "Delete for good", question)) return
                 model.delete()
             }
+            FileFormModel.Action.VIEW -> {
+                // Asks first if the title or note was changed.
+                if (!mayDiscard()) return
+                viewNext = true
+                return close()
+            }
             FileFormModel.Action.CANCEL -> return cancel()
         }
         draw()
@@ -879,6 +891,7 @@ internal class FileDialog(
                 "F4" to "re-import: a file you choose becomes the content",
                 "F5" to "restore: decrypt it back to where it came from (confirm)",
                 "F6" to "update: import the changed file there again",
+                "F7" to "view: shown as text (decrypted into memory), to edit too",
                 "F8" to "to the trash; there, delete it for good (asks first)",
                 "F10, Esc" to "close",
             ), keys = true))
