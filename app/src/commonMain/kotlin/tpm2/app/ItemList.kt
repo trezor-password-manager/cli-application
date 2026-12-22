@@ -62,10 +62,13 @@ val NEWEST_FIRST: Comparator<Entry> = compareByDescending<Entry> { it.modified }
 /** A file's field holding its size as shown ("1.5 MB"), when it's a row of the list. */
 const val FILE_SIZE_FIELD = "size"
 
-/** A file as a row of the list: an entry of kind [ItemKind.FILE], its size in [FILE_SIZE_FIELD]. */
+/** A file's field holding the SHA-256 of its content (hex), when it's a row of the list; absent: not known. */
+const val FILE_SHA_FIELD = "sha256"
+
+/** A file as a row of the list: an entry of kind [ItemKind.FILE], its size in [FILE_SIZE_FIELD], its checksum in [FILE_SHA_FIELD]. */
 fun FileEntry.asItem(): Entry = Entry(
     id, name, "", "", publicNote, added, added, versions = 0, kind = ItemKind.FILE,
-    fields = mapOf(FILE_SIZE_FIELD to formatSize(size)), trashed = trashed,
+    fields = mapOf(FILE_SIZE_FIELD to formatSize(size)) + listOfNotNull(sha256?.let { FILE_SHA_FIELD to it }), trashed = trashed,
 )
 
 /** A size for people: "512 B", "1.5 kB", "3.2 MB", "1.0 GB". */

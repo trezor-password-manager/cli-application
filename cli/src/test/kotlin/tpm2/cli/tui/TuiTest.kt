@@ -1087,6 +1087,7 @@ class TuiTest {
         openFromDialog(terminal)
         val list = waitFor(terminal) { "notes.txt" in it && "F2 Open" in it }
         assertTrue("F2 Open" in list, list)
+        assertTrue(list.lines().any { "SHA-256" in it && Regex("[0-9a-f]{20}").containsMatchIn(it) }, "the details: its checksum\n$list")
         terminal.addInput(KeyStroke(KeyType.Enter))
         val shown = waitFor(terminal) { "F4 Edit" in it && "alpha" in it }
         assertTrue(shown.lines().any { it.startsWith("│ beta ") } && "2 lines · 11 B" in shown, shown)
@@ -1099,6 +1100,14 @@ class TuiTest {
         terminal.addInput(KeyStroke(KeyType.F2))
         val saved = waitFor(terminal) { "F4 Edit" in it && "gamma alpha" in it && "(editing)" !in it }
         assertTrue("xgamma" !in saved, saved)
+        // F7 Find: the count, the match selected; Esc closes the bar, not the screen.
+        terminal.addInput(KeyStroke(KeyType.F7))
+        waitFor(terminal) { it.lines().any { l -> "Find" in l && "Enter: next" in l } }
+        "BETA".forEach { terminal.addInput(KeyStroke(it, false, false)) }
+        val found = waitFor(terminal) { "1 of 1" in it }
+        assertEquals(Colors.textSelectionBackground, cellAt(terminal, found, "beta").backgroundColor, "the match selected\n$found")
+        terminal.addInput(KeyStroke(KeyType.Escape))
+        waitFor(terminal) { "1 of 1" !in it && "F3 Export" in it }
         terminal.addInput(KeyStroke(KeyType.F10))
         waitFor(terminal) { "F10 Quit" in it && "notes.txt" in it }
         // F4 in the list: the same screen, editable at once.

@@ -46,6 +46,15 @@ internal class FileScreenDialog(
     private var ownerButton: KeyButton? = null
     private val box = EditField(TerminalSize(40, 10), model.state.value.text, TextBox.Style.MULTI_LINE)
     private val notShown = hint("")
+    private val findField = EditField(TerminalSize(30, 1))
+    private val findCount = Label("").setForegroundColor(Colors.title)
+    /** F7, Ctrl+F: what to find, how many there are; ↓ ↑ (Enter) the next, the one before; Esc closes it. */
+    private val findBar = Panel(LinearLayout(Direction.HORIZONTAL).setSpacing(1)).apply {
+        addComponent(fieldName("Find", Colors.title))
+        addComponent(findField)
+        addComponent(findCount)
+        addComponent(hint(" ↓ Enter: next  ↑: previous  Esc: close"))
+    }
     private val info = Label("").setForegroundColor(Colors.hint)
     private val error = ErrorLabel()
 
@@ -87,6 +96,7 @@ internal class FileScreenDialog(
                     }
                 }, FILL)
                 addComponent(EmptySpace(TerminalSize(1, 1)))
+                addComponent(findBar)
                 if (s.notShown == null) {
                     addComponent(box, LinearLayout.createLayoutData(LinearLayout.Alignment.Fill, LinearLayout.GrowPolicy.CanGrow))
                 } else {
@@ -97,7 +107,20 @@ internal class FileScreenDialog(
                 addComponent(error)
             },
         )
+        findField.setTextChangeListener { text, byUser ->
+            if (byUser) {
+                model.find(text)
+                showFound()
+                draw()
+            }
+        }
+        findBar.setVisible(false)
         draw()
+    }
+
+    /** The match shown selected in the text, in sight. */
+    private fun showFound() {
+        model.state.value.found?.let { box.selectRange(it) }
     }
 
     private fun draw() {
@@ -117,6 +140,8 @@ internal class FileScreenDialog(
         })
         s.owner?.let { ownerButton?.text = it }
         notShown.text = s.notShownText
+        findBar.setVisible(s.findOpen)
+        findCount.text = s.findText
         info.text = s.info
         error.text = s.error.orEmpty()
         setKeys(*model.keys.map { key ->
@@ -124,13 +149,28 @@ internal class FileScreenDialog(
         }.toTypedArray())
     }
 
-    /** Esc: as F10 (Cancel editing, or Close). */
+    /** Esc: as F10 (Cancel editing, or Close), or the find bar closed; Ctrl+F: Find; in the find field, ↓ ↑ Enter go through the matches. */
     override fun handleInput(key: KeyStroke): Boolean {
-        if (key.keyType == KeyType.Escape) {
-            press(FileScreenModel.Action.CLOSE)
-            return true
+        val inFind = focusedInteractable === findField
+        when {
+            key.keyType == KeyType.Escape && model.state.value.findOpen -> {
+                model.closeFind()
+                draw()
+                if (model.state.value.notShown == null) box.takeFocus()
+            }
+            key.keyType == KeyType.Escape -> press(FileScreenModel.Action.CLOSE)
+            key.keyType == KeyType.Character && key.isCtrlDown && key.character.lowercaseChar() == 'f' -> press(FileScreenModel.Action.FIND)
+            inFind && (key.keyType == KeyType.Enter || key.keyType == KeyType.ArrowDown) -> next(+1)
+            inFind && key.keyType == KeyType.ArrowUp -> next(-1)
+            else -> return super.handleInput(key)
         }
-        return super.handleInput(key)
+        return true
+    }
+
+    private fun next(step: Int) {
+        model.findNext(step)
+        showFound()
+        draw()
     }
 
     private fun press(action: FileScreenModel.Action) {
@@ -165,6 +205,13 @@ internal class FileScreenDialog(
                 val question = model.deleteQuestion
                 if (question != null && !confirmDelete(gui, "Delete for good", question)) return
                 model.delete()
+            }
+            FileScreenModel.Action.FIND -> {
+                model.openFind()
+                draw()
+                findField.takeFocus()
+                if (findField.text.isNotEmpty()) findField.selectAll()
+                return
             }
             FileScreenModel.Action.DETACH -> {} // the GUI's
             FileScreenModel.Action.CLOSE -> {
@@ -201,6 +248,7 @@ internal class FileScreenDialog(
                 "F5" to "restore: decrypt it back to where it came from (confirm)",
                 "F6" to "re-import: the changed file there, or one you choose",
                 "F8" to "to the trash; there, delete it for good (asks first)",
+                "F7, Ctrl+F" to "find in the text: ↓ or Enter the next, ↑ the one before",
                 "Ctrl+C" to "copy what's selected (Shift+arrows, Ctrl+A)",
                 "F10, Esc" to "editing: cancel (asks if changed); else close",
             ), keys = true))

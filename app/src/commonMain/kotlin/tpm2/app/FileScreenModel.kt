@@ -21,7 +21,7 @@ import tpm2.vault.FileStatus
  * whether to discard or delete.
  */
 class FileScreenModel(private val session: AppSession, file: FileEntry, private val canDetach: Boolean = false) {
-    enum class Action { HELP, SAVE, EXPORT, EDIT, RESTORE, REIMPORT, DELETE, DETACH, CLOSE }
+    enum class Action { HELP, SAVE, EXPORT, EDIT, RESTORE, REIMPORT, FIND, DELETE, DETACH, CLOSE }
 
     data class State(
         val file: FileEntry,
@@ -41,6 +41,11 @@ class FileScreenModel(private val session: AppSession, file: FileEntry, private 
         val editing: Boolean = false,
         val windowsLines: Boolean = false,
         val error: String? = null,
+        /** The find bar shown (F7, Ctrl+F): what's looked for, where it's in the text, which one is shown. */
+        val findOpen: Boolean = false,
+        val findQuery: String = "",
+        val matches: List<Int> = emptyList(),
+        val findAt: Int = -1,
         /** Closed (or deleted, [deleted]): the front end takes it away. */
         val done: Boolean = false,
         val deleted: Boolean = false,
@@ -57,23 +62,36 @@ class FileScreenModel(private val session: AppSession, file: FileEntry, private 
             if (editing) append(if (changed) " · changed" else " · editing")
         }
 
+        /** The match shown: where it starts and ends in the text; `null`: none. */
+        val found: IntRange? get() = matches.getOrNull(findAt)?.let { it until it + findQuery.length }
+
+        /** Beside the find field: "3 of 12", "not found", or nothing (nothing typed). */
+        val findText: String get() = when {
+            findQuery.isEmpty() -> ""
+            matches.isEmpty() -> "not found"
+            else -> "${findAt + 1} of ${matches.size}"
+        }
+
         /** In place of the text, when it isn't shown. */
         val notShownText: String get() = "Not shown: $notShown. F3 Export saves a decrypted copy."
     }
 
     private val stateFlow = MutableStateFlow(State(file))
-    /** Opened editable (F4 in the list): Cancel closes it, not back to reading. */
-    private var openedEditing = false
     val state: StateFlow<State> = stateFlow.asStateFlow()
     private val now get() = stateFlow.value
     private var bom = false
 
     /**
      * The keys. Reading: Export, Edit (not in the trash), Restore (where it came from is known),
-     * Re-import, Trash, To Window (where it can), Close. Editing: Save, Cancel.
+     * Re-import, Find (the text shown), Trash, To Window (where it can), Close. Editing: Save, Find,
+     * Cancel.
      */
     val keys: List<FormKey<Action>> get() = if (now.editing) {
-        listOf(FormKey(Action.HELP, 1, "Help"), FormKey(Action.SAVE, 2, "Save"), FormKey(Action.CLOSE, 10, "Cancel"))
+        listOfNotNull(
+            FormKey(Action.HELP, 1, "Help"), FormKey(Action.SAVE, 2, "Save"),
+            if (now.notShown == null) FormKey(Action.FIND, 7, "Find") else null,
+            FormKey(Action.CLOSE, 10, "Cancel"),
+        )
     } else {
         listOfNotNull(
             FormKey(Action.HELP, 1, "Help"),
@@ -81,6 +99,7 @@ class FileScreenModel(private val session: AppSession, file: FileEntry, private 
             if (now.file.trashed) null else FormKey(Action.EDIT, 4, "Edit"),
             if (now.file.path != null) FormKey(Action.RESTORE, 5, "Restore") else null,
             if (now.file.trashed) null else FormKey(Action.REIMPORT, 6, "Re-import"),
+            if (now.notShown == null) FormKey(Action.FIND, 7, "Find") else null,
             FormKey(Action.DELETE, 8, if (now.file.trashed) "Delete for good" else "Trash", danger = true),
             if (canDetach) FormKey(Action.DETACH, 9, "To Window") else null,
             FormKey(Action.CLOSE, 10, "Close"),
@@ -107,10 +126,7 @@ class FileScreenModel(private val session: AppSession, file: FileEntry, private 
                 content.fill(0)
             }
         }
-        if (edit) {
-            openedEditing = true
-            edit()
-        }
+        if (edit) edit()
         return true
     }
 
@@ -135,6 +151,7 @@ class FileScreenModel(private val session: AppSession, file: FileEntry, private 
         val windows = "\r\n" in text
         if (windows) text = text.replace("\r\n", "\n")
         stateFlow.value = now.copy(text = text, savedText = text, windowsLines = windows, notShown = null)
+        if (now.findOpen) find(now.findQuery, keep = true)
     }
 
     /** As saved: the byte-order mark and the line ends as they were. */
@@ -155,7 +172,44 @@ class FileScreenModel(private val session: AppSession, file: FileEntry, private 
     }
 
     fun setText(text: String) {
-        if (now.editing && now.notShown == null) stateFlow.value = now.copy(text = text, error = null)
+        if (now.editing && now.notShown == null && text != now.text) {
+            stateFlow.value = now.copy(text = text, error = null)
+            if (now.findOpen) find(now.findQuery, keep = true)
+        }
+    }
+
+    /** F7, Ctrl+F: the find bar (the text shown). */
+    fun openFind() {
+        if (now.notShown == null) stateFlow.value = now.copy(findOpen = true)
+    }
+
+    /** Looks for [query] in the text, ignoring case: the first match shown ([keep]: the one shown stays, as near as it can). */
+    fun find(query: String, keep: Boolean = false) {
+        val matches = if (query.isEmpty()) emptyList() else buildList {
+            var at = now.text.indexOf(query, ignoreCase = true)
+            while (at >= 0) {
+                add(at)
+                at = now.text.indexOf(query, at + query.length, ignoreCase = true)
+            }
+        }
+        val was = now.matches.getOrNull(now.findAt)
+        val at = when {
+            matches.isEmpty() -> -1
+            keep && was != null -> matches.indexOfFirst { it >= was }.takeIf { it >= 0 } ?: matches.lastIndex
+            else -> 0
+        }
+        stateFlow.value = now.copy(findQuery = query, matches = matches, findAt = at)
+    }
+
+    /** The next match ([step] 1), or the one before (-1), around the end. */
+    fun findNext(step: Int) {
+        val count = now.matches.size
+        if (count > 0) stateFlow.value = now.copy(findAt = ((now.findAt + step) % count + count) % count)
+    }
+
+    /** Esc in the find bar: it goes (what was looked for stays, for F7 again). */
+    fun closeFind() {
+        stateFlow.value = now.copy(findOpen = false)
     }
 
     /**
@@ -179,7 +233,6 @@ class FileScreenModel(private val session: AppSession, file: FileEntry, private 
         if (s.title.trim() != file.name || s.note.trim() != file.publicNote) {
             file = session.editFile(file, s.title.trim(), s.note.trim()) ?: return false
         }
-        openedEditing = false // read now: Cancel closes it from here
         stateFlow.value = now.copy(file = file, title = file.name, note = file.publicNote, editing = false, status = session.fileStatus(file))
         session.notices.info("Saved “${file.name}”.")
         return true
@@ -188,12 +241,9 @@ class FileScreenModel(private val session: AppSession, file: FileEntry, private 
     /** What to ask before [cancel] (editing, with a change); `null`: nothing. */
     val cancelQuestion: String? get() = if (now.editing && now.changed) "Discard the changes to “${now.file.name}”?" else null
 
-    /**
-     * F10: editing, back to reading (the changes dropped: ask [cancelQuestion] first); reading, or
-     * opened editable, closes it.
-     */
+    /** F10: closes it, reading or editing (the changes dropped: ask [cancelQuestion] first). */
     fun cancel() {
-        stateFlow.value = if (now.editing && !openedEditing) revert().copy(editing = false) else revert().copy(editing = false, done = true)
+        stateFlow.value = revert().copy(editing = false, done = true)
     }
 
     /** Closes it (its window closed, the vault locked): a change dropped. */

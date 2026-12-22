@@ -54,6 +54,24 @@ internal open class EditField(
         invalidate()
     }
 
+    /** Selects [range] of the text (offsets in it, its lines joined by line breaks), the caret at its end: in sight. */
+    fun selectRange(range: IntRange) {
+        fun at(offset: Int): TerminalPosition {
+            var row = 0
+            var start = 0
+            while (row < lineCount - 1 && start + getLine(row).length < offset) {
+                start += getLine(row).length + 1
+                row++
+            }
+            return TerminalPosition((offset - start).coerceIn(0, getLine(row).length), row)
+        }
+        val from = at(range.first)
+        val to = at(range.last + 1)
+        anchor = from
+        setCaretPosition(to.row, to.column)
+        invalidate()
+    }
+
     override fun handleKeyStroke(key: KeyStroke): Interactable.Result {
         if (key is MouseAction) return mouse(key)
         if (key.keyType == KeyType.F10 && key.isShiftDown) return Interactable.Result.HANDLED.also { contextMenu(caretOnScreen()) }
