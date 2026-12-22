@@ -580,6 +580,7 @@ private class TuiApp(
         syncOn = vaultFolder?.let { workspace.syncOn(it) } ?: false,
         showDetails = settings.showDetails,
         showTime = settings.showTime,
+        listByUse = settings.listByUse,
         showKeyBar = settings.showKeyBar,
         privacy = settings.privacyMode,
         marked = session.list.value.marked.size,
@@ -689,6 +690,7 @@ private class TuiApp(
             CommandId.NEXT_TYPE -> nextType()
             CommandId.SHOW_DETAILS -> changeSettings { it.copy(showDetails = !it.showDetails) }
             CommandId.SHOW_TIME -> changeSettings { it.copy(showTime = !it.showTime) }
+            CommandId.LIST_BY_USE -> changeSettings { it.copy(listByUse = !it.listByUse) }
             CommandId.SHOW_KEY_BAR -> changeSettings { it.copy(showKeyBar = !it.showKeyBar) }
             CommandId.PRIVACY -> changeSettings { it.copy(privacyMode = !it.privacyMode) }
             CommandId.SETTINGS -> editSettings(SettingsPage.COMPUTER)
@@ -809,7 +811,7 @@ private class TuiApp(
         count.foregroundColor = if (list.searchError != null) TextColor.ANSI.RED else null
         // The column sorted by: ▲ (A to Z, the oldest, the fewest first) or ▼ on its heading.
         val sort = list.sort
-        val model = TableModel<String>(*ITEM_COLUMNS.mapIndexed { i, name ->
+        val model = TableModel<String>(*ListColumns.names(list.byUse).mapIndexed { i, name ->
             val arrow = if (sort.descending) "▼" else "▲"
             // A narrow column (Ver, P): its name cut to make room for the arrow.
             fit(if (i != sort.column) name else if (name.length + 1 <= widths[i]) name + arrow else name.take(widths[i] - 1) + arrow, widths[i])
@@ -817,7 +819,7 @@ private class TuiApp(
         for (e in shown) {
             val marked = e.id in list.marked
             model.addRow(
-                ListColumns.cells(e, settings.showTime).mapIndexed { i, cell ->
+                ListColumns.cells(e, settings.showTime, list.byUse).mapIndexed { i, cell ->
                     // A marked row: ▶ before its title (Ins toggles it, Ctrl+A all).
                     val text = if (i == TITLE_COLUMN && marked) "▶ $cell" else cell
                     fit(if (i == ListColumns.VERSIONS) text.padStart(VERSIONS_WIDTH) else text, widths[i])
@@ -883,6 +885,7 @@ private class TuiApp(
     private fun applySettings() {
         serveBrowsers(settings.browser)
         session.searchWith(tpm2.app.SearchOptions(settings.searchWholeWords, settings.searchHistory))
+        session.listByUse(settings.listByUse)
         if (vault != null) drawList()
         clipboard.clearAfterSeconds = settings.clipboardSeconds.toLong()
         // The F-key bar at the bottom, or (View › Show the F-key bar) the list in its room too.

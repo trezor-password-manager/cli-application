@@ -15,6 +15,11 @@ data class Settings(
     val generator: GeneratorSettings = GeneratorSettings(),
     /** The list shows when entries changed to the minute, not just the day. */
     val showTime: Boolean = false,
+    /**
+     * The list's date is when each item was last used (revealed, copied, filled in, or changed),
+     * not when it changed: newest first, the ones used often come on top.
+     */
+    val listByUse: Boolean = false,
     /** Seconds after which a copied password (or other secret) is cleared from the clipboard. */
     val clipboardSeconds: Int = 30,
     /** The log gets the details too (what TPM2_LOG=debug does; that wins if set). */
