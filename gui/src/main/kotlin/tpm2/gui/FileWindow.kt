@@ -1,6 +1,19 @@
 package tpm2.gui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,83 +39,96 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import tpm2.app.FileFormModel
+import tpm2.app.FileScreenModel
 import tpm2.vault.FileStatus
 import androidx.compose.ui.input.key.Key as ComposeKey
 
 private val NAME_WIDTH = 132.dp
 
 /**
- * An encrypted file's window (see [FileFormModel]): its title and note; where it came from, its
- * checksum, how the file there compares; the item it belongs to (a button showing it, unless the
- * window was opened from there); export, import again, restore, update, delete.
+ * A file's screen (see [FileScreenModel]): its title and note, where it came from and how the file
+ * there compares, the item it belongs to (a button showing it, unless opened from there), and its
+ * text in a fixed-width font, decrypted into memory. Shown to read; F4 makes the title, the note and
+ * the text editable, F2 saves. Its keys at the bottom, as the F-key bar ([detached]: in its own
+ * window, without To Window).
  */
 @Composable
-fun FileWindow(gui: Gui, model: FileFormModel) {
+internal fun FileScreen(gui: Gui, model: FileScreenModel, modifier: Modifier, detached: Boolean = false) {
     val s by model.state.collectAsState()
-    if (s.done) LaunchedEffect(model) { gui.fileDone(model) }
     val p = palette()
     val colors = MaterialTheme.colorScheme
-    val titleFocus = remember { FocusRequester() }
-    val cancel = { gui.fileAction(FileFormModel.Action.CANCEL) }
-    LookDialog(
-        "Edit file",
-        onDismiss = cancel,
-        keys = s.keys.map { k -> DialogKey("F${k.fKey}", k.label, danger = k.danger, positive = k.action == FileFormModel.Action.SAVE) { gui.fileAction(k.action) } },
-        maxWidth = 860.dp,
-        minWidth = 760.dp,
-        onKey = { event ->
-            if (event.key == ComposeKey.Escape) {
-                cancel()
-                return@LookDialog true
-            }
-            val f = F_KEYS.indexOf(event.key) + 1
-            val key = s.keys.firstOrNull { it.fKey == f } ?: return@LookDialog false
-            gui.fileAction(key.action)
-            true
-        },
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val text = rememberTextFieldState(s.text)
+    val textFocus = remember { FocusRequester() }
+    // What's typed goes to the model; its text back here when it changes otherwise (cancelled, re-imported).
+    LaunchedEffect(text) { snapshotFlow { text.text.toString() }.collect { model.setText(it) } }
+    LaunchedEffect(s.text) { if (text.text.toString() != s.text) text.setTextAndPlaceCursorAtEnd(s.text) }
+    LaunchedEffect(s.editing) { if (s.notShown == null) runCatching { textFocus.requestFocus() } }
+    val scroll = rememberScrollState()
+    Column(modifier.padding(horizontal = 8.dp)) {
+        Column(Modifier.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             FileRow("Title", colors.onSurface) {
-                TextInput(s.title, { model.set(FileFormModel.Field.TITLE, it) }, Modifier.weight(1f).focusRequester(titleFocus), lines = 1)
+                if (s.editing) TextInput(s.title, model::setTitle, Modifier.weight(1f), lines = 1, focus = s.notShown != null)
+                else Text(s.title, fontWeight = FontWeight.Bold)
             }
             FileRow("Note", p.note) {
-                TextInput(s.note, { model.set(FileFormModel.Field.NOTE, it) }, Modifier.weight(1f), lines = 3)
+                if (s.editing) TextInput(s.note, model::setNote, Modifier.weight(1f), lines = 2)
+                else Text(s.note, color = p.note)
             }
-            Row {
-                Spacer(Modifier.width(NAME_WIDTH))
-                Text("A new title asks the Trezor once: it's shown when decrypting.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-            }
-            Spacer(Modifier.height(6.dp))
             FileRow("Imported from", p.url) {
                 Text(s.file.path?.let(::homeShort) ?: "not known", color = if (s.file.path == null) colors.onSurfaceVariant else p.url)
-            }
-            FileRow("SHA-256", colors.onSurface) {
-                Text(s.file.sha256?.chunked(32)?.joinToString("\n") ?: "not known", fontFamily = FontFamily.Monospace, color = colors.onSurfaceVariant)
-            }
-            FileRow("Content", colors.onSurface) {
-                Text(
-                    s.status.text,
-                    color = when (s.status) {
-                        FileStatus.SAME -> p.available
-                        FileStatus.CHANGED, FileStatus.MISSING -> p.username
-                        FileStatus.UNKNOWN -> colors.onSurfaceVariant
-                    },
-                )
+                if (s.file.path != null) {
+                    Spacer(Modifier.width(16.dp))
+                    Text(
+                        s.status.text,
+                        color = when (s.status) {
+                            FileStatus.SAME -> p.available
+                            FileStatus.CHANGED, FileStatus.MISSING -> p.username
+                            FileStatus.UNKNOWN -> colors.onSurfaceVariant
+                        },
+                    )
+                }
             }
             s.owner?.let { owner ->
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Belongs to", Modifier.width(NAME_WIDTH), color = colors.onSurface)
                     // Opened from the item itself: its name only (a button would open it over itself).
                     if (gui.fileFromOwner || owner == "deleted") Text(owner, color = colors.onSurface)
                     else LookButton(shortName(owner), gui::fileOwner)
+                    Spacer(Modifier.weight(1f))
+                    Text(s.info, color = colors.onSurfaceVariant)
                 }
-            }
-            s.error?.let { Text(it, color = colors.error) }
+            } ?: Row { Spacer(Modifier.weight(1f)); Text(s.info, color = colors.onSurfaceVariant) }
         }
-        // Requested in here, where the field is (out there, it isn't yet: Compose warns).
-        LaunchedEffect(model) { titleFocus.requestFocus() }
+        Box(Modifier.weight(1f).fillMaxWidth().border(1.dp, if (s.editing) colors.primary else colors.outlineVariant, Look.corner)) {
+            if (s.notShown != null) {
+                Text(s.notShownText, Modifier.padding(12.dp), color = colors.onSurfaceVariant)
+            } else {
+                BasicTextField(
+                    text,
+                    readOnly = !s.editing,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface, fontFamily = FontFamily.Monospace),
+                    cursorBrush = SolidColor(if (s.editing) colors.primary else Color.Transparent),
+                    lineLimits = TextFieldLineLimits.MultiLine(),
+                    scrollState = scroll,
+                    modifier = Modifier.fillMaxSize().padding(start = 8.dp, top = 6.dp, bottom = 6.dp, end = 14.dp)
+                        .focusRequester(textFocus).testTag("text file"),
+                )
+                VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(10.dp))
+            }
+        }
+        s.error?.let { Text(it, color = colors.error) }
+        HorizontalDivider(Modifier.padding(top = 6.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val keys = model.keys.filter { !(detached && it.action == FileScreenModel.Action.DETACH) }
+            for (k in keys.filter { it.fKey != 10 }) {
+                LookButton(k.label, { gui.fileAction(k.action) }, key = "F${k.fKey}", labelColor = if (k.danger) colors.error else Color.Unspecified)
+            }
+            if (detached) Spacer(Modifier.weight(1f)) else KeyBarMessage(gui)
+            keys.firstOrNull { it.fKey == 10 }?.let { k -> LookButton(k.label, { gui.fileAction(k.action) }, key = "F10") }
+        }
     }
 }
 
@@ -116,9 +142,11 @@ private fun FileRow(name: String, color: Color, content: @Composable androidx.co
 
 /** A field following [value] and telling [onChange] what's typed. */
 @Composable
-private fun TextInput(value: String, onChange: (String) -> Unit, modifier: Modifier, lines: Int) {
+private fun TextInput(value: String, onChange: (String) -> Unit, modifier: Modifier, lines: Int, focus: Boolean = false) {
     val state = rememberTextFieldState(value)
+    val requester = remember { FocusRequester() }
     LaunchedEffect(state) { snapshotFlow { state.text.toString() }.collect(onChange) }
+    if (focus) LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
     val colors = MaterialTheme.colorScheme
     BasicTextField(
         state,
@@ -126,7 +154,7 @@ private fun TextInput(value: String, onChange: (String) -> Unit, modifier: Modif
         textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
         cursorBrush = SolidColor(colors.primary),
         decorator = lookDecorator(multiLine = lines > 1),
-        modifier = modifier,
+        modifier = modifier.focusRequester(requester),
     )
 }
 

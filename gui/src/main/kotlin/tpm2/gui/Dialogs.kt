@@ -78,8 +78,6 @@ fun Dialogs(gui: Gui) {
     newVault?.let { key(it) { NewVaultWindow(gui, it) } }
     val importPlan by gui.importPlan.collectAsState()
     importPlan?.let { key(it) { ImportWindow(gui, it) } }
-    val file by gui.file.collectAsState()
-    file?.let { key(it) { FileWindow(gui, it) } }
     form?.let { shown ->
         key(shown) {
             when (shown) {

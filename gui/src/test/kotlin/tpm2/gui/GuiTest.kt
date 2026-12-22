@@ -326,7 +326,7 @@ class GuiTest {
     }
 
     @Test
-    fun theFileWindowSavesUpdatesDeletesAndShowsItsItem() = runComposeUiTest {
+    fun theFileScreenSavesReimportsDeletesAndShowsItsItem() = runComposeUiTest {
         val gui = started()
         setContent { MainContent(gui) }
         val source = dir.resolve("notes.txt").also { Files.writeString(it, "one") }
@@ -336,47 +336,48 @@ class GuiTest {
         assertEquals(own.id, gui.session.list.value.selectedId, "the new file, selected")
         runBlocking { gui.run { addFile(source.toString(), gitHub.id) }.join() }
         runBlocking { gui.run { select(own.id) }.join() }
-        // F4: its window. The file there is the same.
+        // F4: its screen, editable at once. The file there is the same.
         gui.command(tpm2.app.CommandId.EDIT)
         waitUntil(timeoutMillis = 5_000) { gui.file.value != null }
         waitForIdle()
-        onNodeWithText("Edit file").assertExists()
+        val model = gui.file.value!!
+        assertTrue(model.state.value.editing)
         onNodeWithText(tpm2.vault.FileStatus.SAME.text).assertExists()
         onNodeWithText("Belongs to").assertDoesNotExist()
-        val model = gui.file.value!!
-        model.set(tpm2.app.FileFormModel.Field.TITLE, "Notes")
+        model.setTitle("Notes")
         onNodeWithText("Save").performClick()
-        waitUntil(timeoutMillis = 5_000) { gui.file.value == null }
-        assertEquals("Notes", gui.session.list.value.items.single { it.id == own.id }.title)
+        waitUntil(timeoutMillis = 5_000) { !model.state.value.editing }
+        assertEquals("Notes", gui.session.vault!!.file(own.id).name)
 
-        // Changed there: F6 Update imports it again (a new ID).
+        // Changed there: F6 asks to import it again (a new ID).
         Files.writeString(source, "two")
-        gui.command(tpm2.app.CommandId.EDIT)
+        gui.fileAction(tpm2.app.FileScreenModel.Action.CLOSE)
+        waitUntil(timeoutMillis = 5_000) { gui.file.value == null }
+        gui.command(tpm2.app.CommandId.REVEAL)
         waitUntil(timeoutMillis = 5_000) { gui.file.value != null }
         val changed = gui.file.value!!
         assertEquals(tpm2.vault.FileStatus.CHANGED, changed.state.value.status)
-        gui.fileAction(tpm2.app.FileFormModel.Action.UPDATE)
+        gui.fileAction(tpm2.app.FileScreenModel.Action.REIMPORT)
+        waitFor("the question") { gui.ask.value is Ask.Confirm }
+        (gui.ask.value as Ask.Confirm).answer.complete(true)
         waitUntil(timeoutMillis = 5_000) { changed.state.value.status == tpm2.vault.FileStatus.SAME }
-        gui.fileAction(tpm2.app.FileFormModel.Action.DELETE) // to the trash: no question
+        assertEquals("two", changed.state.value.text)
+        gui.fileAction(tpm2.app.FileScreenModel.Action.DELETE) // to the trash: no question
         waitUntil(timeoutMillis = 5_000) { gui.file.value == null }
         assertEquals(1, gui.session.list.value.items.count { it.kind == ItemKind.FILE }, "the attached one left")
 
-        // An attached file from its item's reveal window: no "Belongs to" button there.
+        // An attached file from its item's reveal window: in a window of its own, no "Belongs to" button there.
         runBlocking { gui.run { select(gitHub.id) }.join() }
         gui.command(tpm2.app.CommandId.REVEAL)
         waitUntil(timeoutMillis = 5_000) { gui.reveal.value != null }
         val attached = gui.reveal.value!!.state.value.files.single()
         gui.revealedFile(attached)
-        // Shown as text first, in a window of its own (the reveal window stays); F7 its window.
-        waitUntil(timeoutMillis = 5_000) { gui.textFile.value != null }
-        assertTrue(gui.textDetached.value)
-        assertEquals("one", gui.textFile.value!!.state.value.text)
-        gui.textAction(tpm2.app.TextFileModel.Action.FILE)
         waitUntil(timeoutMillis = 5_000) { gui.file.value != null }
-        assertEquals(null, gui.textFile.value)
+        assertTrue(gui.fileDetached.value)
         assertTrue(gui.fileFromOwner)
         assertEquals("GitHub", gui.file.value!!.state.value.owner)
-        gui.fileAction(tpm2.app.FileFormModel.Action.CANCEL)
+        assertEquals("one", gui.file.value!!.state.value.text)
+        gui.fileAction(tpm2.app.FileScreenModel.Action.CLOSE)
         waitUntil(timeoutMillis = 5_000) { gui.file.value == null }
         gui.revealAction(tpm2.app.RevealModel.Action.CLOSE)
         waitUntil(timeoutMillis = 5_000) { gui.reveal.value == null }
@@ -407,52 +408,43 @@ class GuiTest {
     }
 
     @Test
-    fun enterShowsAFileAsTextInPlaceOfTheList() = runComposeUiTest {
+    fun enterOpensAFileInPlaceOfTheList() = runComposeUiTest {
         val gui = started()
         setContent { MainContent(gui) }
         val source = dir.resolve("notes.txt").also { Files.writeString(it, "alpha\nbeta\n") }
         runBlocking { gui.run { addFile(source.toString()) }.join() }
         waitForIdle()
-        assertEquals(2, onAllNodesWithText("View").fetchSemanticsNodes().size, "the menu's, and F2's on a file")
+        onNodeWithText("Open").assertExists() // F2 on a file
         gui.command(tpm2.app.CommandId.REVEAL)
-        waitUntil(timeoutMillis = 5_000) { gui.textFile.value != null }
+        waitUntil(timeoutMillis = 5_000) { gui.file.value != null }
         waitForIdle()
-        assertFalse(gui.textDetached.value)
-        assertTrue(gui.textInPlace())
+        assertFalse(gui.fileDetached.value)
+        assertTrue(gui.fileInPlace())
         onNodeWithText("2 lines · 11 B").assertExists()
-        onNodeWithText("Search").assertExists() // the search stays; the list goes
+        onNodeWithText("Imported from").assertExists()
+        onNodeWithText("Search").assertDoesNotExist() // the search and the list give it their room
         onNodeWithText("GitHub").assertDoesNotExist()
-        // Reading: typing changes nothing; F4 edits, F2 saves.
+        for (key in listOf("Export", "Edit", "Restore", "Re-import", "Trash", "To Window", "Close")) onNodeWithText(key).assertExists()
+        // Reading: not editable; F4 edits, F2 saves.
         onNodeWithTag("text file").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.IsEditable, false))
         onNodeWithText("Edit").performClick()
         waitForIdle()
         onNodeWithText("editing", substring = true).assertExists()
         onNodeWithTag("text file").performTextInput("gamma\n")
-        waitUntil(timeoutMillis = 5_000) { gui.textFile.value!!.state.value.changed }
-        val model = gui.textFile.value!!
+        val model = gui.file.value!!
+        waitUntil(timeoutMillis = 5_000) { model.state.value.changed }
         onNodeWithText("Save").performClick()
         waitUntil(timeoutMillis = 5_000) { !model.state.value.editing }
         assertTrue("gamma" in model.state.value.text, model.state.value.text)
         val saved = model.state.value.file
-        assertEquals(saved.id, gui.session.list.value.selectedId, "the file, saved (a new ID), still selected")
-        // F6: in a window of its own, the list back here.
-        gui.textAction(tpm2.app.TextFileModel.Action.DETACH)
+        // F9: in a window of its own, the list back here.
+        gui.fileAction(tpm2.app.FileScreenModel.Action.DETACH)
         waitForIdle()
         onNodeWithText("GitHub").assertExists()
-        gui.textAction(tpm2.app.TextFileModel.Action.CLOSE)
-        waitUntil(timeoutMillis = 5_000) { gui.textFile.value == null }
+        gui.fileAction(tpm2.app.FileScreenModel.Action.CLOSE)
+        waitUntil(timeoutMillis = 5_000) { gui.file.value == null }
+        assertEquals(saved.id, gui.session.list.value.selectedId, "the file, saved (a new ID), selected")
         assertEquals("alpha\nbeta\n", Files.readString(source), "the original untouched")
-        // From the file's window (F4) too: F7 View, in place of the list.
-        gui.command(tpm2.app.CommandId.EDIT)
-        waitUntil(timeoutMillis = 5_000) { gui.file.value != null }
-        waitForIdle()
-        assertEquals(3, onAllNodesWithText("View").fetchSemanticsNodes().size, "the menu's, F2's, and the file window's F7")
-        gui.fileAction(tpm2.app.FileFormModel.Action.VIEW)
-        waitUntil(timeoutMillis = 5_000) { gui.textFile.value != null }
-        assertEquals(null, gui.file.value)
-        assertTrue(gui.textInPlace())
-        gui.textAction(tpm2.app.TextFileModel.Action.CLOSE)
-        waitUntil(timeoutMillis = 5_000) { gui.textFile.value == null }
         // Item › Export… for a file.
         onNodeWithText("Item").performClick()
         waitForIdle()
@@ -1131,11 +1123,13 @@ class GuiTest {
         val notes = dir.resolve("server-notes.txt").also { Files.writeString(it, "# Prod server\nhost: 10.0.0.12\nuser: deploy\n\nRotate the key every 90 days.\n") }
         runBlocking { gui.run { addFile(notes.toString()) }.join() }
         gui.command(tpm2.app.CommandId.REVEAL)
-        runBlocking { while (gui.textFile.value == null) kotlinx.coroutines.delay(20) }
+        runBlocking { while (gui.file.value == null) kotlinx.coroutines.delay(20) }
         picture("text-file")
-        gui.textAction(tpm2.app.TextFileModel.Action.EDIT)
+        gui.fileAction(tpm2.app.FileScreenModel.Action.EDIT)
         picture("text-file-editing")
-        gui.textAction(tpm2.app.TextFileModel.Action.CLOSE)
+        gui.fileAction(tpm2.app.FileScreenModel.Action.CLOSE) // editing: back to reading
+        gui.fileAction(tpm2.app.FileScreenModel.Action.CLOSE)
+        runBlocking { while (gui.file.value != null) kotlinx.coroutines.delay(20) }
         runBlocking { gui.run { val id = list.value.items.single { it.kind == ItemKind.FILE }.id; trash(id); delete(id) }.join() }
         runBlocking { gui.run { search("github"); searchOr("type:card") }.join() }
         picture("search-or")
@@ -1190,9 +1184,10 @@ class GuiTest {
         val gitHub = gui.session.list.value.items.single { it.title == "GitHub" }.id
         runBlocking { gui.run { addFile(source.toString(), gitHub); select(list.value.items.single { it.kind == ItemKind.FILE }.id) }.join() }
         gui.command(tpm2.app.CommandId.EDIT)
-        waitFor("the file window") { gui.file.value != null }
+        waitFor("the file's screen") { gui.file.value != null }
         picture("file")
-        gui.fileAction(tpm2.app.FileFormModel.Action.CANCEL)
+        gui.fileAction(tpm2.app.FileScreenModel.Action.CLOSE) // editing: back to reading
+        gui.fileAction(tpm2.app.FileScreenModel.Action.CLOSE)
         waitFor("it closed") { gui.file.value == null }
         gui.command(tpm2.app.CommandId.SETTINGS)
         waitFor("the settings") { gui.settingsWindow.value != null }

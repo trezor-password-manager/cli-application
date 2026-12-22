@@ -94,7 +94,7 @@ import tpm2.app.MenuId
 import tpm2.app.VaultState
 import tpm2.vault.ItemKind
 import androidx.compose.ui.input.key.Key as ComposeKey
-import tpm2.app.TextFileModel
+import tpm2.app.FileScreenModel
 import androidx.compose.runtime.key
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.ui.text.font.FontFamily
@@ -151,18 +151,18 @@ fun ApplicationScope.MainWindow(gui: Gui) {
         // Once the window shows: the vault, whose Trezor prompts it shows.
         LaunchedEffect(Unit) { gui.start() }
     }
-    // A file shown as text, detached (F6): a window of its own.
-    val textFile by gui.textFile.collectAsState()
-    val detached by gui.textDetached.collectAsState()
-    textFile?.takeIf { detached }?.let { model ->
+    // A file's screen, detached (F9 To Window): a window of its own.
+    val fileShown by gui.file.collectAsState()
+    val detached by gui.fileDetached.collectAsState()
+    fileShown?.takeIf { detached }?.let { model ->
         key(model) {
             Window(
-                onCloseRequest = { gui.textAction(TextFileModel.Action.CLOSE) },
+                onCloseRequest = { gui.fileAction(FileScreenModel.Action.CLOSE) },
                 title = model.state.value.file.name + " · Trezor Password Manager",
                 state = androidx.compose.ui.window.rememberWindowState(width = 900.dp, height = 700.dp),
-                onPreviewKeyEvent = { event -> textKey(gui, model, event) },
+                onPreviewKeyEvent = { event -> fileKey(gui, model, event) },
             ) {
-                Themed(gui) { TextFileView(gui, model, Modifier.fillMaxSize(), detached = true) }
+                Themed(gui) { FileScreen(gui, model, Modifier.fillMaxSize().padding(top = 4.dp), detached = true) }
             }
         }
     }
@@ -183,62 +183,16 @@ private fun Themed(gui: Gui, content: @Composable () -> Unit) {
     }
 }
 
-/** A key for the file shown as text: its F-keys, and Esc (as F10). Others go to the text. */
-private fun textKey(gui: Gui, model: TextFileModel, event: KeyEvent): Boolean {
+/** A key for the file's screen: its F-keys, and Esc (as F10). Others go to the fields. */
+private fun fileKey(gui: Gui, model: FileScreenModel, event: KeyEvent): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
     val n = if (event.key == ComposeKey.Escape) 10 else F_KEYS.indexOf(event.key) + 1
     if (n <= 0 || event.isShiftPressed) return false
     val key = model.keys.firstOrNull { it.fKey == n } ?: return n in 1..12 // an F-key it hasn't: nothing
-    gui.textAction(key.action)
+    gui.fileAction(key.action)
     return true
 }
 
-/**
- * A file shown as text (see [TextFileModel]), in a fixed-width font: to read; F4 makes it editable,
- * F2 saves. Its keys at the bottom, as the F-key bar.
- */
-@Composable
-internal fun TextFileView(gui: Gui, model: TextFileModel, modifier: Modifier, detached: Boolean = false) {
-    val s by model.state.collectAsState()
-    val colors = MaterialTheme.colorScheme
-    val field = rememberTextFieldState(s.text)
-    val focus = remember { FocusRequester() }
-    // What's typed goes to the model; its text back here when it changes otherwise (cancelled).
-    LaunchedEffect(field) { snapshotFlow { field.text.toString() }.collect { model.setText(it) } }
-    LaunchedEffect(s.text) { if (field.text.toString() != s.text) field.setTextAndPlaceCursorAtEnd(s.text) }
-    LaunchedEffect(s.editing) { runCatching { focus.requestFocus() } }
-    val scroll = rememberScrollState()
-    Column(modifier.padding(horizontal = 8.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(s.file.name, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            Text(s.info, color = colors.onSurfaceVariant)
-        }
-        Box(Modifier.weight(1f).fillMaxWidth().border(1.dp, if (s.editing) colors.primary else colors.outlineVariant, Look.corner)) {
-            BasicTextField(
-                field,
-                readOnly = !s.editing,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface, fontFamily = FontFamily.Monospace),
-                cursorBrush = SolidColor(if (s.editing) colors.primary else Color.Transparent),
-                lineLimits = TextFieldLineLimits.MultiLine(),
-                scrollState = scroll,
-                modifier = Modifier.fillMaxSize().padding(start = 8.dp, top = 6.dp, bottom = 6.dp, end = SCROLLBAR_WIDTH + 4.dp)
-                    .focusRequester(focus).testTag("text file"),
-            )
-            VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(SCROLLBAR_WIDTH))
-        }
-        HorizontalDivider(Modifier.padding(top = 6.dp))
-        Row(
-            Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val keys = model.keys.filter { !(detached && it.action == TextFileModel.Action.DETACH) }
-            for (k in keys.filter { it.fKey != 10 }) LookButton(k.label, { gui.textAction(k.action) }, key = "F${k.fKey}")
-            if (detached) Spacer(Modifier.weight(1f)) else Message(gui)
-            keys.firstOrNull { it.fKey == 10 }?.let { k -> LookButton(k.label, { gui.textAction(k.action) }, key = "F10") }
-        }
-    }
-}
 
 /** What the window shows: the menu bar and the rest; [listFocused] tells whether the list has the focus. */
 @Composable
@@ -268,15 +222,15 @@ fun MainContent(gui: Gui, listFocused: (Boolean) -> Unit = {}) {
                 MenuBar(gui, state)
                 // Another vault, or none: the file shown goes.
                 LaunchedEffect(opened.id, opened.open) { gui.vaultShown(opened.id, opened.open) }
-                SearchRow(gui, list)
-                TypeRow(gui, list)
-                val textFile by gui.textFile.collectAsState()
-                val detached by gui.textDetached.collectAsState()
-                // A file shown as text: in place of the list, with its own keys.
-                val inPlace = textFile?.takeIf { !detached }
+                val fileShown by gui.file.collectAsState()
+                val detached by gui.fileDetached.collectAsState()
+                // A file's screen: in place of the search and the list, with its own keys.
+                val inPlace = fileShown?.takeIf { !detached }
                 if (inPlace != null) {
-                    key(inPlace) { TextFileView(gui, inPlace, Modifier.weight(1f)) }
+                    key(inPlace) { FileScreen(gui, inPlace, Modifier.weight(1f)) }
                 } else {
+                    SearchRow(gui, list)
+                    TypeRow(gui, list)
                     ItemTable(gui, list, settings.showTime, Modifier.weight(1f), listFocused)
                     if (settings.showDetails) Details(list)
                     KeyBar(gui, state, keysShown = settings.showKeyBar)
@@ -333,7 +287,7 @@ private fun handleKey(gui: Gui, event: KeyEvent, state: CommandState, inList: Bo
         gui.openMenu(menu, byKey = true)
         return true
     }
-    gui.textFile.value?.takeIf { gui.textInPlace() }?.let { return textKey(gui, it, event) }
+    gui.file.value?.takeIf { gui.fileInPlace() }?.let { return fileKey(gui, it, event) }
     val key = keyOf(event) ?: return false
     return gui.key(key, inList)
 }
@@ -715,7 +669,7 @@ private fun DetailColumn(rows: List<Pair<String, String>>, colors: List<Color>, 
 
 /** The last message, for a few seconds (in the F-key bar's free room, or a line of its own without it). */
 @Composable
-private fun RowScope.Message(gui: Gui) {
+internal fun RowScope.KeyBarMessage(gui: Gui) {
     val message by gui.message.collectAsState()
     val shown = message
     LaunchedEffect(shown?.id) {
@@ -749,7 +703,7 @@ private fun KeyBar(gui: Gui, state: CommandState, keysShown: Boolean) {
         for (key in keys.filter { it.key.n != 10 }) {
             LookButton(key.label, { gui.command(key.command) }, key = key.key.text, labelColor = if (key.danger) error else Color.Unspecified)
         }
-        Message(gui)
+        KeyBarMessage(gui)
         keys.firstOrNull { it.key.n == 10 }?.let { key -> LookButton(key.label, { gui.command(key.command) }, key = key.key.text) }
     }
 }
