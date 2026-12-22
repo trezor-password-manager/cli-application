@@ -28,12 +28,12 @@ data class ItemDetails(
             val names = when (kind) {
                 ItemKind.CARD -> listOf("Title", "Holder", "Card", "Note")
                 ItemKind.SEED -> listOf("Title", "Wallet", "Seed", "Note")
-                ItemKind.FILE -> listOf("Title", "", "Size", "Note")
+                ItemKind.FILE -> listOf("Title", "SHA-256", "Size", "Note")
                 else -> listOf("Title", "Username", "URL", "Note")
             }
             val values = listOf(
                 e?.title ?: emptyText,
-                e?.let(ItemText::who).orEmpty(),
+                if (kind == ItemKind.FILE) e.fields[FILE_SHA_FIELD] ?: "not known" else e?.let(ItemText::who).orEmpty(),
                 e?.let(ItemText::detail).orEmpty(),
                 e?.publicNote?.lines()?.joinToString(" ").orEmpty(),
             )

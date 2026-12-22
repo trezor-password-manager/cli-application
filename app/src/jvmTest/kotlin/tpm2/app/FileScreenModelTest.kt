@@ -70,7 +70,7 @@ class FileScreenModelTest {
         assertEquals(FileStatus.SAME, model.state.value.status)
         assertEquals("Prod API", model.state.value.owner)
         assertEquals("KEY=1", model.state.value.text)
-        assertEquals(listOf("F1 Help", "F3 Export", "F4 Edit", "F5 Restore", "F6 Re-import", "F8 Trash", "F9 To Window", "F10 Close"), keys(model))
+        assertEquals(listOf("F1 Help", "F3 Export", "F4 Edit", "F5 Restore", "F6 Re-import", "F7 Find", "F8 Trash", "F9 To Window", "F10 Close"), keys(model))
         assertEquals(null, model.reimportQuestion, "the same there: another file to choose")
         assertFalse(model.restore())
         assertEquals("The file there is the same as in the vault.", ports.said.last())
@@ -110,13 +110,13 @@ class FileScreenModelTest {
         model.setText("not yet") // reading: not editable
         assertEquals("one\ntwo\n", model.state.value.text)
         model.edit()
-        assertEquals(listOf("F1 Help", "F2 Save", "F10 Cancel"), keys(model))
+        assertEquals(listOf("F1 Help", "F2 Save", "F7 Find", "F10 Cancel"), keys(model))
         model.setText("one\nthree\n")
         model.setNote("for the server")
         assertEquals("Discard the changes to “notes.txt”?", model.cancelQuestion)
         model.cancel()
         assertEquals("one\ntwo\n" to "", model.state.value.let { it.text to it.note }, "cancelled: as it was")
-        assertFalse(model.state.value.editing)
+        assertTrue(model.state.value.done, "cancelled: closed (back to the list)")
 
         model.edit()
         model.setText("one\nthree\n")
@@ -141,6 +141,38 @@ class FileScreenModelTest {
         assertFalse("F9 To Window" in keys(model), "no To Window where it can't")
         model.cancel()
         assertTrue(model.state.value.done)
+    }
+
+    @Test
+    fun findLooksInTheText() = runBlocking {
+        val source = dir.resolve("hosts.txt").also { it.writeText("Prod: 10.0.0.1\nTest: 10.0.0.2\nprod backup: 10.0.0.3\n") }
+        val model = FileScreenModel(session, session.addFile(source.toString())!!)
+        assertTrue(model.open())
+        assertTrue("F7 Find" in keys(model))
+        model.openFind()
+        assertTrue(model.state.value.findOpen)
+        model.find("prod")
+        assertEquals("1 of 2", model.state.value.findText, "case ignored")
+        assertEquals(0 until 4, model.state.value.found)
+        model.findNext(+1)
+        assertEquals("2 of 2", model.state.value.findText)
+        assertEquals(30 until 34, model.state.value.found)
+        model.findNext(+1)
+        assertEquals("1 of 2", model.state.value.findText, "around the end")
+        model.findNext(-1)
+        assertEquals("2 of 2", model.state.value.findText)
+        model.find("nothing")
+        assertEquals("not found", model.state.value.findText)
+        assertEquals(null, model.state.value.found)
+        model.find("10.0")
+        model.findNext(+1)
+        // Editing: the matches follow the text, the one shown stays.
+        model.edit()
+        model.setText("x\n" + model.state.value.text)
+        assertEquals("2 of 3", model.state.value.findText)
+        model.closeFind()
+        assertFalse(model.state.value.findOpen)
+        assertEquals("10.0", model.state.value.findQuery, "kept for F7 again")
     }
 
     @Test
@@ -175,7 +207,7 @@ class FileScreenModelTest {
         assertEquals(file.id, model.state.value.file.id, "the content unchanged: the same ID")
         model.edit()
         model.cancel()
-        assertFalse(model.state.value.done, "edited after reading: Cancel goes back to it")
+        assertTrue(model.state.value.done, "edited after reading: Cancel closes it too")
         assertEquals("Passport" to "scan, 2026", session.vault!!.file(file.id).let { it.name to it.publicNote })
 
         assertTrue(model.delete())
