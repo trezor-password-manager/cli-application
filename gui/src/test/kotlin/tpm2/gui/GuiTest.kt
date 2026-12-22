@@ -291,6 +291,25 @@ class GuiTest {
         waitUntil(timeoutMillis = 5_000) { gui.form.value == null }
         assertEquals("Mail 2", gui.session.list.value.items.single { it.id == mail.id }.title)
 
+        // F9 Clone: a new entry's form in the edit form's place, filled in; Cancel asks (not saved yet), Save adds it.
+        gui.command(tpm2.app.CommandId.EDIT)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value is tpm2.app.EntryFormModel }
+        val original = gui.form.value as tpm2.app.EntryFormModel
+        onNodeWithText("Clone").performClick()
+        waitUntil(timeoutMillis = 5_000) { (gui.form.value as? tpm2.app.EntryFormModel)?.let { it !== original } == true }
+        waitForIdle()
+        val copy = gui.form.value as tpm2.app.EntryFormModel
+        assertEquals("Mail 2 (copy)", copy.state.value.value(tpm2.app.EntryFormModel.Field.TITLE))
+        onNodeWithText("New entry").assertExists()
+        gui.entryAction(tpm2.app.EntryFormModel.Action.CANCEL)
+        waitUntil(timeoutMillis = 5_000) { gui.ask.value is Ask.Confirm }
+        (gui.ask.value as Ask.Confirm).answer.complete(false)
+        waitForIdle()
+        gui.entryAction(tpm2.app.EntryFormModel.Action.SAVE)
+        waitUntil(timeoutMillis = 5_000) { gui.form.value == null }
+        assertEquals(1, gui.session.list.value.items.count { it.title == "Mail 2 (copy)" })
+        assertEquals(1, gui.session.list.value.items.count { it.title == "Mail 2" }, "the original kept")
+
         // F4 in the reveal window: the form opens with the secrets revealed.
         runBlocking { gui.run { select(list.value.items.single { it.title == "GitHub" }.id) }.join() }
         gui.command(tpm2.app.CommandId.REVEAL)
@@ -448,7 +467,7 @@ class GuiTest {
         // The Item menu: what acts on the row (not New, Lock, Quit), with the keys.
         onNodeWithText("Edit…").assertExists()
         onNodeWithText("Copy username").assertExists()
-        onNodeWithText("Ctrl+B").assertExists() // its key
+        onNodeWithText("F5  Ctrl+B").assertExists() // its keys
         onNodeWithText("Lock").assertDoesNotExist() // the Vault menu's
         onNodeWithText("Edit…").performClick()
         waitUntil(timeoutMillis = 5_000) { gui.form.value is tpm2.app.EntryFormModel }

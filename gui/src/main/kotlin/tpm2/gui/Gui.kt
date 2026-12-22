@@ -901,13 +901,14 @@ class Gui(
         is EntryFormModel -> {
             val base = formBase as EntryFormModel.State
             val now = model.state.value
-            now.pending.isNotEmpty() || now.protect != base.protect ||
+            // A clone isn't saved yet: closing it asks too.
+            now.copyOf != null || now.pending.isNotEmpty() || now.protect != base.protect ||
                 EntryFormModel.Field.entries.any { now.value(it) != base.value(it) }
         }
         is ItemFormModel -> {
             val base = formBase as ItemFormModel.State
             val now = model.state.value
-            now.protect != base.protect || (now.values.keys + base.values.keys).any { now.value(it) != base.value(it) }
+            now.copyOf != null || now.protect != base.protect || (now.values.keys + base.values.keys).any { now.value(it) != base.value(it) }
         }
         else -> false
     }
@@ -941,6 +942,12 @@ class Gui(
             EntryFormModel.Action.DELETE -> run {
                 val entry = model.entry ?: return@run
                 if (model.delete()) say("“${entry.title}” moved to the trash", error = false)
+            }
+            EntryFormModel.Action.CLONE -> run {
+                // The copy's form in this one's place (what was typed here goes with it).
+                val copy = model.clone() ?: return@run
+                closeForm(model)
+                showForm(copy, null)
             }
             EntryFormModel.Action.CANCEL -> run { cancelForm(model) }
         }
@@ -989,6 +996,11 @@ class Gui(
             ItemFormModel.Action.DELETE -> run {
                 val entry = model.entry ?: return@run
                 if (model.delete()) say("“${entry.title}” moved to the trash", error = false)
+            }
+            ItemFormModel.Action.CLONE -> run {
+                val copy = model.clone() ?: return@run
+                closeForm(model)
+                showForm(copy, null)
             }
             ItemFormModel.Action.CANCEL -> run { cancelForm(model) }
         }
@@ -1550,6 +1562,7 @@ private fun entryHelp(editing: Boolean) = buildString {
     if (editing) appendLine("F7  attach a file: encrypted into the vault right away")
     else appendLine("F7  attach a file: encrypted into the vault when you save (a click on it: don't)")
     if (editing) appendLine("F8  move the entry, with its history, to the trash")
+    if (editing) appendLine("F9  clone: a new entry, filled in from this one (no history, no files); saved when you save it")
     append("F10, Esc  cancel")
 }
 
@@ -1581,6 +1594,7 @@ private fun itemHelp(model: ItemFormModel) = buildString {
         appendLine("F6  purge: the older versions go with the old item to the trash; a new one keeps the latest")
     }
     if (model.entry != null) appendLine("F8  move it to the trash")
+    if (model.entry != null) appendLine("F9  clone: a new one, filled in from this one (no history); saved when you save it")
     append("F10, Esc  cancel")
 }
 
