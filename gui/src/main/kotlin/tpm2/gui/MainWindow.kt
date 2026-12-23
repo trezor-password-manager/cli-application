@@ -64,6 +64,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -147,6 +148,7 @@ fun ApplicationScope.MainWindow(gui: Gui) {
     Window(
         onCloseRequest = quit,
         title = title(opened),
+        icon = appIcon,
         state = windowState,
         onPreviewKeyEvent = { event -> handleKey(gui, event, state, listFocused) },
     ) {
@@ -162,6 +164,7 @@ fun ApplicationScope.MainWindow(gui: Gui) {
             Window(
                 onCloseRequest = { gui.textAction(text, tpm2.app.TextViewModel.Action.CLOSE) },
                 title = text.title + " · Trezor Password Manager",
+                icon = appIcon,
                 state = androidx.compose.ui.window.rememberWindowState(width = 1000.dp, height = 720.dp),
                 onPreviewKeyEvent = { event -> textKey(gui, text, event) },
             ) {
@@ -177,6 +180,7 @@ fun ApplicationScope.MainWindow(gui: Gui) {
             Window(
                 onCloseRequest = { gui.fileAction(FileScreenModel.Action.CLOSE) },
                 title = model.state.value.file.name + " · Trezor Password Manager",
+                icon = appIcon,
                 state = androidx.compose.ui.window.rememberWindowState(width = 900.dp, height = 700.dp),
                 onPreviewKeyEvent = { event -> fileKey(gui, model, event) },
             ) {
@@ -184,6 +188,13 @@ fun ApplicationScope.MainWindow(gui: Gui) {
             }
         }
     }
+    }
+}
+
+/** tpm2's icon, on each window (drawn by browser/icons/make-icons.py). */
+private val appIcon: androidx.compose.ui.graphics.painter.Painter? by lazy {
+    Gui::class.java.getResourceAsStream("/tpm2/gui/icon.png")?.use { file ->
+        androidx.compose.ui.graphics.painter.BitmapPainter(org.jetbrains.skia.Image.makeFromEncoded(file.readBytes()).toComposeImageBitmap())
     }
 }
 
