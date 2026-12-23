@@ -36,7 +36,8 @@ What the build makes (`deploy/package.sh`, in the image's first stage):
 | `tpm2-firefox-extension.zip`, `tpm2-chrome-extension.zip` | the extension unsigned, its manifest made for each (Chrome's is the one for its store) |
 | `SHA256SUMS` | their checksums |
 
-and `downloads.html` from `site/downloads.html` (the table goes where `<!-- downloads -->` is).
+and `downloads.html` and `extension.html` from `site/` (the tables go where `<!-- downloads -->` and
+`<!-- extension -->` are). The icons: `browser/icons/make-icons.py`.
 The GUI is built where the branch has it (`gui/`); without it the bundles hold tpm2 alone.
 
 The build downloads Gradle's dependencies and the Temurin JDKs (about 1 GB the first time; kept in
@@ -51,7 +52,7 @@ Browsers install an extension from a web page only if it's signed (Firefox) or f
 - **Firefox**: once per release, bump `version` in `browser/extension/manifest.json`, then
   `AMO_JWT_ISSUER=… AMO_JWT_SECRET=… deploy/sign-firefox.sh` (API keys: addons.mozilla.org ›
   Developer Hub › Manage API Keys; a free account). Mozilla signs it unlisted: it isn't shown on
-  addons.mozilla.org, it's installed from the downloads page. Commit `deploy/signed/*.xpi` and build
+  addons.mozilla.org, it's installed from the extension page. Commit `deploy/signed/*.xpi` and build
   the image: the page offers the newest, and Firefox checks `downloads/firefox-updates.json` for
   updates.
 - **Chrome** (Brave too) and **Edge**: upload `tpm2-chrome-extension.zip` to the Chrome Web Store

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser extension — tpm2</title>
+<meta name="description" content="The tpm2 browser extension for Firefox, Chrome, Edge and Brave: fills in logins from tpm2 on your computer, confirmed on your Trezor.">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="./"><img src="icon.png" alt="" width="28" height="28">tpm2</a>
+  <nav><a href="downloads.html">Downloads</a><a href="extension.html">Extension</a><a href="./#how">How it works</a><a href="./#sync">Sync</a><a href="privacy.html">Privacy</a><a href="https://github.com/trezorpasswdmanager-max/cli-application">Source</a></nav>
+</header>
+<main>
+  <h1>Browser extension</h1>
+  <p class="lead">Fills in logins from tpm2 running on your computer. For Firefox, Chrome, Edge and Brave.</p>
+  <ul class="features">
+    <li><strong>The site's logins first</strong>, the one you used last on top. A click fills in the username and password;
+      a page asking only for the username gets just that.</li>
+    <li><strong>Your Trezor decides.</strong> A protected login is filled in or copied only after you confirm on the device.</li>
+    <li><strong>Search the whole vault</strong> from the popup, as in tpm2.</li>
+    <li><strong>Copy a username or password.</strong> tpm2 copies it itself and clears it after a while; the password never
+      comes to the browser.</li>
+    <li><strong>Two-step codes</strong> (TOTP), filled in or shown to copy.</li>
+    <li><strong>In the sidebar</strong> if you like: it stays open and follows the tab you look at.</li>
+  </ul>
+
+  <h2 id="install">Install</h2>
+<!-- extension -->
+  <h2 id="setup">Set it up</h2>
+  <ol class="features">
+    <li><a href="downloads.html">Download tpm2</a>, start it and open your vault.</li>
+    <li>In tpm2, turn on <em>Tools › This computer › Browser extensions</em>.</li>
+    <li>Install the extension from the table above.</li>
+    <li>Once, in a terminal: <code>tpm2 browser install</code>. For Chrome, Edge or Brave, add the ID that
+      <code>chrome://extensions</code> shows: <code>tpm2 browser install --chrome-id &lt;ID&gt;</code>.
+      (On Windows, in the downloaded folder: <code>tpm2.cmd browser install</code>.)</li>
+    <li>Click the tpm2 button in the browser, choose <em>Pair with tpm2</em>, and allow it in tpm2.</li>
+  </ol>
+
+  <h2 id="privacy">What it can see</h2>
+  <p>It talks only to tpm2 on the same computer, over an encrypted connection, never over the network. It gets a password
+    only at the moment you fill it in, and stores nothing but its pairing. Details:
+    <a href="privacy.html#browser-extension">Privacy policy</a>.</p>
+</main>
+<footer>
+  tpm2 is free software under the <a href="https://github.com/trezorpasswdmanager-max/cli-application/blob/main/LICENSE">GNU General Public License v2 or later</a>.
+  · <a href="privacy.html">Privacy policy</a> · <a href="terms.html">Terms</a> · <a href="mailto:trezor.passwd.manager@gmail.com">trezor.passwd.manager@gmail.com</a>
+</footer>
+</body>
+</html>

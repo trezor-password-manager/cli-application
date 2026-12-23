@@ -7,7 +7,7 @@
 #                                           (deploy/sign-firefox.sh): installed and updated from the page
 #   downloads/tpm2-firefox-extension.zip, tpm2-chrome-extension.zip   the extension unsigned, per
 #                                           browser (Chrome's is what goes to its store)
-#   downloads/SHA256SUMS, downloads.html    the page, from site/downloads.html
+#   downloads/SHA256SUMS, downloads.html, extension.html    the pages, from site/
 # Runs in deploy/Dockerfile's build stage (Linux); $VERSION names the release, $CACHE keeps the
 # runtimes it downloads; $SITE is the page's address (default: site/CNAME's); $CHROME_STORE and
 # $EDGE_STORE, the extension's store pages, once it's there.
@@ -141,7 +141,10 @@ gui_note() { $gui && echo "$1" || echo "$2"; }
   row tpm2-gui.jar "Any (the window)" "<code>java --enable-native-access=ALL-UNNAMED -jar tpm2-gui.jar</code>"
   echo '</table>'
   echo '<h2 id="extension">Browser extension</h2>'
-  echo '<p>It fills in logins from the running tpm2. Install it, then once: <code>tpm2 browser install</code> (with <code>--chrome-id</code> and the ID the browser shows, for Chrome, Edge or Brave), and turn on Tools › This computer › Browser extensions in tpm2.</p>'
+  echo '<p>For Firefox, Chrome, Edge and Brave: <a href="extension.html">install it and set it up</a>.</p>'
+  echo '<p>Checksums (SHA-256): <a href="downloads/SHA256SUMS">SHA256SUMS</a>.</p>'
+} > "$work/rows.html"
+{
   echo '<table class="downloads"><tr><th>Download</th><th>For</th><th>Install</th><th>Size</th></tr>'
   [ -n "$xpi" ] && row "tpm2-firefox-$xpi_version.xpi" "Firefox 130+" "Click it in Firefox: it asks to add it, and keeps it up to date."
   [ -n "${CHROME_STORE:-}" ] && printf '  <tr><td><a href="%s">Chrome Web Store</a></td><td>Chrome, Brave</td><td>Add to Chrome.</td><td></td></tr>\n' "$CHROME_STORE"
@@ -150,8 +153,12 @@ gui_note() { $gui && echo "$1" || echo "$2"; }
   row tpm2-chrome-extension.zip "Chrome 133+, Edge, Brave, Chromium" "Unpack; <code>chrome://extensions</code> › Developer mode › Load unpacked."
   echo '</table>'
   echo '<p>Checksums (SHA-256): <a href="downloads/SHA256SUMS">SHA256SUMS</a>.</p>'
-} > "$work/rows.html"
-awk -v rows="$work/rows.html" '/<!-- downloads -->/ { while ((getline line < rows) > 0) print line; next } { print }' \
-  site/downloads.html > "$out/downloads.html"
+} > "$work/extension-rows.html"
+page() { # <page> <rows>: site/<page>.html with the rows where <!-- <page> --> is
+  awk -v rows="$2" -v mark="<!-- $1 -->" 'index($0, mark) { while ((getline line < rows) > 0) print line; next } { print }' \
+    "site/$1.html" > "$out/$1.html"
+}
+page downloads "$work/rows.html"
+page extension "$work/extension-rows.html"
 rm -rf "$work"
 ls -la "$dl"
